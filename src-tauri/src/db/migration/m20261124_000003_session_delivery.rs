@@ -7,6 +7,20 @@ pub struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
+        // The custom 0.49.x shipped this identical schema under
+        // m20261125_000002_session_delivery; on those databases the objects
+        // (and the `session_message` columns) already exist — skip, don't
+        // re-create.
+        let prior = db
+            .query_one(Statement::from_string(
+                DbBackend::Sqlite,
+                "SELECT 1 FROM seaql_migrations WHERE version = 'm20261125_000002_session_delivery'"
+                    .to_owned(),
+            ))
+            .await?;
+        if prior.is_some() {
+            return Ok(());
+        }
         db.execute_unprepared(
             "CREATE TABLE conversation_turn (
             turn_id TEXT PRIMARY KEY NOT NULL,

@@ -928,9 +928,16 @@ mod tests {
         )
         .await;
 
-        let event = events.try_recv().expect("show the active request");
-        assert_eq!(event.channel, "session-reply-prompts://changed");
-        assert_eq!(*event.payload, serde_json::json!(7));
+        let raised = events
+            .try_recv()
+            .expect("show the active request");
+        assert_eq!(raised.channel, "session-reply-prompts://changed");
+        assert_eq!(*raised.payload, serde_json::json!(7));
+        // The activity panel's invalidation rides the same raise (upstream
+        // asks fan-out) — it must not crowd out the reply-prompt event.
+        let asks = events.try_recv().expect("activity asks invalidation");
+        assert_eq!(asks.channel, "activity://asks");
+        assert!(events.try_recv().is_err());
 
         emit_with_state(
             &state,
@@ -941,9 +948,11 @@ mod tests {
         )
         .await;
 
-        let event = events.try_recv().expect("clear the inactive request");
-        assert_eq!(event.channel, "session-reply-prompts://changed");
-        assert_eq!(*event.payload, serde_json::json!(7));
+        let cleared = events
+            .try_recv()
+            .expect("clear the inactive request");
+        assert_eq!(cleared.channel, "session-reply-prompts://changed");
+        assert_eq!(*cleared.payload, serde_json::json!(7));
         assert!(events.try_recv().is_err());
     }
 

@@ -1,123 +1,37 @@
 # AGENTS.md
 
-This file provides guidance to Code Agent when working with code in this repository.
+Codeg 是多智能体编码工作台，支持 Tauri 桌面端、独立服务器和 Docker。OpenChamber 的本机参考源码位于 `D:\repos\agent-app\openchamber`。
 
-## 项目概述
+## 分支与发布
 
-Codeg（Code Generation）是一个多智能体编码工作台，它将多个智能体（Claude Code、Codex CLI、OpenCode、Gemini CLI、OpenClaw、Cline 等）统一到一个工作区中，支持会话聚合和多智能体协作，支持桌面安装，服务器/Docker 部署。
+1. **开发**。每次开始或接续开发前，先执行 `git fetch origin main`，将本地 `main` 快进到 `origin/main` 并确认提交一致。新分支从同步后的本地 `main` 创建，一个功能或独立修复用一个分支。并行开发时在 `.tree/` 下使用独立工作树。
+2. **交付**。本地功能分支跟踪 `leehom0123/codeg` 的同名分支。接手时先同步远端。新建或更新上游 PR，须先获得用户明确批准。推送已被上游 PR 使用的分支也会更新该 PR，同样须先获批。获批后向 `spacering-net/codeg` 提交，并确认本地、fork 和 PR 的最新提交一致。提到 PR 编号时默认指上游。
+3. **集成**。将最新上游 `main` 和新功能分支合入 `leehom0123/codeg` 的 `release/custom`。继续同步已经纳入的分支。合入范围排除已关闭且未合并的 PR 及其衍生分支。
+4. **修冲突**。新 `main` 和已纳入 custom 的旧功能冲突时，回到对应的旧功能分支，基于最新 `main` 修复，再将修好的旧分支合入 `release/custom`。推送及更新上游 PR 按交付规则执行。上游 PR 的分支始终以上游 `main` 为基准。
+5. **发布**。在最终的 `release/custom` 上做定向验证，通过后写清中文发布说明和用户操作入口，再打包发布。取上游最新正式版和上一次正式发布的定制版中较新的版本号，将补丁位加 `1`。例如，上游为 `0.48.1` 时发 `0.48.2`，定制版已正式发过 `0.48.2` 时下次发 `0.48.3`。应用、安装包和 GitHub Release 使用同一版本号。
 
-## 技术栈
+在 [分支清单](docs/branches.md) 记录新分支的用途，及时更新合入状态和上游 PR 链接。
 
-- **桌面运行时**: Tauri 2（Rust 后端 + webview 前端）
-- **服务器运行时**: 独立 Rust 二进制（Axum HTTP + WebSocket）
-- **前端**: Next.js 16（静态导出模式）+ React 19 + TypeScript（strict）
-- **样式**: Tailwind CSS v4 + shadcn/ui（radix-maia 风格）
-- **国际化**: next-intl
-- **数据库**: SeaORM + SQLite
-- **包管理器**: pnpm
+## 架构与编码
 
-## 代码检查与测试（任务完成后进行必要的检查）
+- `src-tauri/src/` 包含 Rust 后端。`codeg` 默认使用 `tauri-runtime`，`codeg-server` 和 `codeg-mcp` 分别通过 `server-bin` 和 `mcp-bin` 启用。Tauri 会将已启用的二进制目标打包，独立二进制的 feature 默认关闭，包括 `computer-helper`。
+- 桌面端通过 Tauri `invoke()` 调用，Web 端通过 Axum HTTP API 调用。两端共用 `commands/` 的 `_core` 业务逻辑和 `app_state.rs` 的 `AppState`，通过 `web/event_bridge.rs` 的 `EventEmitter` 发出 Tauri 事件或 WebSocket 广播。桌面专用代码用 `#[cfg(feature = "tauri-runtime")]`，共用函数可用 `cfg_attr` 条件标记为 Tauri 命令。
+- `acp/` 管理智能体连接，MCP 入口为 `bin/codeg_mcp.rs`。会话解析器位于 `parsers/`，共享模型位于 `models/`，持久化走 `db/` 的 SeaORM + SQLite。
+- 前端使用 Next.js 16、React 19、TypeScript strict、Tailwind CSS v4 和 shadcn/ui。沿用 `src/lib/transport/` 和 `src/lib/api.ts`，共享类型与 Rust 模型对齐。`@/*` 映射到 `src/*`。Next.js 采用静态导出，动态参数通过查询字符串传递。界面文案用 next-intl，同步 `src/i18n/messages/` 的 10 种语言。
+- 服务端配置使用 `CODEG_PORT`、`CODEG_HOST`、`CODEG_TOKEN`、`CODEG_DATA_DIR` 和 `CODEG_STATIC_DIR`。前端遵循仓库的 ESLint 和 Prettier 配置，Rust 使用 2021 edition 和 `thiserror`。
 
-### 前端
+## 检查与测试
 
-```bash
-pnpm lint .                    # lint
-pnpm test                      # vitest 全跑（CI 用同一条命令）
-pnpm test:watch                # 开发时增量重跑
-pnpm test:coverage             # 覆盖率报告（输出到 coverage/index.html）
-pnpm build                     # 静态导出构建
-```
+用户明确要求发布后，才运行 CI。日常推送跳过 CI，使用工作流支持的跳过方式。
 
-### 后端 Rust（在 `src-tauri/` 目录下执行）
+本地验证按改动涉及的功能、入口和运行模式，优先按文件、测试名或模块名筛选。文档改动检查内容和格式。只有用户要求，或定向测试无法覆盖时，才扩大范围。解析器输出变化时用 `cargo insta review` 审阅快照，更新快照也按测试名或模块名筛选。
+
+前端命令在仓库根目录运行，Rust 命令在 `src-tauri/` 运行。
 
 ```bash
-# 桌面模式（默认 feature）
-cargo check
-cargo test --features test-utils
-cargo clippy --all-targets --features test-utils -- -D warnings
-
-# 服务器模式
-cargo check --no-default-features --features server-bin --bin codeg-server
-cargo test --no-default-features --features server-bin --bin codeg-server --lib
-cargo clippy --no-default-features --features server-bin --bin codeg-server --lib -- -D warnings
-
-# codeg-mcp 协作伴生进程（多智能体委托）
+pnpm test -- path/to/file.test.tsx
+pnpm exec eslint path/to/changed-file.tsx
+cargo test --features test-utils <测试名或模块名>
+cargo test --no-default-features --features server-bin --bin codeg-server --lib <测试名或模块名>
 cargo check --no-default-features --features mcp-bin --bin codeg-mcp
-cargo clippy --no-default-features --features mcp-bin --bin codeg-mcp -- -D warnings
-
-# 解析器快照评审（输出变化时）
-cargo insta review
-INSTA_UPDATE=auto cargo test --features test-utils     # 自动写新 .snap
 ```
-
-## 架构
-
-### 双模式运行
-
-项目通过 Cargo feature flags 支持三种二进制：
-
-- **`codeg`**（`tauri-runtime`，默认）：完整桌面应用，包含 Tauri 窗口管理、系统通知、自动更新等
-- **`codeg-server`**（`--no-default-features --features server-bin`）：独立服务器模式，仅编译 Axum HTTP API + WebSocket
-- **`codeg-mcp`**（`--no-default-features --features mcp-bin`）：per-launch stdio MCP 伴生进程，被注入到代理 CLI 的 MCP 配置中，向 LLM 暴露**异步**子智能体委托工具。
-
-后两个（以及 `codeg-computer-helper` 的 `computer-helper`）各要一个默认不开的 feature：Tauri CLI 会把所有 feature 已开的二进制目标打进桌面安装包，不开就不进包。
-
-### 共享核心
-
-- **`app_state.rs`** — `AppState` 共享状态结构，两种模式通过 `EventEmitter` 枚举区分事件发射方式
-- **`web/event_bridge.rs`** — `EventEmitter::Tauri(AppHandle)` 或 `EventEmitter::WebOnly(Arc<WebEventBroadcaster>)`
-- **`web/router.rs`** — Axum 路由，接受 `Arc<AppState>`
-- **`web/handlers/`** — HTTP API 端点，全部使用 `Extension<Arc<AppState>>`
-
-### Rust 后端（`src-tauri/src/`）
-
-后端负责读取和解析本地文件系统上的代理会话文件：
-
-- **`app_state.rs`** — 共享状态（db、连接管理器、终端管理器、事件广播器）
-- **`models/`** — 共享数据结构
-- **`parsers/`** — 每个智能体一个解析器
-- **`commands/`** — 业务逻辑，`_core` 函数供两种模式共用，`#[tauri::command]` 函数仅桌面模式
-- **`web/`** — Axum HTTP API + WebSocket + 静态文件服务 + 认证中间件
-- **`acp/`** — Agent Client Protocol 连接管理
-- **`db/`** — SeaORM + SQLite
-
-### 前端（`src/`）
-
-#### 核心库（`lib/`）
-
-- **`transport/`** — Transport 抽象层（自动检测 Tauri/Web 环境切换 `invoke()`/`fetch()`）
-- **`adapters/`** — AI 响应到组件渲染的适配器
-- **`types.ts`** — Rust 模型的 TypeScript 镜像
-- **`api.ts`** — 主 API 客户端
-- **`tauri.ts`** — Tauri API 封装
-
-#### 国际化（`i18n/`）
-
-- 支持 10 种语言：英语、简体中文、繁体中文、日语、韩语、西班牙语、德语、法语、葡萄牙语、阿拉伯语
-- 使用 next-intl 框架，消息文件存放在 `i18n/messages/`
-
-### 数据流
-
-桌面模式：前端 `invoke()` → Tauri 命令 → 业务逻辑 → 返回数据
-服务器模式：前端 `fetch()` → Axum HTTP API → 同一业务逻辑 → 返回 JSON
-实时通信：后端事件 → EventEmitter（Tauri 事件 / WebSocket 广播）→ 前端
-
-### 条件编译约定
-
-- `#[cfg(feature = "tauri-runtime")]` — 仅桌面模式编译（Tauri 窗口、通知、`tauri::State` 参数等）
-- `#[cfg_attr(feature = "tauri-runtime", tauri::command)]` — 函数始终可用，仅在桌面模式标记为 Tauri 命令
-- `_core` 后缀函数 — 接受普通引用参数（`&AppDatabase`、`&EventEmitter`），供 Web handlers 和 Tauri 命令共用
-
-## 关键约束
-
-- **仅支持静态导出**：`next.config.ts` 设置 `output: "export"`，不支持动态路由（`[param]`），必须使用查询参数替代
-- **路径别名**：`@/*` 映射到 `./src/*`，导入写法为 `@/lib/utils`、`@/components/ui/button`
-- **服务器部署**：通过环境变量配置（`CODEG_PORT`、`CODEG_HOST`、`CODEG_TOKEN`、`CODEG_DATA_DIR`、`CODEG_STATIC_DIR`）
-- **Docker 支持**：多阶段构建（Node.js + Rust），支持 `docker-compose` 一键部署
-
-## 代码风格
-
-- Prettier：无分号、尾逗号（es5）、2 空格缩进、80 字符宽度
-- ESLint：next/core-web-vitals + typescript + prettier
-- TypeScript：strict 模式，启用 `noUnusedLocals` 和 `noUnusedParameters`
-- Rust：2021 edition，使用 `thiserror` 定义错误类型

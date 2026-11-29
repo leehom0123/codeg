@@ -118,7 +118,7 @@ jobs:
           if-no-files-found: error
 
       - name: Install Linux desktop dependencies
-        if: matrix.bundles != ''
+        if: matrix.bundles != '' && runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf

@@ -1,10 +1,18 @@
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait,
     QueryFilter, QueryOrder, Set, TransactionTrait,
 };
 
 use crate::db::entities::{conversation, session_message};
+
+/// SQLite starts deferred transactions. Take the writer lock before reading
+/// so concurrent session traffic cannot invalidate the snapshot before INSERT.
+pub(crate) async fn begin_write(db: &DatabaseConnection) -> Result<DatabaseTransaction, DbErr> {
+    let txn = db.begin().await?;
+    txn.execute_unprepared("UPDATE session_message SET id = id WHERE 0").await?;
+    Ok(txn)
+}
 
 /// Queue a message only while both conversations still exist and are visible.
 pub async fn enqueue(
@@ -18,10 +26,7 @@ pub async fn enqueue(
     if message.trim().is_empty() || !matches!(mode.as_str(), "queue" | "steer") {
         return Err(DbErr::Custom("invalid session message".into()));
     }
-    let txn = db.begin().await?;
-    // Claim SQLite's writer lock before the liveness reads so parallel creation
-    // cannot leave another caller trying to write through a stale read snapshot.
-    txn.execute_unprepared("UPDATE session_message SET id = id WHERE 0").await?;
+    let txn = begin_write(db).await?;
     ensure_live(&txn, sender).await?;
     ensure_live(&txn, recipient).await?;
     let active = super::turn_delivery_service::active(&txn, sender).await?;
@@ -176,20 +181,16 @@ pub async fn defer_as_queue(db: &DatabaseConnection, id: i32) -> Result<(), DbEr
 }
 
 pub async fn interrupt_in_flight(db: &DatabaseConnection) -> Result<(), DbErr> {
-    let txn = db.begin().await?;
-    // The ACP receipt records the attempt before writing to the agent.
-    session_message::Entity::update_many()
-        .col_expr(
-            session_message::Column::Status,
-            sea_orm::sea_query::Expr::value("queued"),
-        )
-        .col_expr(
-            session_message::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(Utc::now()),
-        )
-        .filter(session_message::Column::Status.eq("dispatching"))
-        .exec(&txn)
-        .await?;
+    let observed = session_message::Entity::find()
+        .filter(session_message::Column::Status.eq("in_flight"))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|message| message.id)
+        .collect::<Vec<_>>();
+    if observed.is_empty() {
+        return Ok(());
+    }
     session_message::Entity::update_many()
         .col_expr(
             session_message::Column::Status,
@@ -203,8 +204,9 @@ pub async fn interrupt_in_flight(db: &DatabaseConnection) -> Result<(), DbErr> {
             session_message::Column::UpdatedAt,
             sea_orm::sea_query::Expr::value(Utc::now()),
         )
-        .filter(session_message::Column::Status.is_in(["in_flight", "received"]))
-        .exec(&txn)
+        .filter(session_message::Column::Id.is_in(observed))
+        .filter(session_message::Column::Status.eq("in_flight"))
+        .exec(db)
         .await?;
     txn.commit().await
 }

@@ -1095,8 +1095,8 @@ pub enum ConnectionCommand {
     /// turn its sender did not aim at.
     Steer {
         blocks: Vec<PromptInputBlock>,
-        expect_turns_completed: Option<u64>,
         message_delivery: Option<super::session_messages::SessionMessageDelivery>,
+        expect_turns_completed: Option<u64>,
         reply: tokio::sync::oneshot::Sender<Result<SteerOutcome, AcpError>>,
     },
     /// Stop one AIR async task (`_session/async_task/stop`; claude-agent-acp
@@ -12891,11 +12891,14 @@ async fn apply_preferred_session_options(
     };
     let never_replayed =
         |config_id: &str| config_option_never_replayed(agent_type, &pinned, config_id);
+    // A mode this launch was aimed at (see `preferred_mode_id`) rides the same
+    // replay as any other saved pick: fold it into the agent's own mode
+    // selector when that selector can take it.
     let mode_option = preferred_mode_id.and_then(|mode| {
         options.iter().find(|option| {
-            is_mode_config_option(option)
-                && !never_replayed(&option.id.to_string())
+            matches!(option.category, Some(SessionConfigOptionCategory::Mode))
                 && matches!(option.kind, SessionConfigKind::Select(_))
+                && !never_replayed(&option.id.to_string())
                 && !config_option_rejects_value(option, mode)
         })
     });
@@ -12929,7 +12932,7 @@ async fn apply_preferred_session_options(
                     })
         })
     });
-    if let Some(pref_mode) = preferred_mode_id.filter(|_| !mode_restored_by_option && mode_option.is_none()) {
+    if let Some(pref_mode) = preferred_mode_id.filter(|_| !mode_restored_by_option) {
         let needs_apply = session
             .modes()
             .as_ref()
@@ -17021,6 +17024,7 @@ async fn run_conversation_loop(
                                 }
                                 Some(ConnectionCommand::Steer {
                                     blocks,
+                                    message_delivery,
                                     expect_turns_completed,
                                     message_delivery,
                                     reply,

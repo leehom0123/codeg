@@ -101,33 +101,6 @@ pub struct SessionMessageDelivery {
     pub message_id: i32,
 }
 
-struct SessionMessageReceipt {
-    db: DatabaseConnection,
-    row_id: i32,
-}
-
-#[async_trait::async_trait]
-impl PromptReceiptSink for SessionMessageReceipt {
-    async fn attempted(&self, _op_id: &str) -> Result<(), String> {
-        if queue::transition(&self.db, self.row_id, "dispatching", "in_flight", None)
-            .await
-            .map_err(|error| error.to_string())?
-        {
-            Ok(())
-        } else {
-            Err("session message is no longer pending".into())
-        }
-    }
-
-    async fn received(&self, op_id: &str, _via: ReceiptVia) {
-        if let Err(error) =
-            queue::transition(&self.db, self.row_id, "in_flight", "received", None).await
-        {
-            tracing::warn!(%op_id, %error, "could not record session message receipt");
-        }
-    }
-}
-
 pub struct SessionCreator {
     pub db: DatabaseConnection,
     pub manager: Arc<ConnectionManager>,
@@ -158,79 +131,6 @@ impl SessionCreator {
                     .map(str::to_owned)
             })
             .flatten()
-    }
-
-    /// Probe the same runtime selectors used by the settings UI.
-    pub async fn list_agent_options(
-        &self,
-        agent_type: crate::models::AgentType,
-        working_dir: Option<String>,
-        preferences: std::collections::BTreeMap<String, String>,
-    ) -> Result<super::delegation::models::AgentOptions, String> {
-        use super::delegation::models::{
-            current_model, is_model, is_reasoning, model_catalog, permission_modes, AgentOptions,
-        };
-        let db = AppDatabase { conn: self.db.clone() };
-        let runtime_env = crate::commands::acp::build_session_runtime_env(&db, agent_type, None, &self.data_dir)
-            .await.map_err(|error| error.to_string())?;
-        let probe = |values| self.manager.probe_agent_options(
-            agent_type, working_dir.clone(), runtime_env.clone(), values,
-        );
-        let snapshot = probe(preferences.clone())
-            .await
-            .map_err(|error| error.to_string())?;
-        let model_option_id = snapshot
-            .config_options
-            .iter()
-            .find(|option| is_model(option))
-            .map(|option| option.id.clone());
-        let applied = model_option_id
-            .as_ref()
-            .filter(|id| !snapshot.unapplied_config_ids.contains(id))
-            .and_then(|id| preferences.get(id));
-        let mut models = model_catalog(&snapshot.config_options, applied.map(String::as_str));
-        if let Some(id) = model_option_id.as_ref() {
-            let selected = applied
-                .map(String::as_str)
-                .or_else(|| current_model(&snapshot.config_options));
-            for model in &mut models {
-                if (model.reasoning.is_some() && model.reasoning_option_id.is_some())
-                    || Some(model.slug.as_str()) == selected
-                {
-                    continue;
-                }
-                let mut values = preferences.clone();
-                // Start with the target model's default effort.
-                values.retain(|key, _| {
-                    !snapshot
-                        .config_options
-                        .iter()
-                        .any(|option| option.id == *key && is_reasoning(option))
-                });
-                values.insert(id.clone(), model.slug.clone());
-                let probed = match probe(values).await {
-                    Ok(probed) if !probed.unapplied_config_ids.contains(id) => probed,
-                    Ok(_) => continue,
-                    Err(error) => {
-                        tracing::warn!(%error, model = %model.slug, "Could not probe model reasoning choices");
-                        break;
-                    }
-                };
-                if let Some(found) = model_catalog(&probed.config_options, Some(&model.slug))
-                    .into_iter()
-                    .find(|entry| entry.slug == model.slug)
-                {
-                    model.reasoning = found.reasoning;
-                    model.reasoning_option_id = found.reasoning_option_id;
-                    model.context_window = model.context_window.or(found.context_window);
-                }
-            }
-        }
-        Ok(AgentOptions {
-            model_option_id,
-            models,
-            modes: permission_modes(&snapshot),
-        })
     }
 
     pub async fn create(
@@ -355,12 +255,15 @@ impl SessionCreator {
             conversation_service::create(&txn, folder.id, agent_type, title, git_branch).await
         };
         let conversation_id = created.map_err(|error| error.to_string())?.id;
-        conversation_service::link_collaborator(&txn, sender, conversation_id)
+        conversation_service::set_collaborator(&txn, sender, conversation_id, true)
             .await.map_err(|error| error.to_string())?;
         conversation_service::update_title(&txn, conversation_id, request.title)
             .await
             .map_err(|error| error.to_string())?;
         txn.commit().await.map_err(|error| error.to_string())?;
+        crate::web::event_bridge::emit_event(
+            &emitter, crate::commands::conversations::COLLABORATION_CHANGED_EVENT, sender,
+        );
         crate::commands::conversations::emit_conversation_upsert(
             &emitter,
             &self.db,
@@ -681,18 +584,7 @@ async fn dispatch(
             )
             .await
         {
-            Ok(SteerOutcome::Injected) => {
-                // A new sender can join a turn whose prompt was already visible.
-                if row.reply_back {
-                    if let Some((state, emitter)) = manager.get_state_and_emitter(&connection).await
-                    {
-                        if state.read().await.active_turn_prompt().is_some() {
-                            emit_event(&emitter, SESSION_REPLY_PROMPTS_CHANGED_EVENT, recipient_id);
-                        }
-                    }
-                }
-                false
-            }
+            Ok(SteerOutcome::Injected) => false,
             Ok(SteerOutcome::StartedNewTurn) => {
                 return finish(
                     db,
@@ -705,28 +597,13 @@ async fn dispatch(
                 .await;
             }
             Ok(SteerOutcome::PromptRequired)
-            | Err(AcpError::FeedbackDisabled | AcpError::NoActiveTurn) => {
-                if !queue::transition(db, row.id, "in_flight", "dispatching", None).await? {
-                    return Ok(());
-                }
-                true
-            }
+            | Err(AcpError::FeedbackDisabled | AcpError::NoActiveTurn) => true,
             Err(error) => return finish(db, &row, Err(error.to_string())).await,
         }
     } else {
         true
     };
     let sent = if open_prompt {
-        let Some(frame) = super::agent_mentions::render_operation_frame(&prompt_id) else {
-            return finish(db, &row, Err("invalid session message operation ID".into())).await;
-        };
-        let receipt = PromptReceipt {
-            op_id: prompt_id.clone(),
-            sink: Arc::new(SessionMessageReceipt {
-                db: db.clone(),
-                row_id: row.id,
-            }),
-        };
         manager
             .send_prompt_with_receipt(
                 &AppDatabase { conn: db.clone() },

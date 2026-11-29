@@ -21,8 +21,7 @@ use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 
 use crate::acp::session_info::{
-    SessionChild, SessionCollaborator,
-    SessionHistory, SessionHistoryItem, SessionHistoryOptions, SessionHistoryTool,
+    SessionChild, SessionHistory, SessionHistoryItem, SessionHistoryOptions, SessionHistoryTool,
     SessionInfo, SessionInfoAccess, SessionInfoConfig, SessionInfoRuntimeConfig,
     SessionMessageItem, SessionMessages, MAX_HISTORY_CHARS, MAX_SESSION_MESSAGES,
 };
@@ -129,7 +128,15 @@ impl SessionInfoAccess for DbSessionInfoLookup {
             return Err("title must not be empty".into());
         }
         let conn = &self.db.conn;
-        authorize_session_control(conn, caller_id, session_id).await?;
+        conversation_service::get_by_id(conn, caller_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let target = conversation_service::get_by_id(conn, session_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        if target.id != caller_id && target.parent_id != Some(caller_id) {
+            return Err("Only your own session or a direct child session can be renamed".into());
+        }
         crate::commands::conversations::update_conversation_title_core(
             conn,
             session_id,
@@ -185,10 +192,7 @@ impl SessionInfoAccess for DbSessionInfoLookup {
         };
 
         match conversation_service::list_children(conn, session_id).await {
-            Ok(mut children) => {
-                children.retain(|child| {
-                    child.kind == crate::db::entities::conversation::ConversationKind::Delegate
-                });
+            Ok(children) => {
                 info.children_truncated = children.len() > MAX_SESSION_MESSAGES as usize;
                 info.children = children
                     .into_iter()
@@ -203,11 +207,11 @@ impl SessionInfoAccess for DbSessionInfoLookup {
             Err(_) => info.note = Some("Delegation children could not be read.".into()),
         }
 
-        match conversation_service::list_collaborators(conn, session_id).await {
+        match conversation_service::list_collaborators(conn, session_id, false).await {
             Ok(rows) => {
                 info.collaborators_truncated = rows.len() > MAX_SESSION_MESSAGES as usize;
                 info.collaborators = rows.into_iter().take(MAX_SESSION_MESSAGES as usize)
-                    .map(|row| SessionCollaborator { session_id: row.id, status: row.status })
+                    .map(|row| SessionChild { session_id: row.id, task_id: None, status: row.status })
                     .collect();
             }
             Err(_) => {
@@ -1308,11 +1312,9 @@ mod tests {
         )
         .await
         .unwrap();
-        let lookup = DbSessionInfoLookup::new(
-            Arc::new(db),
-            EventEmitter::Noop,
-            SessionInfoRuntimeConfig::new(),
-        );
+        let lookup = DbSessionInfoLookup::new(Arc::new(AppDatabase {
+            conn: db.conn.clone(),
+        }), EventEmitter::Noop, SessionInfoRuntimeConfig::new());
         let info = lookup.resolve(parent.id, 0).await;
         assert!(info.found);
         assert!(info.messages.is_none());
@@ -1330,11 +1332,9 @@ mod tests {
         let session = conversation_service::create(&db.conn, folder, AgentType::Codex, None, None)
             .await
             .unwrap();
-        let lookup = DbSessionInfoLookup::new(
-            Arc::new(AppDatabase { conn: db.conn.clone() }),
-            EventEmitter::Noop,
-            SessionInfoRuntimeConfig::new(),
-        );
+        let lookup = DbSessionInfoLookup::new(Arc::new(AppDatabase {
+            conn: db.conn.clone(),
+        }), EventEmitter::Noop, SessionInfoRuntimeConfig::new());
         let _permits = lookup
             .parse_limit
             .clone()

@@ -2540,6 +2540,86 @@ impl DelegationBroker {
             .deregister_inflight(inflight_id);
     }
 
+    /// Probe the same runtime selectors used by the settings UI.
+    pub async fn list_agent_options(
+        &self,
+        parent_connection_id: &str,
+        agent_type: AgentType,
+        working_dir: Option<String>,
+    ) -> Result<super::models::AgentOptions, String> {
+        use super::models::{
+            current_model, is_model, model_catalog, permission_modes, AgentOptions,
+        };
+        let cfg = self.config_snapshot().await;
+        if !cfg.enabled && !cfg.session_messaging_enabled {
+            return Err("delegation and session messaging are disabled".into());
+        }
+        let (_, preferences) = launch_preferences(None, cfg.agent_defaults.get(&agent_type));
+        let probe = |values| {
+            self.spawner.probe_options(
+                parent_connection_id,
+                agent_type,
+                working_dir.clone(),
+                values,
+            )
+        };
+        let snapshot = probe(preferences.clone())
+            .await
+            .map_err(|error| error.to_string())?;
+        let model_option_id = snapshot
+            .config_options
+            .iter()
+            .find(|option| is_model(option))
+            .map(|option| option.id.clone());
+        let applied = model_option_id
+            .as_ref()
+            .filter(|id| !snapshot.unapplied_config_ids.contains(id))
+            .and_then(|id| preferences.get(id));
+        let mut models = model_catalog(&snapshot.config_options, applied.map(String::as_str));
+        if let Some(id) = model_option_id.as_ref() {
+            let selected = applied
+                .map(String::as_str)
+                .or_else(|| current_model(&snapshot.config_options));
+            for model in &mut models {
+                if (model.reasoning.is_some() && model.reasoning_option_id.is_some())
+                    || Some(model.slug.as_str()) == selected
+                {
+                    continue;
+                }
+                let mut values = preferences.clone();
+                // Start with the target model's default effort.
+                values.retain(|key, _| {
+                    !snapshot
+                        .config_options
+                        .iter()
+                        .any(|option| option.id == *key && super::models::is_reasoning(option))
+                });
+                values.insert(id.clone(), model.slug.clone());
+                let probed = match probe(values).await {
+                    Ok(probed) if !probed.unapplied_config_ids.contains(id) => probed,
+                    Ok(_) => continue,
+                    Err(error) => {
+                        tracing::warn!(%error, model = %model.slug, "Could not probe model reasoning choices");
+                        break;
+                    }
+                };
+                if let Some(found) = model_catalog(&probed.config_options, Some(&model.slug))
+                    .into_iter()
+                    .find(|entry| entry.slug == model.slug)
+                {
+                    model.reasoning = found.reasoning;
+                    model.reasoning_option_id = found.reasoning_option_id;
+                    model.context_window = model.context_window.or(found.context_window);
+                }
+            }
+        }
+        Ok(AgentOptions {
+            model_option_id,
+            models,
+            modes: permission_modes(&snapshot),
+        })
+    }
+
     /// Async entry point for `delegate_to_agent`. Does the bounded setup
     /// (claim/depth checks → spawn → send first prompt), registers the task in
     /// `running`, and returns a `Running` ack [`DelegationTaskReport`] WITHOUT
@@ -2557,8 +2637,13 @@ impl DelegationBroker {
     /// `handle_request` is that "park a `oneshot` and await it" becomes "insert a
     /// [`RunningTask`] and return the ack."
     pub async fn start_delegation(&self, req: DelegationRequest) -> DelegationTaskReport {
-        self.start_delegation_with_delivery(req, "poll".into(), false)
-            .await
+        self.start_delegation_configured(
+            req,
+            super::models::ModelSelection::default(),
+            "poll".into(),
+            false,
+        )
+        .await
     }
 
     #[tracing::instrument(
@@ -2573,27 +2658,17 @@ impl DelegationBroker {
             task_id = tracing::field::Empty,
         )
     )]
-    pub async fn start_delegation_with_delivery(
+    pub async fn start_delegation_configured(
         &self,
         req: DelegationRequest,
-        notify_mode: String,
-        follow: bool,
-    ) -> DelegationTaskReport {
-        self.start_delegation_with_options(req, notify_mode, follow, Default::default())
-            .await
-    }
-
-    pub async fn start_delegation_with_options(
-        &self,
-        req: DelegationRequest,
-        notify_mode: String,
-        follow: bool,
         selection: super::models::ModelSelection,
+        notify_mode: String,
+        follow: bool,
     ) -> DelegationTaskReport {
         // Every report this call returns — the ack, a setup failure, a
         // setup-window terminal — names the assistant the task runs as.
         let identity = req.assistant.as_ref().map(DelegationAssistant::identity);
-        self.start_delegation_inner(req, notify_mode, follow, selection)
+        self.start_delegation_inner(req, selection, notify_mode, follow)
             .await
             .with_assistant(identity.as_ref())
     }
@@ -2601,9 +2676,9 @@ impl DelegationBroker {
     async fn start_delegation_inner(
         &self,
         mut req: DelegationRequest,
+        selection: super::models::ModelSelection,
         notify_mode: String,
         follow: bool,
-        selection: super::models::ModelSelection,
     ) -> DelegationTaskReport {
         let identity = req.assistant.as_ref().map(DelegationAssistant::identity);
         // Register this setup as the VERY FIRST thing — before the pre-cancel
@@ -3818,7 +3893,28 @@ impl DelegationBroker {
             .inner
             .lock()
             .await
-            .mark_inflight_canceled_for_parent(parent_connection_id);
+            .mark_inflight_canceled_for_parent(parent_connection_id, None);
+    }
+
+    /// [`Self::detach_parent_turn`] scoped to the parent CONVERSATION rather
+    /// than to its current driver: a setup still in flight when the turn dies
+    /// may have been started by an earlier driver of the same conversation,
+    /// and it must be flagged too. The dying turn's unclaimed `pending`
+    /// tool_call ids are still tombstoned per connection (they belong to this
+    /// driver's transcript), and the conversation's RUNNING children are left
+    /// alone — the next driver can still wait or poll them.
+    pub async fn detach_parent_turn_for_conversation(
+        &self,
+        parent_connection_id: &str,
+        parent_conversation_id: Option<i32>,
+    ) {
+        self.drop_tool_calls_for_parent(parent_connection_id, true)
+            .await;
+        self.pending
+            .inner
+            .lock()
+            .await
+            .mark_inflight_canceled_for_parent(parent_connection_id, parent_conversation_id);
     }
 
     /// Cancel every delegation `parent_connection_id` still runs while the
@@ -5535,14 +5631,14 @@ mod tests {
             DelegationBroker::new(mock.clone() as Arc<dyn ConnectionSpawner>, shallow_lookup());
         enable_delegation(&broker).await;
         let report = broker
-            .start_delegation_with_options(
+            .start_delegation_configured(
                 request(1, "pt-invalid-model"),
-                "poll".into(),
-                false,
                 super::super::models::ModelSelection {
                     model: Some("missing".into()),
                     reasoning: None,
                 },
+                "poll".into(),
+                false,
             )
             .await;
         assert_eq!(report.status, TaskStatus::Failed);
@@ -5568,14 +5664,14 @@ mod tests {
         *mock.validation_error.lock().await =
             Some("agent rejected model a; available: Alpha (a)".into());
         let report = broker
-            .start_delegation_with_options(
+            .start_delegation_configured(
                 request(1, "pt-selected"),
-                "poll".into(),
-                false,
                 super::super::models::ModelSelection {
                     model: Some("a".into()),
                     reasoning: None,
                 },
+                "poll".into(),
+                false,
             )
             .await;
         assert_eq!(report.status, TaskStatus::Failed);

@@ -62,6 +62,7 @@ mod m20261116_000001_srn_web;
 mod m20261119_000001_session_message;
 mod m20261121_000001_conversation_btw_promoted;
 mod m20261123_000001_conversation_selector_state;
+mod m20261124_000003_session_delivery;
 mod m20261124_000006_conversation_collaborator;
 mod m20261125_000001_personal_agent;
 mod m20261125_000002_session_delivery;
@@ -139,6 +140,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261119_000001_session_message::Migration),
             Box::new(m20261121_000001_conversation_btw_promoted::Migration),
             Box::new(m20261123_000001_conversation_selector_state::Migration),
+            Box::new(m20261124_000003_session_delivery::Migration),
             Box::new(m20261124_000006_conversation_collaborator::Migration),
             Box::new(m20261125_000001_personal_agent::Migration),
             Box::new(m20261125_000002_session_delivery::Migration),

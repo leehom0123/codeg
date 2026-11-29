@@ -103,10 +103,10 @@ pub struct SessionInfo {
     pub messages: Option<SessionMessages>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<SessionChild>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     pub children_truncated: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub collaborators: Vec<SessionCollaborator>,
+    pub collaborators: Vec<SessionChild>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub collaborators_truncated: bool,
     /// Human-readable note for a not-found result, or a partial one (e.g. the
@@ -130,19 +130,6 @@ impl SessionInfo {
             ..Default::default()
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SessionCollaborator {
-    pub session_id: i32,
-    pub status: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SessionChild {
-    pub session_id: i32,
-    pub task_id: Option<String>,
-    pub status: String,
 }
 
 /// History is bounded independently from the compact session preview.
@@ -214,6 +201,16 @@ impl SessionHistory {
     }
 }
 
+/// Durable delegation links, recoverable after the parent's context compacts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionChild {
+    pub session_id: i32,
+    pub task_id: Option<String>,
+    /// Persisted conversation status; detailed broker reports are obtained with
+    /// get_delegation_status, which has its own task ownership check.
+    pub status: String,
+}
+
 /// Listener-facing access to resolve a session by its codeg conversation id. The
 /// production impl (`crate::commands::session_info::DbSessionInfoLookup`) reads
 /// the DB + parses the on-disk transcript; tests use an in-memory stub. Mirrors
@@ -228,9 +225,7 @@ pub trait SessionInfoAccess: Send + Sync {
     async fn resolve(&self, session_id: i32, max_messages: u32) -> SessionInfo;
 
     /// The listener supplies the caller from its authenticated connection.
-    async fn rename(&self, _caller_id: i32, _session_id: i32, _title: String) -> Result<(), String> {
-        Err("Session rename is unavailable".into())
-    }
+    async fn rename(&self, caller_id: i32, session_id: i32, title: String) -> Result<(), String>;
 
     async fn read_history(
         &self,

@@ -97,13 +97,6 @@ impl ResumedSpawn {
 /// and DB; the mock returns immediately.
 #[async_trait]
 pub trait ConnectionSpawner: Send + Sync {
-    /// Stage the durable delivery subscription before the first child prompt.
-    async fn configure_delivery(
-        &self,
-        connection_id: &str,
-        policy: crate::db::service::turn_delivery_service::DeliveryPolicy,
-    ) -> Result<(), SpawnerError>;
-
     /// Uses the same runtime environment and option probe as the model picker.
     async fn probe_options(
         &self,
@@ -118,6 +111,13 @@ pub trait ConnectionSpawner: Send + Sync {
         &self,
         connection_id: &str,
         requested: &BTreeMap<String, String>,
+    ) -> Result<(), SpawnerError>;
+
+    /// Stage the durable delivery subscription before the first child prompt.
+    async fn configure_delivery(
+        &self,
+        connection_id: &str,
+        policy: crate::db::service::turn_delivery_service::DeliveryPolicy,
     ) -> Result<(), SpawnerError>;
 
     /// Spawn a fresh child ACP connection of `agent_type` in `working_dir`.
@@ -352,14 +352,6 @@ pub mod mock {
 
     #[async_trait]
     impl ConnectionSpawner for MockSpawner {
-        async fn configure_delivery(
-            &self,
-            _: &str,
-            _: crate::db::service::turn_delivery_service::DeliveryPolicy,
-        ) -> Result<(), SpawnerError> {
-            Ok(())
-        }
-
         async fn probe_options(
             &self,
             _: &str,
@@ -378,6 +370,14 @@ pub mod mock {
                 Some(error) => Err(SpawnerError::Spawn(error)),
                 None => Ok(()),
             }
+        }
+
+        async fn configure_delivery(
+            &self,
+            _: &str,
+            _: crate::db::service::turn_delivery_service::DeliveryPolicy,
+        ) -> Result<(), SpawnerError> {
+            Ok(())
         }
 
         async fn spawn(

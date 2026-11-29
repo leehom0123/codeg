@@ -142,9 +142,7 @@ pub async fn list_conversation_collaborators_core(
     conn: &sea_orm::DatabaseConnection,
     conversation_id: i32,
 ) -> Result<Vec<crate::models::DbConversationSummary>, AppCommandError> {
-    let mut collaborators = conversation_service::list_collaborators(conn, conversation_id).await?;
-    collaborators.extend(conversation_service::list_children(conn, conversation_id).await?);
-    Ok(collaborators)
+    Ok(conversation_service::list_collaborators(conn, conversation_id, true).await?)
 }
 
 pub async fn set_conversation_collaborator_core(
@@ -154,11 +152,7 @@ pub async fn set_conversation_collaborator_core(
     target_id: i32,
     linked: bool,
 ) -> Result<(), AppCommandError> {
-    if linked {
-        conversation_service::link_collaborator(conn, conversation_id, target_id).await?;
-    } else {
-        conversation_service::unlink_collaborator(conn, conversation_id, target_id).await?;
-    }
+    conversation_service::set_collaborator(conn, conversation_id, target_id, linked).await?;
     crate::web::event_bridge::emit_event(emitter, COLLABORATION_CHANGED_EVENT, conversation_id);
     Ok(())
 }

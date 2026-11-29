@@ -34,10 +34,10 @@ use crate::acp::delegation::transport::{
     BrokerComputerActRequest, BrokerComputerAppsRequest, BrokerComputerCaptureRequest,
     BrokerComputerLaunchRequest, BrokerComputerSnapshotRequest, BrokerComputerVerifyRequest,
     BrokerComputerWindowsRequest, BrokerCreateAutomationRequest, BrokerCreateWorkTaskRequest,
-    BrokerFeedbackRequest, BrokerListAssistantsRequest, BrokerMessage, BrokerRenameSessionRequest,
-    BrokerRequest, BrokerResponse, BrokerResultSchemaRequest, BrokerResumeTaskRequest,
-    BrokerSessionRequest, BrokerStatusRequest, BrokerSubmitResultRequest,
-    BrokerTaskCompleteRequest, BrokerTaskProgressRequest,
+    BrokerFeedbackRequest, BrokerListAgentOptionsRequest, BrokerListAssistantsRequest,
+    BrokerMessage, BrokerRenameSessionRequest, BrokerRequest, BrokerResponse,
+    BrokerResultSchemaRequest, BrokerResumeTaskRequest, BrokerSessionRequest, BrokerStatusRequest,
+    BrokerSubmitResultRequest, BrokerTaskCompleteRequest, BrokerTaskProgressRequest,
 };
 use crate::acp::delegation::assistants::assistant_not_found_message;
 use crate::acp::delegation::types::{
@@ -501,6 +501,9 @@ impl DelegationListener {
                 // before it forwards an `assistant_id` call — see
                 // `BrokerMessage::Ping`.
                 outcome: serde_json::json!({ "ok": true, "assistants": true, "bots": true }),
+            },
+            BrokerMessage::ListAgentOptions(req) => BrokerResponse {
+                outcome: self.process_list_agent_options(req).await,
             },
             BrokerMessage::ListAssistants(req) => BrokerResponse {
                 outcome: self.process_list_assistants(req).await,
@@ -1068,7 +1071,7 @@ impl DelegationListener {
             Ok(message_id) => {
                 use crate::db::entities::session_message;
                 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-                let mut result = match session_message::Entity::find()
+                match session_message::Entity::find()
                     .filter(session_message::Column::MessageId.eq(message_id.clone()))
                     .one(db)
                     .await
@@ -1077,111 +1080,7 @@ impl DelegationListener {
                         serde_json::json!({"message_id": message_id, "status": row.status, "error": row.error})
                     }
                     _ => serde_json::json!({"message_id": message_id}),
-                };
-                if req.reply && result.get("error").is_none_or(Value::is_null) {
-                    result["automatic_reply"] = true.into();
-                    result["note"] = WAIT_FOR_REPLY.into();
                 }
-                result
-            }
-            Err(error) => serde_json::json!({"error": error.to_string()}),
-        }
-    }
-
-    async fn process_session_digest(
-        &self,
-        token: &str,
-        args: crate::db::service::session_digest_service::DigestInput,
-    ) -> Value {
-        let Some(entry) = self.tokens.lookup(token).await else {
-            return serde_json::json!({"error": "Session digest is unavailable"});
-        };
-        if entry.agent_hosts_tools
-            || !self
-                .broker
-                .config_snapshot()
-                .await
-                .session_messaging_enabled
-        {
-            return serde_json::json!({"error": "Session messaging is disabled"});
-        }
-        let Some(id) = self
-            .parent_lookup
-            .current_conversation_id(&entry.parent_connection_id)
-            .await
-        else {
-            return serde_json::json!({"error": "Caller has no active conversation"});
-        };
-        let Some(db) = self.session_message_db.get() else {
-            return serde_json::json!({"error": "Session digest is unavailable"});
-        };
-        match crate::db::service::session_digest_service::update(db, id, args).await {
-            Ok(digest) => {
-                if let Some(creator) = self.session_creator.get() {
-                    if let Some((_, emitter)) = creator
-                        .manager
-                        .get_state_and_emitter(&entry.parent_connection_id)
-                        .await
-                    {
-                        crate::db::service::session_digest_service::broadcast(db, &emitter, id)
-                            .await;
-                    }
-                }
-                serde_json::json!({"digest": digest, "dismissedSuggestions": digest.dismissed_suggestions})
-            }
-            Err(error) => serde_json::json!({"error": error.to_string()}),
-        }
-    }
-
-    async fn process_session_brief(
-        &self,
-        token: &str,
-        args: crate::db::service::conversation_context_service::BriefOperation,
-    ) -> Value {
-        let Some(entry) = self.tokens.lookup(token).await else {
-            return serde_json::json!({"error": "Session brief is unavailable"});
-        };
-        if entry.agent_hosts_tools
-            || !self
-                .broker
-                .config_snapshot()
-                .await
-                .session_messaging_enabled
-        {
-            return serde_json::json!({"error": "Session messaging is disabled"});
-        }
-        let Some(id) = self
-            .parent_lookup
-            .current_conversation_id(&entry.parent_connection_id)
-            .await
-        else {
-            return serde_json::json!({"error": "Caller has no active conversation"});
-        };
-        let Some(db) = self.session_message_db.get() else {
-            return serde_json::json!({"error": "Session brief is unavailable"});
-        };
-        let changed = !matches!(
-            &args,
-            crate::db::service::conversation_context_service::BriefOperation::Read
-        );
-        match crate::db::service::conversation_context_service::update_brief(db, id, args).await {
-            Ok(brief) => {
-                if changed {
-                    if let Some(creator) = self.session_creator.get() {
-                        if let Some((_, emitter)) = creator
-                            .manager
-                            .get_state_and_emitter(&entry.parent_connection_id)
-                            .await
-                        {
-                            crate::web::event_bridge::emit_event(
-                                &emitter,
-                                "session-brief://changed",
-                                serde_json::json!({"conversationId": id}),
-                            );
-                        }
-                    }
-                }
-                serde_json::json!({"brief": brief})
             }
             Err(error) => serde_json::json!({"error": error.to_string()}),
         }
@@ -1373,6 +1272,21 @@ impl DelegationListener {
             Ok(ids) => ids,
             Err(error) => return serde_json::json!({"error": error}),
         };
+    async fn process_rename_session(&self, req: BrokerRenameSessionRequest) -> Value {
+        let Some(entry) = self.tokens.lookup(&req.token).await else {
+            return serde_json::json!({"error": "Session rename is unavailable"});
+        };
+        if entry.agent_hosts_tools {
+            return serde_json::json!({"error": "Session rename is unavailable"});
+        }
+        let Some(caller_id) = self
+            .parent_lookup
+            .current_conversation_id(&entry.parent_connection_id)
+            .await
+        else {
+            return serde_json::json!({"error": "Caller has no active conversation"});
+        };
+        let session_id = req.session_id.unwrap_or(caller_id);
         match self
             .session_info
             .rename(caller_id, session_id, req.title.clone())
@@ -1792,6 +1706,44 @@ impl DelegationListener {
         serde_json::json!({ "assistants": roster })
     }
 
+    async fn process_list_agent_options(&self, req: BrokerListAgentOptionsRequest) -> Value {
+        let Some(entry) = self.tokens.lookup(&req.token).await else {
+            return serde_json::json!({"error": "invalid token"});
+        };
+        if entry.agent_hosts_tools {
+            return serde_json::json!({"error": "tool is unavailable for this agent"});
+        }
+        let Some(agent_type) = crate::models::AgentType::from_wire(&req.agent_type) else {
+            return serde_json::json!({"error": "invalid agent_type"});
+        };
+        let inherited_mode_id = match self.session_creator.get() {
+            Some(creator) => {
+                creator
+                    .inherited_mode_id(&entry.parent_connection_id, agent_type)
+                    .await
+            }
+            None => None,
+        };
+        match self
+            .broker
+            .list_agent_options(
+                &entry.parent_connection_id,
+                agent_type,
+                Some(entry.working_dir.to_string_lossy().into_owned()),
+            )
+            .await
+        {
+            Ok(options) => serde_json::json!({
+                "agent_type": req.agent_type,
+                "model_option_id": options.model_option_id,
+                "models": options.models,
+                "modes": options.modes,
+                "inherited_mode_id": inherited_mode_id,
+            }),
+            Err(error) => serde_json::json!({"error": error}),
+        }
+    }
+
     async fn process(&self, req: BrokerRequest) -> DelegationTaskReport {
         // 1. Token + parent_connection_id consistency check. Treat both as
         //    "canceled" since the LLM can't usefully react to either —
@@ -1905,7 +1857,7 @@ impl DelegationListener {
             Err(error) => return report_failed("invalid_configuration", &error.to_string()),
         };
         self.broker
-            .start_delegation_with_options(delegation_req, notify_mode, follow, selection)
+            .start_delegation_configured(delegation_req, selection, notify_mode, follow)
             .await
     }
 
@@ -5187,6 +5139,92 @@ mod tests {
             )
             .await;
         (make_listener(broker, tokens.clone(), Some(1)), tokens)
+    }
+
+    #[tokio::test]
+    async fn assistant_delegation_accepts_explicit_model_and_keeps_identity() {
+        let mock = Arc::new(MockSpawner::new());
+        *mock.options.lock().await = serde_json::from_value(json!({
+            "modes": null,
+            "config_options": [{"id":"model", "name":"Model", "description":null,
+                "category":"model", "kind":{"type":"select", "current_value":"alpha",
+                    "options":[{"value":"alpha","name":"Alpha","description":null}], "groups":[]}}]
+        }))
+        .unwrap();
+        mock.queue_spawn(Ok("selected-child".into())).await;
+        mock.queue_send(Ok(42)).await;
+        let (listener, _) = assistant_listener(mock.clone()).await;
+        let report = serve(
+            listener,
+            call(json!({
+                "assistant_id": 3, "agent_type": "claude_code", "task": "review", "model": "alpha"
+            })),
+        )
+        .await;
+        assert_eq!(report["assistant_id"], 3);
+        assert_eq!(report["status"], "running");
+        let spawns = mock.spawn_args.lock().await;
+        assert_eq!(spawns[0].agent_type, AgentType::Codex);
+        assert_eq!(
+            spawns[0]
+                .preferred_config_values
+                .get("model")
+                .map(String::as_str),
+            Some("alpha")
+        );
+        let sends = mock.send_args.lock().await;
+        let assistant = sends[0].link.assistant.as_ref().unwrap();
+        assert_eq!(assistant.id, Some(3));
+        assert_eq!(
+            assistant
+                .snapshot
+                .agent_options
+                .config_values
+                .get("model")
+                .map(String::as_str),
+            Some("alpha")
+        );
+    }
+
+    #[tokio::test]
+    async fn list_agent_options_requires_token_and_host_tool_access() {
+        let (listener, tokens) = assistant_listener(Arc::new(MockSpawner::new())).await;
+        let request = |token: &str| BrokerListAgentOptionsRequest {
+            token: token.into(),
+            agent_type: "codex".into(),
+        };
+        let invalid = listener
+            .process_list_agent_options(request("invalid"))
+            .await;
+        assert_eq!(invalid["error"], "invalid token");
+        tokens
+            .register(
+                "hosted".into(),
+                TokenEntry {
+                    agent_hosts_tools: true,
+                    parent_connection_id: "parent-conn".into(),
+                    working_dir: PathBuf::from("/tmp"),
+                },
+            )
+            .await;
+        let hosted = listener.process_list_agent_options(request("hosted")).await;
+        assert!(hosted.get("error").is_some());
+        let allowed = serve(
+            listener.clone(),
+            BrokerMessage::ListAgentOptions(request("tok")),
+        )
+        .await;
+        assert_eq!(allowed["models"], json!([]));
+        assert!(allowed.get("error").is_none());
+        listener
+            .broker
+            .set_config(DelegationConfig::default())
+            .await;
+        assert!(listener
+            .process_list_agent_options(request("tok"))
+            .await
+            .get("error")
+            .is_some());
     }
 
     async fn serve(listener: Arc<DelegationListener>, msg: BrokerMessage) -> Value {

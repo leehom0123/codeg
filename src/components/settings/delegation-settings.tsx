@@ -406,22 +406,6 @@ export function DelegationSettingsSection() {
               }
             />
           </SettingCard>
-          <SettingCard className="mt-3">
-            <SettingRow
-              icon={Power}
-              title={t("sessionMessaging")}
-              description={t("sessionMessagingHint")}
-              htmlFor="session-messaging-enabled"
-              control={
-                <Switch
-                  id="session-messaging-enabled"
-                  checked={sessionMessaging}
-                  onCheckedChange={setSessionMessaging}
-                  disabled={loading || saving}
-                />
-              }
-            />
-          </SettingCard>
           {/* The assistants @ hands work to are the owner's assistants,
               managed in the sidebar's group of them. */}
           <SettingCard className="mt-3">
@@ -442,6 +426,22 @@ export function DelegationSettingsSection() {
                 >
                   {t("assistantsMovedOpen")}
                 </Button>
+              }
+            />
+          </SettingCard>
+          <SettingCard className="mt-3">
+            <SettingRow
+              icon={Power}
+              title={t("sessionMessaging")}
+              description={t("sessionMessagingHint")}
+              htmlFor="session-messaging-enabled"
+              control={
+                <Switch
+                  id="session-messaging-enabled"
+                  checked={sessionMessaging}
+                  onCheckedChange={setSessionMessaging}
+                  disabled={loading || saving}
+                />
               }
             />
           </SettingCard>

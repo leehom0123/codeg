@@ -50,14 +50,14 @@ async fn begin_with_state(
     policy: Option<&DeliveryPolicy>,
     state: &str,
 ) -> Result<String, DbErr> {
-    let txn = db.begin().await?;
+    let txn = queue::begin_write(db).await?;
     let turn_id = uuid::Uuid::new_v4().to_string();
     let input = match input_message_id {
         Some(id) => {
             session_message::Entity::find()
                 .filter(session_message::Column::MessageId.eq(id))
                 .filter(session_message::Column::ConversationId.eq(conversation_id))
-                .filter(session_message::Column::Status.is_in(["dispatching", "in_flight", "received"]))
+                .filter(session_message::Column::Status.eq("in_flight"))
                 .one(&txn)
                 .await?
         }
@@ -172,7 +172,7 @@ async fn bind_in_tx<C: ConnectionTrait>(
             Expr::value(turn_id),
         )
         .filter(session_message::Column::Id.eq(message_id))
-        .filter(session_message::Column::Status.is_in(["dispatching", "in_flight", "received"]))
+        .filter(session_message::Column::Status.eq("in_flight"))
         .exec(db)
         .await?;
     Ok(())
@@ -244,7 +244,7 @@ pub async fn unbind(
             Expr::value(None::<String>),
         )
         .filter(session_message::Column::Id.eq(message_id))
-        .filter(session_message::Column::Status.is_in(["dispatching", "in_flight", "received"]))
+        .filter(session_message::Column::Status.eq("in_flight"))
         .exec(&txn)
         .await?;
     conversation_turn::Entity::update_many()
@@ -304,9 +304,7 @@ pub async fn complete(
     let inputs = session_message::Entity::find()
         .filter(session_message::Column::RecipientTurnId.eq(turn_id))
         .filter(session_message::Column::Status.is_in([
-            "dispatching",
             "in_flight",
-            "received",
             "interrupted",
             "completed",
             "failed",
@@ -393,11 +391,13 @@ async fn deliver_in_tx<C: ConnectionTrait>(
         db,
         turn.conversation_id,
         recipient,
-        turn.result_text
-            .as_deref()
-            .filter(|text| !text.trim().is_empty())
-            .unwrap_or("The delegated turn returned no text.")
-            .to_owned(),
+        format!(
+            "[Result from conversation {}; turn {}; stop_reason {}]\n\n{}",
+            turn.conversation_id,
+            turn.turn_id,
+            turn.stop_reason.as_deref().unwrap_or("unknown"),
+            turn.result_text.as_deref().unwrap_or_default()
+        ),
         "queue".into(),
         false,
         Some(&provenance),
@@ -428,7 +428,7 @@ pub(crate) async fn capture_recovery(
         .map(|turn| turn.turn_id)
         .collect();
     let messages = session_message::Entity::find()
-        .filter(session_message::Column::Status.is_in(["dispatching", "in_flight", "received"]))
+        .filter(session_message::Column::Status.eq("in_flight"))
         .filter(session_message::Column::UpdatedAt.lte(before))
         .all(&txn)
         .await?
@@ -482,10 +482,7 @@ pub(crate) async fn recover_captured(
             .col_expr(session_message::Column::Error, Expr::value("delivery unconfirmed: CLI may have accepted it before Codeg stopped; not automatically replayed"))
             .col_expr(session_message::Column::UpdatedAt, Expr::value(Utc::now()))
             .filter(session_message::Column::Id.is_in(snapshot.messages))
-            .filter(session_message::Column::Status.is_in(["in_flight", "received"]))
-            .exec(&txn)
-            .await?;
-        txn.commit().await?;
+            .filter(session_message::Column::Status.eq("in_flight")).exec(db).await?;
     }
     Ok(())
 }
@@ -551,7 +548,7 @@ mod tests {
         recover(&db.conn).await.unwrap();
         let messages = queue::queued(&db.conn).await.unwrap();
         assert_eq!(messages.len(), 1);
-        assert_eq!(messages[0].message, "saved result");
+        assert!(messages[0].message.contains("saved result"));
     }
 
     #[tokio::test]
@@ -603,7 +600,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        queue::claim(&db.conn, &row, true).await.unwrap();
+        queue::claim(&db.conn, &row).await.unwrap();
         // No process/connection identity is part of this continuation's binding.
         let next = begin(&db.conn, child, Some(&message_id), None)
             .await
@@ -689,7 +686,7 @@ mod tests {
                 break;
             }
             assert_eq!(message.status, "queued");
-            assert!(queue::claim(&db.conn, &message, true).await.unwrap());
+            assert!(queue::claim(&db.conn, &message).await.unwrap());
             turn = begin(&db.conn, to, Some(&id), None).await.unwrap();
             std::mem::swap(&mut from, &mut to);
         }
@@ -706,7 +703,7 @@ mod tests {
             .await
             .unwrap();
         let input = queue::queued(&db.conn).await.unwrap().remove(0);
-        queue::claim(&db.conn, &input, true).await.unwrap();
+        queue::claim(&db.conn, &input).await.unwrap();
         let turn = begin(&db.conn, b, Some(&id), None).await.unwrap();
         complete(&db.conn, &turn, "end_turn", "answer")
             .await
@@ -729,7 +726,7 @@ mod tests {
                 .await
                 .unwrap();
         let row = queue::queued(&db.conn).await.unwrap().remove(0);
-        queue::claim(&db.conn, &row, true).await.unwrap();
+        queue::claim(&db.conn, &row).await.unwrap();
         let turn = begin(&db.conn, child, Some(&message_id), None)
             .await
             .unwrap();
@@ -765,7 +762,7 @@ mod tests {
             .await
             .unwrap();
         let row = queue::queued(&db.conn).await.unwrap().remove(0);
-        queue::claim(&db.conn, &row, true).await.unwrap();
+        queue::claim(&db.conn, &row).await.unwrap();
         let turn = begin(&db.conn, child, Some(&message), None).await.unwrap();
         db.conn.execute(Statement::from_string(DbBackend::Sqlite,"CREATE TRIGGER reject_delivery BEFORE INSERT ON session_message BEGIN SELECT RAISE(ABORT, 'test'); END".to_owned())).await.unwrap();
         assert!(complete(&db.conn, &turn, "end_turn", "answer")
@@ -799,7 +796,7 @@ mod tests {
         .await
         .unwrap();
         let message = queue::queued(&db.conn).await.unwrap().remove(0);
-        queue::claim(&db.conn, &message, true).await.unwrap();
+        queue::claim(&db.conn, &message).await.unwrap();
         let live = begin(&db.conn, b, Some(&id), None).await.unwrap();
         recover_captured(&db.conn, snapshot).await.unwrap();
         assert_eq!(
@@ -845,7 +842,7 @@ mod tests {
             .await
             .unwrap();
         let row = queue::queued(&db.conn).await.unwrap().remove(0);
-        queue::claim(&db.conn, &row, true).await.unwrap();
+        queue::claim(&db.conn, &row).await.unwrap();
         begin(&db.conn, child, Some(&row.message_id), None)
             .await
             .unwrap();

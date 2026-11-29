@@ -2401,6 +2401,23 @@ impl ConnectionManager {
             state.turn_database = Some(db.conn.clone());
             state.pending_delivery = None;
         }
+        match self
+            .send_prompt_inner(
+                conn_id,
+                blocks,
+                user_message,
+                internal_suffix,
+                reply_token,
+                receipt,
+                hold_token.as_deref(),
+            )
+            .await
+            .map_err(|error| AcpError::protocol(error.to_string()))?;
+            let mut state = state_arc.write().await;
+            state.pending_turn_id = Some(turn_id);
+            state.turn_database = Some(db.conn.clone());
+            state.pending_delivery = None;
+        }
         // Final question validation shares the normal send-failure path: a
         // rejected/expired reservation must also settle the status written above.
         let digest_admission = if let (Some(token), Some(text), Some(cid)) = (
@@ -4633,6 +4650,7 @@ impl ConnectionManager {
                 emitter,
                 text,
                 blocks,
+                None,
                 expect_turns_completed,
                 None,
             )
@@ -4730,8 +4748,8 @@ impl ConnectionManager {
             emitter,
             text,
             None,
-            None,
             Some(message_delivery),
+            None,
         )
         .await
         .map(|(_, outcome)| outcome)
@@ -4744,8 +4762,8 @@ impl ConnectionManager {
         emitter: EventEmitter,
         text: String,
         blocks: Option<Vec<PromptInputBlock>>,
-        expect_turns_completed: Option<u64>,
         message_delivery: Option<super::session_messages::SessionMessageDelivery>,
+        expect_turns_completed: Option<u64>,
     ) -> Result<(FeedbackItem, SteerOutcome), AcpError> {
         // Cheap pre-flight, NOT the authoritative check (that's the loop's
         // idle arm replying `NoActiveTurn`): skip the round-trip when no turn
@@ -4860,8 +4878,8 @@ impl ConnectionManager {
                 cmd_tx
                     .send(ConnectionCommand::Steer {
                         blocks: wire_blocks,
-                        expect_turns_completed,
                         message_delivery,
+                        expect_turns_completed,
                         reply: reply_tx,
                     })
                     .await
@@ -5957,20 +5975,6 @@ pub struct ConnectionManagerSpawner {
 
 #[async_trait::async_trait]
 impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpawner {
-    async fn configure_delivery(
-        &self,
-        connection_id: &str,
-        policy: crate::db::service::turn_delivery_service::DeliveryPolicy,
-    ) -> Result<(), crate::acp::delegation::spawner::SpawnerError> {
-        let state = self.manager.get_state(connection_id).await.ok_or_else(|| {
-            crate::acp::delegation::spawner::SpawnerError::Spawn(
-                "child connection is unavailable".into(),
-            )
-        })?;
-        state.write().await.pending_delivery = Some(policy);
-        Ok(())
-    }
-
     async fn probe_options(
         &self,
         parent_connection_id: &str,
@@ -6022,6 +6026,20 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
             .map_err(|error| SpawnerError::Spawn(error.to_string()))?;
         crate::acp::delegation::models::validate_config_values(&snapshot.config_options, requested)
             .map_err(SpawnerError::Spawn)
+    }
+
+    async fn configure_delivery(
+        &self,
+        connection_id: &str,
+        policy: crate::db::service::turn_delivery_service::DeliveryPolicy,
+    ) -> Result<(), crate::acp::delegation::spawner::SpawnerError> {
+        let state = self.manager.get_state(connection_id).await.ok_or_else(|| {
+            crate::acp::delegation::spawner::SpawnerError::Spawn(
+                "child connection is unavailable".into(),
+            )
+        })?;
+        state.write().await.pending_delivery = Some(policy);
+        Ok(())
     }
 
     async fn spawn(

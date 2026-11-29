@@ -43,14 +43,6 @@
           "type": "string",
           "description": "Absolute path the sub-agent runs in. Defaults to this session's working directory."
         },
-        "model": {
-          "type": "string",
-          "description": "Optional model slug from list_agent_options."
-        },
-        "reasoning": {
-          "type": "string",
-          "description": "Optional reasoning value supported by the selected model. Query list_agent_options for the available levels."
-        },
         "notify_mode": {
           "type": "string",
           "enum": [
@@ -64,6 +56,14 @@
           "type": "boolean",
           "default": false,
           "description": "Also deliver results of later turns in this child conversation, even after reconnects. This subscription does not keep its process running. Independent of notify_mode, which controls only the first turn. If reply_back and follow both target you for the same turn, Codeg sends one result. Requires session messaging."
+        },
+        "model": {
+          "type": "string",
+          "description": "Optional exact model slug from list_agent_options. Overrides the agent or assistant saved model for this task."
+        },
+        "reasoning": {
+          "type": "string",
+          "description": "Optional reasoning level from list_agent_options for the chosen model. Overrides the saved level for this task; unsupported values are rejected before the task starts."
         }
       }
     }
@@ -109,7 +109,7 @@
   },
   {
     "name": "create_session",
-    "description": "Create an independent Codeg conversation for work that needs its own context and ongoing collaboration. Use it when separate conversations are requested or when a task benefits from several rounds with an independent collaborator. Specify a title, first message, model, reasoning setting, and permission mode. By default it uses your current agent type and folder. Returns conversation_id after starting the first message. The new conversation keeps its own history and is linked as your collaborator. Its first answer comes back automatically. Keep working on independent steps or end your turn while you wait. Resume when the incoming answer wakes your conversation. Use send_to_session with the returned ID for later messages.",
+    "description": "Create an independent Codeg conversation. Specify a title, first message, model, reasoning setting, and permission mode. By default it uses the current conversation's agent type and folder. Use this when the user asks to create separate conversations, have multiple sessions chat, or take turns continuing a story. Returns conversation_id after starting the first message. The conversation has its own history and stays available after the creator finishes. It is automatically linked as an independent collaborator of the creator. The first answer is sent back automatically. Use send_to_session with reply=true for later messages. Finish your turn after creating or sending so the automatic answers can arrive as visible incoming messages and start the next turn; do not poll get_session_info for answers.",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -381,6 +381,8 @@
   {
     "name": "get_session_info",
     "description": "Look up a session/conversation the user referenced in their message and return what it is: its title, which agent ran it, its status, workspace folder, git branch, model, message count, and token-usage stats — and, on request, a compact view of its most recent messages. RECOGNIZING A MENTIONED SESSION: the user can @-mention a past session directly in their message — it appears as a Markdown link `[Session title](codeg://session/<number>)`, whose text is that session's title and whose `<number>` is codeg's internal conversation id (e.g. `[Fix auth](codeg://session/214)` is the session titled 'Fix auth'). Such a mention IS the user explicitly pointing you at that session, even when they never name this tool — call it whenever what that session is about or what happened in it matters to the request (e.g. to continue its work, build on its results, answer questions about it, or summarize it). If the message mentions several sessions, make one call per session. Pass the NUMBER from the reference as `session_id` (it is codeg's internal conversation id, NOT the agent's own session id). Returns up to 200 direct delegation children (session_id, task_id, status), even when the transcript is unavailable. children_truncated indicates additional children. Use get_delegation_status for detailed task reports. Independent collaboration sessions created by this session are listed in collaborators. The result is read-only and never modifies the session. A session that no longer exists returns a `found: false` result you can act on — it is not an error. Use this for a specific lookup. When an automatic reply is pending, end your turn rather than polling. Recently returned unchanged messages are omitted unless refresh is true.",
+    "name": "get_session_info",
+    "description": "Look up a session/conversation the user referenced in their message and return what it is: its title, which agent ran it, its status, workspace folder, git branch, model, message count, and token-usage stats — and, on request, a compact view of its most recent messages. RECOGNIZING A MENTIONED SESSION: the user can @-mention a past session directly in their message — it appears as a Markdown link `[Session title](codeg://session/<number>)`, whose text is that session's title and whose `<number>` is codeg's internal conversation id (e.g. `[Fix auth](codeg://session/214)` is the session titled 'Fix auth'). Such a mention IS the user explicitly pointing you at that session, even when they never name this tool — call it whenever what that session is about or what happened in it matters to the request (e.g. to continue its work, build on its results, answer questions about it, or summarize it). If the message mentions several sessions, make one call per session. Pass the NUMBER from the reference as `session_id` (it is codeg's internal conversation id, NOT the agent's own session id). Also returns up to 200 persisted direct children (session_id, task_id, conversation status); children_truncated indicates additional children. Use get_delegation_status for detailed task reports. Independent collaboration sessions are listed separately in collaborators. The result is read-only and never modifies the session. A session that no longer exists returns a `found: false` result you can act on — it is not an error.",
     "inputSchema": {
       "type": "object",
       "required": [
@@ -405,7 +407,7 @@
   },
   {
     "name": "read_session_history",
-    "description": "Read older context from a Codeg session. After context compaction or resuming work, start with get_current_session for your session ID and any brief it returns. Use this tool when you still need a conversation ID, an earlier agreement, or a result. Use query to search for a distinctive phrase or ID and fetch more pages only as needed. session_id is the number from codeg://session/<id>. The newest matching turns are returned in chronological order with their original IDs. Pass oldest_id as before for the next older page. before is exclusive. query is a case-insensitive literal substring over text, thinking, and errors, plus tool names and input/output previews when include_tools=true. An unknown cursor returns an explanation. Transcript rewrites or compaction can invalidate cursors. Images and raw tool payloads are omitted. Each read parses the full transcript under the same concurrency and timeout limits as get_session_info.",
+    "description": "Read older context from a codeg session without changing it. session_id is the number from codeg://session/<id>. Returns the newest matching turns in chronological order, with original transcript IDs. Pass oldest_id as before for the next older page; before is exclusive. query is a case-insensitive literal substring over full text/thinking/errors (also tool names/input/output previews when include_tools=true). An unknown before returns an explanation instead of restarting. IDs remain usable while the underlying transcript preserves them; rewriting/compaction can invalidate them. No images or raw tool payloads are returned. The full transcript is parsed on each read, subject to the same concurrency and timeout limits as get_session_info. Use get_session_info to recover persisted child session IDs, task_ids and conversation statuses after context compaction; use get_delegation_status for detailed task reports.",
     "inputSchema": {
       "type": "object",
       "required": [

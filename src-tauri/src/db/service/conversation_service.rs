@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, DatabaseConnection, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set,
 };
 
 use crate::db::entities::conversation::ConversationKind;
@@ -2167,12 +2167,19 @@ pub async fn list_children(
 }
 
 /// Independent collaboration links are directional and separate from delegation.
-pub async fn link_collaborator(
+pub async fn set_collaborator(
     conn: &impl sea_orm::ConnectionTrait,
     source_id: i32,
     target_id: i32,
+    linked: bool,
 ) -> Result<(), DbError> {
+    use crate::db::entities::conversation_collaborator as link;
     use sea_orm::{DbBackend, Statement};
+
+    if !linked {
+        link::Entity::delete_by_id((source_id, target_id)).exec(conn).await?;
+        return Ok(());
+    }
     let result = conn.execute(Statement::from_sql_and_values(
         DbBackend::Sqlite,
         "INSERT INTO conversation_collaborator (source_id, target_id)
@@ -2189,30 +2196,25 @@ pub async fn link_collaborator(
     Ok(())
 }
 
-pub async fn unlink_collaborator(
-    conn: &DatabaseConnection,
-    source_id: i32,
-    target_id: i32,
-) -> Result<(), DbError> {
-    crate::db::entities::conversation_collaborator::Entity::delete_by_id((source_id, target_id))
-        .exec(conn)
-        .await?;
-    Ok(())
-}
-
 pub async fn list_collaborators(
     conn: &DatabaseConnection,
     source_id: i32,
+    include_children: bool,
 ) -> Result<Vec<DbConversationSummary>, DbError> {
     use crate::db::entities::conversation_collaborator as link;
+    use sea_orm::Condition;
 
     let linked = link::Entity::find()
         .select_only()
         .column(link::Column::TargetId)
         .filter(link::Column::SourceId.eq(source_id))
         .into_query();
+    let mut related = Condition::any().add(conversation::Column::Id.in_subquery(linked));
+    if include_children {
+        related = related.add(conversation::Column::ParentId.eq(source_id));
+    }
     let rows = conversation::Entity::find()
-        .filter(conversation::Column::Id.in_subquery(linked))
+        .filter(related)
         .filter(conversation::Column::DeletedAt.is_null())
         .order_by_desc(conversation::Column::CreatedAt)
         .order_by_desc(conversation::Column::Id)
@@ -2317,27 +2319,29 @@ mod tests {
     use crate::db::test_helpers::{fresh_in_memory_db, seed_folder};
 
     #[tokio::test]
-    async fn independent_collaboration_does_not_change_delegation_links() {
+    async fn independent_collaborator_keeps_root_kind_and_can_be_unlinked() {
         let db = fresh_in_memory_db().await;
         let folder = seed_folder(&db, "/tmp/codeg-collaborator").await;
         let (parent, child) = seed_parent_with_child(&db.conn, folder).await;
         let peer = create(&db.conn, folder, AgentType::Codex, None, None)
             .await
             .unwrap();
-        link_collaborator(&db.conn, parent, peer.id).await.unwrap();
-        link_collaborator(&db.conn, parent, peer.id).await.unwrap();
+        set_collaborator(&db.conn, parent, peer.id, true).await.unwrap();
+        set_collaborator(&db.conn, parent, peer.id, true).await.unwrap();
 
-        let peers = list_collaborators(&db.conn, parent).await.unwrap();
+        let peers = list_collaborators(&db.conn, parent, false).await.unwrap();
         assert_eq!(peers.len(), 1);
         assert_eq!(peers[0].id, peer.id);
         assert!(peers[0].parent_id.is_none());
-        let children = list_children(&db.conn, parent).await.unwrap();
-        assert_eq!(
-            children.iter().map(|row| row.id).collect::<Vec<_>>(),
-            vec![child]
-        );
-        assert!(link_collaborator(&db.conn, parent, child).await.is_err());
-        assert!(link_collaborator(&db.conn, parent, parent).await.is_err());
+        assert!(list_children(&db.conn, parent).await.unwrap().iter().all(|row| row.id == child));
+        let combined = list_collaborators(&db.conn, parent, true).await.unwrap();
+        assert_eq!(combined.len(), 2);
+        assert!(set_collaborator(&db.conn, parent, child, true).await.is_err());
+        assert!(set_collaborator(&db.conn, parent, parent, true).await.is_err());
+
+        set_collaborator(&db.conn, parent, peer.id, false).await.unwrap();
+        assert!(list_collaborators(&db.conn, parent, false).await.unwrap().is_empty());
+        assert_eq!(get_by_id(&db.conn, peer.id).await.unwrap().id, peer.id);
     }
 
     #[tokio::test]

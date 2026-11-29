@@ -539,7 +539,7 @@ async fn dispatch(
         return Ok(());
     };
     if !broker.config_snapshot().await.session_messaging_enabled
-        || !queue::claim(db, &row, busy).await?
+        || !queue::claim(db, &row).await?
     {
         return Ok(());
     }
@@ -796,7 +796,7 @@ mod reply_prompt_tests {
         .await
         .unwrap();
         let input = queue::queued(&db.conn).await.unwrap().pop().unwrap();
-        queue::claim(&db.conn, &input, false).await.unwrap();
+        queue::claim(&db.conn, &input).await.unwrap();
         let turn = turn_delivery_service::begin(&db.conn, worker, Some(&message), None)
             .await
             .unwrap();

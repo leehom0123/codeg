@@ -482,7 +482,10 @@ pub(crate) async fn recover_captured(
             .col_expr(session_message::Column::Error, Expr::value("delivery unconfirmed: CLI may have accepted it before Codeg stopped; not automatically replayed"))
             .col_expr(session_message::Column::UpdatedAt, Expr::value(Utc::now()))
             .filter(session_message::Column::Id.is_in(snapshot.messages))
-            .filter(session_message::Column::Status.eq("in_flight")).exec(db).await?;
+            .filter(session_message::Column::Status.is_in(["in_flight", "received"]))
+            .exec(&txn)
+            .await?;
+        txn.commit().await?;
     }
     Ok(())
 }

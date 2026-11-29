@@ -118,7 +118,7 @@ jobs:
           if-no-files-found: error
 
       - name: Install Linux desktop dependencies
-        if: runner.os == 'Linux'
+        if: matrix.bundles != ''
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
@@ -127,18 +127,19 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build desktop installers
+        if: matrix.bundles != ''
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
           BUNDLES: ${{ matrix.bundles }}
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then export CARGO_BUILD_JOBS=2; fi
-          if [[ "$RUNNER_OS" == macOS ]]; then export APPLE_SIGNING_IDENTITY=-; fi
           pnpm tauri build --target "$TARGET" --bundles "$BUNDLES" \
             --config '{"build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}'
 
       - name: Name desktop artifact
         id: desktop_package
+        if: matrix.bundles != ''
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -147,6 +148,7 @@ jobs:
           echo "name=codeg-desktop-${version}-custom-${SOURCE_SHA:0:8}-${PLATFORM}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
+        if: matrix.bundles != ''
         with:
           name: ${{ steps.desktop_package.outputs.name }}
           path: |
@@ -157,7 +159,7 @@ jobs:
           if-no-files-found: error
 
   build_linux:
-    name: Server and Desktop ${{ matrix.platform }}
+    name: Server ${{ matrix.platform }}
     needs: web
     strategy:
       matrix:
@@ -166,35 +168,7 @@ jobs:
             platform: linux-x64
             suffix: ""
             target: x86_64-unknown-linux-gnu
-            bundles: deb,rpm
-    runs-on: ${{ matrix.runner }}
-    steps: *build_steps
-
-  build_macos_arm64:
-    name: Server and Desktop ${{ matrix.platform }}
-    needs: web
-    strategy:
-      matrix:
-        include:
-          - runner: macos-15
-            platform: darwin-arm64
-            suffix: ""
-            target: aarch64-apple-darwin
-            bundles: dmg
-    runs-on: ${{ matrix.runner }}
-    steps: *build_steps
-
-  build_macos_intel:
-    name: Server and Desktop ${{ matrix.platform }}
-    needs: web
-    strategy:
-      matrix:
-        include:
-          - runner: macos-15-intel
-            platform: darwin-x64
-            suffix: ""
-            target: x86_64-apple-darwin
-            bundles: dmg
+            bundles: ""
     runs-on: ${{ matrix.runner }}
     steps: *build_steps
 
@@ -246,36 +220,19 @@ jobs:
             archive=codeg-server-windows-x64.zip
             (cd "artifacts/$server" && zip -qr "../../$archive" .)
             jq -n --arg version "$version" '{version: $version, platforms: {}}' > latest.json
-          elif [[ "$PLATFORM" == linux-x64 ]]; then
-            test "$release_status" = false
-            deb=("$desktop_dir"/**/*.deb)
-            rpm=("$desktop_dir"/**/*.rpm)
-            test "${#deb[@]}" -eq 1
-            test "${#rpm[@]}" -eq 1
-            desktop=("${deb[0]}" "${rpm[0]}")
-            keys=(linux-x86_64-deb linux-x86_64-rpm)
-            archive=codeg-server-linux-x64.tar.gz
-            cp "artifacts/$server/$server.tar.gz" "$archive"
-            gh release download "$tag" --pattern latest.json
-            jq -e --arg version "$version" '.version == $version and (.platforms["windows-x86_64"] != null)' latest.json >/dev/null
           else
             test "$release_status" = false
-            dmg=("$desktop_dir"/**/*.dmg)
-            test "${#dmg[@]}" -eq 1
-            desktop=("codeg_${version}_${PLATFORM}.dmg")
-            cp "${dmg[0]}" "${desktop[0]}"
-            archive="codeg-server-${PLATFORM}.tar.gz"
+            archive=codeg-server-${PLATFORM}.tar.gz
             cp "artifacts/$server/$server.tar.gz" "$archive"
+            desktop=()
+            gh release download "$tag" --pattern latest.json
+            jq -e --arg version "$version" '.version == $version and (.platforms["windows-x86_64"] != null)' latest.json >/dev/null
           fi
 
-          assets=("$archive" "${desktop[@]}")
+          assets=("$archive" ${desktop[@]+"${desktop[@]}"})
           for asset in "${assets[@]}"; do
             pnpm tauri signer sign --app-version "$version" "$asset"
           done
-          if [[ "$PLATFORM" == darwin-* ]]; then
-            gh release upload "$tag" --clobber "${assets[@]}" "${assets[@]/%/.sig}"
-            exit 0
-          fi
           for i in "${!desktop[@]}"; do
             asset="${desktop[$i]}"
             jq --arg key "${keys[$i]}" --arg url "$base/$(basename "$asset")" \
@@ -288,7 +245,7 @@ jobs:
           if [[ -z "$release_status" ]]; then
             previous_tag="$(git describe --first-parent --tags --match 'custom-*' --exclude "$tag" --abbrev=0 "$SOURCE_SHA" 2>/dev/null || true)"
             {
-              printf '%s\n' 'Windows x64 desktop and server packages are published first. Linux x64 and macOS packages are added after their builds succeed.'
+              printf '%s\n' 'Windows x64 desktop and server packages are published first. The Linux x64 server package is added after its build succeeds. macOS packages are not built.'
               if [[ -n "$previous_tag" ]]; then
                 printf '\n## Changes since %s\n\n' "$previous_tag"
                 git log --first-parent --format='- %s (%h)' "${previous_tag}..${SOURCE_SHA}"
@@ -321,24 +278,4 @@ jobs:
       contents: write
     env:
       PLATFORM: linux-x64
-    steps: *publish_steps
-
-  publish_macos_arm64:
-    name: Add macOS Apple silicon packages
-    needs: [build_macos_arm64, publish_windows]
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: write
-    env:
-      PLATFORM: darwin-arm64
-    steps: *publish_steps
-
-  publish_macos_intel:
-    name: Add macOS Intel packages
-    needs: [build_macos_intel, publish_windows]
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: write
-    env:
-      PLATFORM: darwin-x64
     steps: *publish_steps

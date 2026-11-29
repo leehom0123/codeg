@@ -201,6 +201,7 @@
         "conversation_id": { "type": "integer", "minimum": 1 },
         "message": { "type": "string", "minLength": 1 },
         "mode": {
+          "type": "string",
           "enum": ["queue", "steer"],
           "description": "Use queue for routine updates, results, and instructions for the next turn. Use steer when the recipient is already working and needs to adjust the current turn, for example to correct a wrong branch before the recipient pushes. If live steering is unavailable, Codeg queues the message for the next available turn. Steer does not guarantee an immediate stop."
         },

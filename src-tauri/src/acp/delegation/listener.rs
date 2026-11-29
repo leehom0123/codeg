@@ -5204,7 +5204,14 @@ mod tests {
             })),
         )
         .await;
-        assert_eq!(report["assistant_id"], 3);
+        // The call named the assistant by its old-link id; the answer names
+        // it by uid, like any assistant call since uids existed (the test was
+        // written against the pre-uid protocol, where `assistant_id` was the
+        // only echo form). The point of the call — an explicit `model`
+        // overriding the assistant's own option without dropping its identity
+        // — is what stays under test.
+        assert_eq!(report["bot"], "u-7");
+        assert_eq!(report["assistant_name"], "Reviewer");
         assert_eq!(report["status"], "running");
         let spawns = mock.spawn_args.lock().await;
         assert_eq!(spawns[0].agent_type, AgentType::Codex);
@@ -5217,7 +5224,7 @@ mod tests {
         );
         let sends = mock.send_args.lock().await;
         let assistant = sends[0].link.assistant.as_ref().unwrap();
-        assert_eq!(assistant.id, Some(3));
+        assert_eq!(assistant.bot_uid.as_deref(), Some("u-7"));
         assert_eq!(
             assistant
                 .snapshot

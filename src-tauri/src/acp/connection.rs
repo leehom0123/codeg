@@ -49002,10 +49002,14 @@ mod tests {
     #[tokio::test]
     async fn inject_codeg_delegate_skipped_when_broker_disabled() {
         // No set_config call: broker carries its default config, which is
-        // `enabled: false` after the product-default flip. This is the
-        // exact state a fresh install reaches before the user touches the
-        // settings panel. Feedback is likewise disabled by default, so with
-        // BOTH features off the companion isn't injected at all.
+        // `enabled: false` after the product-default flip. Custom builds ship
+        // the session-messaging and project-knowledge groups on by default,
+        // and they ride the host-tools channel — so with the default policy
+        // the companion IS injected even while delegation stays off (it just
+        // carries no `delegate_to_agent`). The full no-injection case is an
+        // `agent` policy: the session-tool groups go dark with the channels,
+        // feedback is likewise disabled by default, and nothing is left to
+        // inject.
         let injection = test_delegation_injection(
             Arc::new(TestAllAgentsAvailable) as Arc<dyn AgentAvailabilityLookup>
         );
@@ -49017,7 +49021,7 @@ mod tests {
             "parent-conn",
             std::path::Path::new("/tmp"),
             LaunchGroups::default(),
-            HostToolsPolicy::Default,
+            HostToolsPolicy::Agent,
         )
         .await;
 

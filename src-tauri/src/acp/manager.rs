@@ -2401,23 +2401,6 @@ impl ConnectionManager {
             state.turn_database = Some(db.conn.clone());
             state.pending_delivery = None;
         }
-        match self
-            .send_prompt_inner(
-                conn_id,
-                blocks,
-                user_message,
-                internal_suffix,
-                reply_token,
-                receipt,
-                hold_token.as_deref(),
-            )
-            .await
-            .map_err(|error| AcpError::protocol(error.to_string()))?;
-            let mut state = state_arc.write().await;
-            state.pending_turn_id = Some(turn_id);
-            state.turn_database = Some(db.conn.clone());
-            state.pending_delivery = None;
-        }
         // Final question validation shares the normal send-failure path: a
         // rejected/expired reservation must also settle the status written above.
         let digest_admission = if let (Some(token), Some(text), Some(cid)) = (
@@ -4652,7 +4635,6 @@ impl ConnectionManager {
                 blocks,
                 None,
                 expect_turns_completed,
-                None,
             )
             .await
             .map(|(item, _)| item);

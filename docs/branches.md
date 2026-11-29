@@ -2,7 +2,7 @@
 
 开发基准、冲突处理和发布版本规则见 [AGENTS.md](../AGENTS.md#分支与发布)。`origin` 指上游 `spacering-net/codeg`，`fork` 指 `leehom0123/codeg`。
 
-状态截至 2026-11-25。"自有提交"指不属于上游 main 的提交数。
+状态截至 2026-11-29。"自有提交"指不属于上游 main 的提交数。
 
 ### 已合入 release/custom
 
@@ -16,8 +16,9 @@
 | feat/project-knowledge | 共享项目笔记与计划 | [#1299](https://github.com/spacering-net/codeg/pull/1299) open | 已合入，知识页签共用侧栏按钮 |
 | feat/session-messaging | 独立会话创建、通信、自动关联、运行时选项 | [#1207](https://github.com/spacering-net/codeg/pull/1207) open | 已合入，默认开启通信，复用 ACP 投递回执 |
 | feat/session-history | 分页和关键词查询历史 | [#1313](https://github.com/spacering-net/codeg/pull/1313) 草稿 | 独立交付，已合入 |
-| feat/delegation-delivery-core | 委派结果持久回投和持续上报 | [#1302](https://github.com/spacering-net/codeg/pull/1302) 草稿 | 已合入，依赖 #1207。独立协作者待处理提示已纳入此分支，待同步到定制分支 |
-| feat/session-progress-stacked | 会话 Brief、Digest 和手动协作关系管理 | [#1303](https://github.com/spacering-net/codeg/pull/1303) 草稿 | 已合入，依赖 #1302 |
+| feat/delegation-delivery-core | 委派结果持久回投和持续上报 | [#1302](https://github.com/spacering-net/codeg/pull/1302) 草稿 | 已合入，依赖 #1207。由 feat/delegation-result-delivery 接续演进 |
+| feat/delegation-result-delivery | 回投持久化重写、独立协作关联持久化、协作会话进度页签 | [#1302](https://github.com/spacering-net/codeg/pull/1302) 草稿 | custom 0.50.1 合入；含旧 delivery-core 与 stacked 的重写；PR 源分支待切换 |
+| feat/session-progress-stacked | 会话 Brief、Digest 和手动协作关系管理 | [#1303](https://github.com/spacering-net/codeg/pull/1303) 草稿 | 已合入，依赖 #1302。0.50.1 起 Brief/Digest 并入协作页签（不可折叠） |
 | feat/delegation-model-options | 委派时指定模型和推理档位 | [#1304](https://github.com/spacering-net/codeg/pull/1304) 草稿 | 已合入，依赖 #1302，复用 list_agent_options 与 ACP 启动配置 |
 | fix/personal-agent-aux-path | Windows 兼容的个人助理侧栏目录 | 无 | 已随上游同步合入 |
 

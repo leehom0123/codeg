@@ -90,15 +90,9 @@ describe("SessionCollaborators progress entry", () => {
         selector: '[data-streamdown="strong"]',
       })
     ).toBeInTheDocument()
-    const toggle = screen.getByRole("button", { name: "Session progress" })
-    expect(toggle).toHaveAttribute("aria-expanded", "true")
-    fireEvent.click(toggle)
-    expect(toggle).toHaveAttribute("aria-expanded", "false")
-    expect(screen.queryByText("Migrating the server")).not.toBeInTheDocument()
     expect(
-      screen.queryByText("Own the server migration.")
-    ).not.toBeInTheDocument()
-    fireEvent.click(toggle)
+      screen.getByRole("heading", { name: "Session progress" })
+    ).toBeInTheDocument()
     expect(screen.getByText("Migrating the server")).toBeInTheDocument()
   })
 

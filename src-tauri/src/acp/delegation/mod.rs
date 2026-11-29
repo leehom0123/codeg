@@ -36,6 +36,7 @@
 //! `delegation_call_id` routing — strictly a continuation of the original
 //! task, never a second iteration on it (the tool takes no task text).
 
+pub mod models;
 pub mod assistants;
 pub mod broker;
 pub mod companion;
@@ -44,7 +45,6 @@ pub mod event_emitter;
 pub mod listener;
 pub mod live_reply;
 pub mod meta_writer;
-pub mod models;
 pub mod parent_watcher;
 pub mod service;
 pub mod spawner;
@@ -152,4 +152,3 @@ mod tests {
     }
 }
 
-pub mod models;

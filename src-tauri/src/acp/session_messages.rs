@@ -10,7 +10,6 @@ use super::delegation::broker::DelegationBroker;
 use super::delegation::types::BlockedKind;
 use super::error::AcpError;
 use super::manager::ConnectionManager;
-use super::prompt_receipt::{PromptReceipt, PromptReceiptSink, ReceiptVia};
 use super::types::{
     ConnectionStatus, PromptInputBlock, SessionConfigKindInfo, SessionConfigOptionInfo,
 };
@@ -584,7 +583,23 @@ async fn dispatch(
             )
             .await
         {
-            Ok(SteerOutcome::Injected) => false,
+            Ok(SteerOutcome::Injected) => {
+                // A new sender can join a turn whose prompt was already visible.
+                if row.reply_back {
+                    if let Some((state, emitter)) =
+                        manager.get_state_and_emitter(&connection).await
+                    {
+                        if state.read().await.active_turn_prompt().is_some() {
+                            emit_event(
+                                &emitter,
+                                SESSION_REPLY_PROMPTS_CHANGED_EVENT,
+                                recipient_id,
+                            );
+                        }
+                    }
+                }
+                false
+            }
             Ok(SteerOutcome::StartedNewTurn) => {
                 return finish(
                     db,
@@ -605,15 +620,14 @@ async fn dispatch(
     };
     let sent = if open_prompt {
         manager
-            .send_prompt_with_receipt(
+            .send_prompt_linked_with_message_id(
                 &AppDatabase { conn: db.clone() },
                 &connection,
                 vec![PromptInputBlock::Text { text }],
                 Some(recipient.folder_id),
                 Some(recipient.id),
+                None,
                 Some(prompt_id),
-                vec![PromptInputBlock::Text { text: frame }],
-                receipt,
             )
             .await
             .map(|_| ())

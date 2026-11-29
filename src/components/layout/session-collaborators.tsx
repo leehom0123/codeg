@@ -118,9 +118,7 @@ export function SessionCollaborators({
       <h3 className="font-medium">{t("progress")}</h3>
       {digest && (
         <div className="-mx-3">
-          <h4 className="px-3 text-xs text-muted-foreground">
-            {td("title")}
-          </h4>
+          <h4 className="px-3 text-xs text-muted-foreground">{td("title")}</h4>
           <SessionDigestPanel
             digest={digest}
             disabled={!canAnswer}

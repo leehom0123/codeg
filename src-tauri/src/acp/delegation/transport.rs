@@ -235,23 +235,6 @@ pub struct BrokerSessionHistoryRequest {
     pub options: crate::acp::session_info::SessionHistoryOptions,
 }
 
-/// Rename the calling conversation or one of its direct delegation children.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BrokerRenameSessionRequest {
-    pub token: String,
-    pub session_id: Option<i32>,
-    pub title: String,
-}
-
-/// Read transcript history with the same token and readable-session scope as
-/// BrokerSessionRequest. Options are re-bounded by the production resolver.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BrokerSessionHistoryRequest {
-    pub token: String,
-    pub session_id: i32,
-    pub options: crate::acp::session_info::SessionHistoryOptions,
-}
-
 /// Report a progress milestone for the work task driving the parent session.
 /// Backs the `task_progress` MCP tool. Authenticated by the per-launch `token`;
 /// the listener resolves the parent connection from it and the task engine maps

@@ -1333,6 +1333,20 @@ async fn build_tools_call_spawn(
             let round_trip = Box::pin(async move { client_ask_round_trip(&socket, &req).await });
             register_and_spawn(inflight, id, None, round_trip, render_ask_result).await
         }
+        "stop_session" => {
+            let session_id = match optional_session_id(&arguments) {
+                Ok(id) => id,
+                Err(message) => return LineAction::Respond(err(id, -32602, message)),
+            };
+            let req = super::transport::BrokerStopSessionRequest {
+                token: ctx.token.clone(),
+                session_id,
+            };
+            let round_trip = Box::pin(async move {
+                super::transport::client_stop_session_round_trip(&socket, req).await
+            });
+            register_and_spawn(inflight, id, None, round_trip, render_rename_session_result).await
+        }
         "rename_session" => {
             let Some(title) = arguments
                 .get("title")
@@ -1395,6 +1409,28 @@ async fn build_tools_call_spawn(
                 round_trip,
                 render_session_history_result,
             )
+            .await
+        }
+        "project_knowledge" => {
+            let request = match serde_json::from_value(arguments) {
+                Ok(request) => request,
+                Err(error) => return LineAction::Respond(err(id, -32602, error.to_string())),
+            };
+            let message = super::transport::BrokerMessage::ProjectKnowledge {
+                token: ctx.token.clone(),
+                request,
+            };
+            let round_trip =
+                Box::pin(
+                    async move { super::transport::message_round_trip(&socket, &message).await },
+                );
+            register_and_spawn(inflight, id, None, round_trip, |outcome| {
+                json!({
+                    "isError": outcome.get("error").is_some(),
+                    "content": [{ "type": "text", "text": outcome.to_string() }],
+                    "structuredContent": outcome,
+                })
+            })
             .await
         }
         "get_session_info" => {

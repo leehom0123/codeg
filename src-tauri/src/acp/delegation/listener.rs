@@ -7,7 +7,6 @@
 //! [`DelegationBroker`]. The listener is the boundary between the wire and
 //! the broker, plus the place where the per-launch token policy is enforced.
 
-use super::transport::BrokerListAgentOptionsRequest;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -534,9 +533,6 @@ impl DelegationListener {
             BrokerMessage::CreateSession(req) => BrokerResponse {
                 outcome: self.process_create_session(req).await,
             },
-            BrokerMessage::ListAgentOptions(req) => BrokerResponse {
-                outcome: self.process_list_agent_options(req).await,
-            },
             BrokerMessage::SessionMessage(req) => BrokerResponse {
                 outcome: self.process_session_message(req).await,
             },
@@ -981,43 +977,6 @@ impl DelegationListener {
             .await
     }
 
-    async fn process_list_agent_options(&self, req: BrokerListAgentOptionsRequest) -> Value {
-        let Some(entry) = self.tokens.lookup(&req.token).await else {
-            return serde_json::json!({"error": "invalid token"});
-        };
-        if entry.agent_hosts_tools {
-            return serde_json::json!({"error": "tool is unavailable for this agent"});
-        }
-        let Some(agent_type) = crate::models::AgentType::from_wire(&req.agent_type) else {
-            return serde_json::json!({"error": "invalid agent_type"});
-        };
-
-        let config = self.broker.config_snapshot().await;
-        if !config.enabled && !config.session_messaging_enabled {
-            return serde_json::json!({"error": "delegation and session messaging are disabled"});
-        }
-        let Some(creator) = self.session_creator.get() else {
-            return serde_json::json!({"error": "session tools are unavailable"});
-        };
-        let inherited_mode_id = creator.inherited_mode_id(&entry.parent_connection_id, agent_type).await;
-        let preferences = config.agent_defaults.get(&agent_type)
-            .map(|defaults| defaults.config_values.clone()).unwrap_or_default();
-        match creator.list_agent_options(
-            agent_type,
-            Some(entry.working_dir.to_string_lossy().into_owned()),
-            preferences,
-        ).await {
-            Ok(options) => serde_json::json!({
-                "agent_type": req.agent_type,
-                "model_option_id": options.model_option_id,
-                "models": options.models,
-                "modes": options.modes,
-                "inherited_mode_id": inherited_mode_id,
-            }),
-            Err(error) => serde_json::json!({"error": error}),
-        }
-    }
-
     async fn process_create_session(
         &self,
         req: super::transport::BrokerCreateSessionRequest,
@@ -1272,21 +1231,6 @@ impl DelegationListener {
             Ok(ids) => ids,
             Err(error) => return serde_json::json!({"error": error}),
         };
-    async fn process_rename_session(&self, req: BrokerRenameSessionRequest) -> Value {
-        let Some(entry) = self.tokens.lookup(&req.token).await else {
-            return serde_json::json!({"error": "Session rename is unavailable"});
-        };
-        if entry.agent_hosts_tools {
-            return serde_json::json!({"error": "Session rename is unavailable"});
-        }
-        let Some(caller_id) = self
-            .parent_lookup
-            .current_conversation_id(&entry.parent_connection_id)
-            .await
-        else {
-            return serde_json::json!({"error": "Caller has no active conversation"});
-        };
-        let session_id = req.session_id.unwrap_or(caller_id);
         match self
             .session_info
             .rename(caller_id, session_id, req.title.clone())
@@ -1312,6 +1256,105 @@ impl DelegationListener {
     /// reading session metadata by id is strictly less capability than the agent
     /// already holds, not an escalation. The token gate above still prevents an
     /// unrelated process from reaching the broker at all.
+    async fn process_session_digest(
+        &self,
+        token: &str,
+        args: crate::db::service::session_digest_service::DigestInput,
+    ) -> Value {
+        let Some(entry) = self.tokens.lookup(token).await else {
+            return serde_json::json!({"error": "Session digest is unavailable"});
+        };
+        if entry.agent_hosts_tools
+            || !self
+                .broker
+                .config_snapshot()
+                .await
+                .session_messaging_enabled
+        {
+            return serde_json::json!({"error": "Session messaging is disabled"});
+        }
+        let Some(id) = self
+            .parent_lookup
+            .current_conversation_id(&entry.parent_connection_id)
+            .await
+        else {
+            return serde_json::json!({"error": "Caller has no active conversation"});
+        };
+        let Some(db) = self.session_message_db.get() else {
+            return serde_json::json!({"error": "Session digest is unavailable"});
+        };
+        match crate::db::service::session_digest_service::update(db, id, args).await {
+            Ok(digest) => {
+                if let Some(creator) = self.session_creator.get() {
+                    if let Some((_, emitter)) = creator
+                        .manager
+                        .get_state_and_emitter(&entry.parent_connection_id)
+                        .await
+                    {
+                        crate::db::service::session_digest_service::broadcast(db, &emitter, id)
+                            .await;
+                    }
+                }
+                serde_json::json!({"digest": digest, "dismissedSuggestions": digest.dismissed_suggestions})
+            }
+            Err(error) => serde_json::json!({"error": error.to_string()}),
+        }
+    }
+
+    async fn process_session_brief(
+        &self,
+        token: &str,
+        args: crate::db::service::conversation_context_service::BriefOperation,
+    ) -> Value {
+        let Some(entry) = self.tokens.lookup(token).await else {
+            return serde_json::json!({"error": "Session brief is unavailable"});
+        };
+        if entry.agent_hosts_tools
+            || !self
+                .broker
+                .config_snapshot()
+                .await
+                .session_messaging_enabled
+        {
+            return serde_json::json!({"error": "Session messaging is disabled"});
+        }
+        let Some(id) = self
+            .parent_lookup
+            .current_conversation_id(&entry.parent_connection_id)
+            .await
+        else {
+            return serde_json::json!({"error": "Caller has no active conversation"});
+        };
+        let Some(db) = self.session_message_db.get() else {
+            return serde_json::json!({"error": "Session brief is unavailable"});
+        };
+        let changed = !matches!(
+            &args,
+            crate::db::service::conversation_context_service::BriefOperation::Read
+        );
+        match crate::db::service::conversation_context_service::update_brief(db, id, args).await {
+            Ok(brief) => {
+                if changed {
+                    if let Some(creator) = self.session_creator.get() {
+                        if let Some((_, emitter)) = creator
+                            .manager
+                            .get_state_and_emitter(&entry.parent_connection_id)
+                            .await
+                        {
+                            crate::web::event_bridge::emit_event(
+                                &emitter,
+                                "session-brief://changed",
+                                serde_json::json!({"conversationId": id}),
+                            );
+                        }
+                    }
+                }
+                serde_json::json!({"brief": brief})
+            }
+            Err(error) => serde_json::json!({"error": error.to_string()}),
+        }
+    }
+
     async fn process_session_info(&self, req: BrokerSessionRequest) -> SessionInfo {
         if self.tokens.lookup(&req.token).await.is_none() {
             return SessionInfo::not_found(req.session_id);

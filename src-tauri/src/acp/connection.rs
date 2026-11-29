@@ -17026,7 +17026,6 @@ async fn run_conversation_loop(
                                     blocks,
                                     message_delivery,
                                     expect_turns_completed,
-                                    message_delivery,
                                     reply,
                                 }) => {
                                     // Aimed at a turn that is over: the one

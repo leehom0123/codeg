@@ -13223,25 +13223,6 @@ async fn apply_preferred_session_options(
     };
     let never_replayed =
         |config_id: &str| config_option_never_replayed(agent_type, &pinned, config_id);
-    // A mode this launch was aimed at (see `preferred_mode_id`) rides the same
-    // replay as any other saved pick: fold it into the agent's own mode
-    // selector when that selector can take it.
-    let mode_option = preferred_mode_id.and_then(|mode| {
-        options.iter().find(|option| {
-            matches!(option.category, Some(SessionConfigOptionCategory::Mode))
-                && matches!(option.kind, SessionConfigKind::Select(_))
-                && !never_replayed(&option.id.to_string())
-                && !config_option_rejects_value(option, mode)
-        })
-    });
-    let mut config_with_mode;
-    let preferred_config_values = if let (Some(option), Some(mode)) = (mode_option, preferred_mode_id) {
-        config_with_mode = preferred_config_values.clone();
-        config_with_mode.entry(option.id.to_string()).or_insert_with(|| mode.to_owned());
-        &config_with_mode
-    } else {
-        preferred_config_values
-    };
     // When the agent's own mode selector is among the saved options, the replay
     // below restores the mode through it, and the saved legacy mode is not sent
     // as well: a row saved before the session followed that selector can hold

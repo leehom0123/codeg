@@ -1163,6 +1163,26 @@
     "antigravity": {
       "configDescription": "サインインは Antigravity CLI 自身が管理します。codeg は `agy acp` を直接起動し、この設定は認証方式の選択のみを行います。Google アカウント方式は CLI にキャッシュされたログインを再利用し（このマシンにブラウザがない場合は下のブラウザなしサインインを使用してください）、API キー方式はここに入力した認証情報を読み込みます。モデルとセッションモードは ACP 経由で通知されるため、入力欄のセレクターでセッションごとに管理されます。",
       "methodLabel": "Authentication method",
+      "sourceLabel": "モデルの取得元",
+      "sourceGoogle": "Google ログインまたは Google API キー",
+      "providerHint": "セッションのモデル一覧と各ターンは、このプロバイダーのエンドポイントに送られ、キーは Bearer トークンとして渡されます。Google 認証の設定は保持され、戻すと再び有効になります。",
+      "geminiFormatHint": "Gemini 形式では Antigravity がリクエストに Vertex 形式の labels を含め、キーを Bearer トークンで送ります。多くの Gemini 互換ゲートウェイはこれを拒否します。ゲートウェイが Antigravity 向けでない限り OpenAI Chat Completions を使ってください。",
+      "levels": {
+        "title": "推論レベル",
+        "description": "Antigravity は、レベル別のバリアントとして一覧にあるモデルにだけ推論レベルを提供しますが、ゲートウェイはレベルなしの ID を返します。各モデルが対応するレベルを選んでください。どれか 1 つでもレベルがあれば、セッションはゲートウェイの一覧の代わりにこの一覧を使います。",
+        "models": "モデル",
+        "empty": "まだモデルがありません。プロバイダーのモデルを取得するか、追加してください。",
+        "defaultLevel": "既定",
+        "defaultLevelOf": "{id} の既定の推論レベル",
+        "unverified": "Antigravity はこのモデルを {id} とレベルではなく「{id}-high」として送る可能性があり、ゲートウェイが受け付けないことがあります。",
+        "names": {
+          "low": "低",
+          "medium": "中",
+          "high": "高",
+          "xhigh": "特高",
+          "max": "最大"
+        }
+      },
       "methods": {
         "oauth-personal": "Sign in with Google",
         "oauth-business": "Gemini Enterprise",
@@ -1262,7 +1282,8 @@
       "baseUrlHint": "空欄なら公式エンドポイント。独自のものは DeepSeek の Anthropic 互換 Messages API が必要です。",
       "baseUrlInvalid": "クエリ文字列を含まない完全な http(s) URL を入力してください（例：https://api.deepseek.com/anthropic）",
       "apiKeyLabel": "API キー",
-      "apiKeyHint": "DEEPSEEK_API_KEY として渡されます。deepseek-acp --setup で保存したキーが優先されるため、変更するにはそちらで再ログインしてください。"
+      "apiKeyHint": "DEEPSEEK_API_KEY として渡されます。deepseek-acp --setup で保存したキーが優先されるため、変更するにはそちらで再ログインしてください。",
+      "sourceLabel": "接続方法"
     },
     "codex": {
       "configDescription": "API URL・API キー・モデルをすばやく設定し、`auth.json` / `config.toml` と同期します。",
@@ -1642,9 +1663,9 @@
     "authModeCustomEndpointHint": "API URL と API Key を手動で設定してカスタムエンドポイントに接続します。",
     "authModeModelProvider": "モデルプロバイダー",
     "modelProvider": "モデルプロバイダー",
-    "modelProviderHint": "設定済みモデルプロバイダーの API URL、API Key、モデルを使用します。",
+    "modelProviderHint": "設定済みモデルプロバイダーのエンドポイントと API キーを使います。モデルはここで設定します。",
     "selectModelProvider": "モデルプロバイダーを選択",
-    "noModelProviderAvailable": "このエージェントにはモデルプロバイダーが設定されていません。モデルプロバイダー設定で追加してください。",
+    "noModelProviderAvailable": "このエージェントが使うメッセージ形式に対応するプロバイダーがありません。「モデルプロバイダー」で追加してください。",
     "claude": {
       "authMode": "認証方式",
       "officialSubscription": "公式サブスクリプション",
@@ -2602,7 +2623,12 @@
       "search": "検索",
       "openSettings": "設定を開く",
       "backToConversations": "会話に戻る",
-      "withShortcut": "{label}（{shortcut}）"
+      "withShortcut": "{label}（{shortcut}）",
+      "openConversations": "開いている会話",
+      "openFiles": "開いているファイル",
+      "noOpenConversations": "開いている会話はありません",
+      "noOpenFiles": "開いているファイルはありません",
+      "closeTab": "タブを閉じる"
     },
     "statusBar": {
       "connection": {
@@ -4856,42 +4882,18 @@
   },
   "ModelProviderSettings": {
     "sectionTitle": "モデルプロバイダー",
-    "sectionDescription": "エージェントのAPIプロバイダー認証情報を管理します。",
+    "sectionDescription": "API プロバイダーは一度だけ追加し、対応するメッセージ形式ごとにエンドポイントを設定します。いずれかの形式を使うエージェントなら誰でも利用できます。",
     "filterAll": "すべて",
-    "providerListTitle": "設定済みプロバイダー",
     "addProvider": "プロバイダーを追加",
     "editProvider": "プロバイダーを編集",
     "noProviders": "モデルプロバイダーはまだ設定されていません。",
     "providerName": "名前",
     "providerNamePlaceholder": "例: OpenAI、Anthropic",
-    "apiUrl": "API URL",
-    "apiUrlPlaceholder": "https://api.openai.com/v1",
     "apiKey": "APIキー",
     "apiKeyPlaceholder": "sk-...",
-    "apiKeyKeepCurrent": "空欄のまま現在の値を維持",
-    "agentTypes": "エージェントタイプ",
-    "agentTypesRequired": "少なくとも1つのエージェントタイプを選択してください。",
-    "agentType": "エージェントタイプ",
-    "agentTypeRequired": "エージェントタイプを選択してください。",
-    "agentTypeImmutableHint": "エージェントタイプは作成後に変更できません。",
-    "model": "モデル",
-    "modelPlaceholderCodex": "gpt-6.2-sol / gpt-6.2-astra",
-    "modelPlaceholderGemini": "gemini-3-pro-preview",
-    "claudeMainModel": "メインモデル",
-    "claudeReasoningModel": "推論モデル（思考）",
-    "claudeHaikuDefaultModel": "デフォルトの Haiku モデル",
-    "claudeSonnetDefaultModel": "デフォルトの Sonnet モデル",
-    "claudeOpusDefaultModel": "デフォルトの Opus モデル",
-    "claudeFableDefaultModel": "デフォルトの Fable モデル",
-    "claudeCustomModelOption": "カスタムモデル ID",
-    "claudeCustomModelOptionName": "カスタムモデル名",
-    "claudeCustomModelOptionDescription": "カスタムモデルの説明",
-    "claudeCustomModelOptionHint": "Claude のモデル選択メニューにカスタム項目を1つ追加します（例: カスタムゲートウェイ/プロキシ経由のモデル）。名前と説明は任意の表示用設定です。",
     "nameRequired": "プロバイダー名は必須です。",
-    "apiUrlRequired": "API URLは必須です。",
     "apiKeyRequired": "APIキーは必須です。",
     "loadFailed": "プロバイダーの読み込みに失敗しました。",
-    "saveFailed": "変更の保存に失敗しました。",
     "createSuccess": "プロバイダーを作成しました。",
     "editSuccess": "プロバイダーを更新しました。",
     "deleteSuccess": "プロバイダーを削除しました。",
@@ -4902,7 +4904,43 @@
     "delete": "削除",
     "create": "作成",
     "save": "保存",
-    "affectedRunningSessions": "{count} 件の実行中セッションは再接続すると変更が適用されます"
+    "affectedRunningSessions": "{count} 件の実行中セッションは再接続すると変更が適用されます",
+    "preset": "テンプレート",
+    "presetCustom": "カスタム",
+    "presetWithRegion": "{name}（{region}）",
+    "presetRegion": {
+      "cn": "中国",
+      "global": "グローバル"
+    },
+    "getApiKey": "API キーを取得",
+    "showApiKey": "API キーを表示",
+    "hideApiKey": "API キーを隠す",
+    "endpoints": "API エンドポイント",
+    "endpointsHint": "プロバイダーが対応するメッセージ形式ごとにベース URL を 1 つ設定します。エージェントはこの形式でプロバイダーと照合されます。",
+    "addEndpoint": "エンドポイントを追加",
+    "removeEndpoint": "エンドポイントを削除",
+    "protocol": "メッセージ形式",
+    "baseUrl": "ベース URL",
+    "protocols": {
+      "anthropic_messages": "Anthropic Messages",
+      "openai_chat": "OpenAI Chat Completions",
+      "openai_responses": "OpenAI Responses",
+      "gemini": "Gemini"
+    },
+    "protocolUrlPlaceholder": {
+      "anthropic_messages": "https://api.anthropic.com",
+      "openai_chat": "https://api.openai.com/v1",
+      "openai_responses": "https://api.openai.com/v1",
+      "gemini": "https://generativelanguage.googleapis.com"
+    },
+    "usableBy": "利用可能：{agents}",
+    "usableByNone": "この形式を使うエージェントはまだありません。",
+    "models": "モデル",
+    "modelsHint": "このプロバイダーが提供するモデル。各エージェントの設定ページで候補として表示されます。",
+    "endpointRequired": "ベース URL を入力したエンドポイントが少なくとも 1 つ必要です。",
+    "endpointInUse": "この変更後、{agents} はこのプロバイダーで使えるメッセージ形式がなくなります。先に {agents} の設定で別のプロバイダーに切り替えてください。",
+    "filterByProtocol": "メッセージ形式で絞り込む",
+    "usedBy": "使用中"
   },
   "SkillMatrix": {
     "loading": "読み込み中…",
@@ -6491,6 +6529,9 @@
     "followUpPlaceholderVerify": "任意：重点的に確認してほしい点はありますか？",
     "followUpPlaceholderRetry": "任意：今回はどう変えますか？例：先に pnpm install を実行",
     "followUpPlaceholderRequeue": "任意：なぜ中止したのか、今回は何を変えるかを書いてください。",
+    "requeueSessionLabel": "次回実行のセッション",
+    "requeueSessionContinue": "元のセッションを続ける",
+    "requeueSessionFresh": "新しいセッションでやり直す",
     "actionArchive": "アーカイブ",
     "actionUnarchive": "アーカイブ解除",
     "actionDefer": "後で対応",
@@ -6969,7 +7010,8 @@
         "provider_not_found": "紐付けたモデルプロバイダーが存在しません。",
         "key_source_not_allowed": "紐付けたプロバイダーの一覧は、そのプロバイダー自身のキーで取得します。",
         "config_changed": "保存中に Codex の設定が別の場所で変更されました。もう一度お試しください。",
-        "database": "設定を読み込めませんでした：{message}"
+        "database": "設定を読み込めませんでした：{message}",
+        "provider_endpoint_missing": "バインドされたモデルプロバイダーに OpenAI Responses エンドポイントがありません。"
       }
     }
   },
@@ -10297,6 +10339,7 @@
     },
     "timeline": {
       "loadOlder": "以前の記録を読み込む",
+      "loadingOlder": "以前の記録を読み込み中…",
       "empty": "あいさつするか、何か任せてみましょう。",
       "newMessages": "ここから新着メッセージ",
       "openTask": "ボードで開く",
@@ -10922,7 +10965,7 @@
         },
         "rule_repeat": {
           "title": "繰り返しの依頼",
-          "hint": "30 日以内に似た依頼がこの回数になったら、ルーティン化を提案します。",
+          "hint": "30 日以内に似た依頼がこの日数（別々の日）になったら、ルーティン化を提案します。",
           "on": "オン",
           "off": "オフ"
         },
@@ -10969,8 +11012,8 @@
           "hint": "動きのない事項カードまでの日数"
         },
         "rule_repeat_count": {
-          "title": "ルーティン提案までの依頼回数",
-          "hint": "ルーティン提案までの依頼回数"
+          "title": "ルーティン提案までの依頼日数",
+          "hint": "ルーティン提案までの依頼日数"
         },
         "brief": {
           "title": "朝のまとめ",
@@ -11412,7 +11455,11 @@
       "more": "ほか {count} 件",
       "doneWhen": "完了条件",
       "check": "検収の確認",
-      "checkRound": "検収の確認 · {round} 回目"
+      "checkRound": "検収の確認 · {round} 回目",
+      "ownerWords": "オーナーの言葉",
+      "notes": "補足",
+      "handoffPending": "要件が更新されました · 送信待ち",
+      "staleResult": "以前の要件で完了"
     },
     "event": {
       "acceptanceEvidence": "検収の根拠",
@@ -11421,8 +11468,9 @@
       "more": "すべて表示",
       "less": "折りたたむ",
       "source": "元のメッセージ",
-      "showText": "原文を表示",
-      "hideText": "原文を隠す",
+      "report": "作業報告",
+      "ignored": "無視済み",
+      "showActions": "操作を表示",
       "fold": "折りたたむ",
       "makeRoutine": "ルーティンにする…",
       "note": {
@@ -11750,7 +11798,7 @@
         "suggested": "提案：新しいアシスタントを作る",
         "dismissed": "作成しませんでした",
         "undone": "元に戻しました",
-        "open": "開く",
+        "open": "会話を開く",
         "undoOne": "元に戻す",
         "undoneOne": "元に戻しました",
         "quote": "あなたの発言：「{quote}」",
@@ -11766,14 +11814,19 @@
       },
       "delete": {
         "title": "{name} を削除しますか？",
-        "description": "メモリと会話も一緒に削除されます。メインアシスタントは削除できません。",
+        "description": "メモリと会話も一緒に削除されます。",
+        "primaryDescription": "会話も一緒に削除されます。削除後、メインアシスタントをもう一度初期化できます。",
+        "workersFirst": "作業アシスタントがまだ {count} 人います。先にすべて削除すると、メインアシスタントを削除できます：",
+        "workersMore": "ほか {count} 人…",
         "running": "依頼した作業 {count} 件がまだ実行中です：",
+        "primaryRunning": "依頼した作業 {count} 件がまだ実行中で、一緒に停止されます：",
         "handOver": "メインアシスタントに引き継いで追ってもらう（推奨）",
         "stop": "停止する",
         "messages": "このアシスタント宛てのメッセージ {count} 件が未返信です。送信元に戻されます。",
         "listJoiner": "、",
         "dropWorkdir": "作業ディレクトリも削除する",
         "workdirCustom": "このディレクトリはあなたが選んだものなので、codeg は手を付けません。",
+        "primaryWorkdirKept": "チェックしない場合、ディレクトリは残り（メモリと USER.md を含む）、再初期化したメインアシスタントが引き継ぎます。",
         "cancel": "キャンセル",
         "confirm": "削除",
         "plans": "計画 {count} 件が止まります：{titles}。",
@@ -11823,16 +11876,16 @@
       "compact": "コンテキストを整理中",
       "dispatch": "{target} に依頼中",
       "dispatchSome": "作業を依頼中",
-      "followup": "#{id} をフォローアップ中",
+      "followup": "{work} をフォローアップ中",
       "followupSome": "フォローアップ中",
-      "stop": "#{id} を止めています",
+      "stop": "{work} を止めています",
       "stopSome": "作業を止めています",
       "message": "{target} に質問中",
       "messageSome": "ほかのアシスタントに質問中",
       "awaitingReply": "{name} の返信待ち",
       "needsAnswer": "あなたの回答が必要",
       "needsApproval": "あなたの承認が必要",
-      "workPrefix": "#{id} {title}：{activity}",
+      "workPrefix": "{work}：{activity}",
       "notes": "整理の前に今日の要点をメモ"
     },
     "did": {
@@ -11856,12 +11909,12 @@
       "searchSome": "検索しました",
       "commit": "コミットしました：{target}",
       "commitPlain": "コミットしました",
-      "dispatch": "{target} に依頼しました：#{id}",
-      "dispatchPlain": "#{id} を依頼しました",
+      "dispatch": "{target} に依頼しました：{work}",
+      "dispatchPlain": "{work} を依頼しました",
       "dispatchSome": "作業を依頼しました",
-      "followup": "#{id} をフォローアップしました",
+      "followup": "{work} をフォローアップしました",
       "followupSome": "フォローアップしました",
-      "stop": "#{id} を止めました",
+      "stop": "{work} を止めました",
       "stopSome": "作業を止めました",
       "message": "{target} にメッセージを送りました",
       "messageSome": "メッセージを送りました",
@@ -11976,7 +12029,7 @@
       "diff": "<add>+{added}</add> <del>−{removed}</del>、{files} ファイル",
       "diffOnly": "<add>+{added}</add> <del>−{removed}</del>",
       "viewPr": "PR を表示",
-      "openSession": "会話を開く",
+      "openSession": "作業セッションを見る",
       "stop": "停止",
       "prOpened": "PR 作成済み",
       "prNotTracked": "codeg は見守っていません",
@@ -12020,7 +12073,7 @@
       },
       "suggestion": "{name} の見立て：{suggestion}",
       "reason": "根拠：{reason}",
-      "openSession": "セッションを開く",
+      "openSession": "作業セッションを見る",
       "answer": {
         "skipped": "スキップ",
         "empty": "回答なし",
@@ -12062,7 +12115,9 @@
         "title": "この件を取りやめますか？",
         "description": "「{summary}」は案件から外れます。",
         "confirm": "取りやめる"
-      }
+      },
+      "listMore": "すべて表示（ほか {count} 件）",
+      "listLess": "折りたたむ"
     },
     "due": {
       "tomorrow": "明日 {time}",
@@ -12459,7 +12514,7 @@
       "revise": "この内容で差し戻す",
       "accept": "合格にする",
       "recheck": "もう一度確認",
-      "openTask": "タスクを開く",
+      "openTask": "作業セッションを見る",
       "accepted": "合格",
       "revised": "差し戻しました",
       "void": "確認中にワークツリーが変更されたため、この回は無効です",
@@ -12474,7 +12529,10 @@
       "historyAccepted": "{round} 回目：合格",
       "historyAsked": "{round} 回目：あなたに確認",
       "historyChanged": "{round} 回目：合格後にワークツリーが変更",
-      "historyOpen": "{round} 回目：進行中"
+      "historyOpen": "{round} 回目：進行中",
+      "acceptedUnverified": "未検証のまま承認",
+      "staleHandoff": "無効：要件が更新されました",
+      "recheckPending": "オーナーの更新を作業に送信中です。届いたら自動で再チェックします。"
     },
     "forge": {
       "heading": {
@@ -12520,6 +12578,7 @@
         "draft": "ドラフトです",
         "after_acceptance": "PR に受け入れ後のコミットがあります",
         "not_accepted": "受け入れチェックに合格していません",
+        "requirement_updated": "受け入れ後に要件が更新されました",
         "not_delivered": "受け入れ済みのバージョンは codeg がこの PR に渡したものではありません",
         "checks_unreadable": "codeg はチェックを読めません",
         "checks_partial": "一部のチェックを読めませんでした",
@@ -12535,7 +12594,10 @@
       "look": "確認する",
       "again": "もう一度実行",
       "letBe": "そのままにする",
-      "open": "開く"
+      "open": "{site} で見る",
+      "ignored": "無視済み",
+      "showActions": "ボタンを表示",
+      "hideActions": "ボタンを隠す"
     },
     "pr": {
       "event": {
@@ -12760,7 +12822,7 @@
           "run_now": "今すぐ実行",
           "edit": "変更"
         },
-        "repeatBody": "30 日間で {count} 回、似たことを頼んでいます。",
+        "repeatBody": "30 日間で {count} 日、似たことを頼んでいます。",
         "pausedWorkAgent": "作業に使うエージェントが使えません。未インストールか無効になっています。",
         "pausedFailures": "3 回続けて失敗しました。",
         "trial": "試しの実行を始めました。",
@@ -12775,7 +12837,8 @@
         "open": "ルーティンを開く",
         "confirm": "確認待ちのルーチン",
         "confirmChange": "確認待ちのルーチン変更",
-        "setWorkAgent": "作業に使うエージェントを選ぶ"
+        "setWorkAgent": "作業に使うエージェントを選ぶ",
+        "pausedUpgrade": "アップグレード時に一時停止：アシスタントのデータは消去されました。まだ必要なら再開してください。"
       },
       "more": "その他の操作"
     },
@@ -12875,7 +12938,7 @@
           "hours": "時間",
           "minutes": "分",
           "days": "日",
-          "times": "回目"
+          "requestDays": "日"
         },
         "failed": {
           "title": "失敗して誰も対応していない",
@@ -12907,7 +12970,7 @@
         },
         "repeat": {
           "title": "繰り返しの依頼",
-          "hint": "30 日以内に似た依頼がこの回数になったら、ルーティン化を提案します。"
+          "hint": "30 日以内に似た依頼がこの日数（別々の日）になったら、ルーティン化を提案します。"
         },
         "suggest": {
           "title": "アシスタントからの提案",
@@ -12945,7 +13008,6 @@
         "loose": "やりかけのこと",
         "yesterday": "昨日のあなた"
       },
-      "more": "…ほか {count} 件",
       "bot": {
         "done": "{count} 件完了（{titles}）",
         "idle": "完了なし",

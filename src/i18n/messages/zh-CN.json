@@ -1163,6 +1163,26 @@
     "antigravity": {
       "configDescription": "Antigravity 的登录由 Antigravity CLI 自己管理。codeg 直接启动 `agy acp`，这里只决定它用哪种方式认证：Google 账号沿用 CLI 已缓存的登录（本机没有浏览器时用下面的免浏览器登录），API Key 方式则读取下面填写的凭据。模型与会话模式不在这里：Antigravity 通过 ACP 上报它们，由输入框的选择器按会话管理。",
       "methodLabel": "认证方式",
+      "sourceLabel": "模型来源",
+      "sourceGoogle": "Google 登录或 Google API key",
+      "providerHint": "会话的模型列表和每个回合都发到这个供应商的接口，key 以 Bearer 令牌发送。Google 认证设置会保留，切回来时重新生效。",
+      "geminiFormatHint": "Gemini 格式下 Antigravity 会在请求里带 Vertex 风格的 labels 字段、key 以 Bearer 令牌发送，多数 Gemini 兼容网关会拒绝。除非网关是为 Antigravity 做的，否则请用 OpenAI Chat Completions。",
+      "levels": {
+        "title": "推理级别",
+        "description": "Antigravity 只对以级别变体列出的模型提供推理级别，而网关列出的都是不带级别的模型 id。为每个模型勾选它支持的级别：只要有一个模型勾了级别，会话就用这里的列表替换网关返回的列表。",
+        "models": "模型",
+        "empty": "还没有模型。获取供应商的模型，或手动添加。",
+        "defaultLevel": "默认",
+        "defaultLevelOf": "{id} 的默认推理级别",
+        "unverified": "Antigravity 可能把这个模型发成「{id}-high」这样带级别的 id，而不是 {id} 加级别，网关可能不认。",
+        "names": {
+          "low": "低",
+          "medium": "中",
+          "high": "高",
+          "xhigh": "超高",
+          "max": "最高"
+        }
+      },
       "methods": {
         "oauth-personal": "使用 Google 账号登录",
         "oauth-business": "Gemini Enterprise",
@@ -1262,7 +1282,8 @@
       "baseUrlHint": "留空使用官方端点。自定义端点须提供 DeepSeek 兼容 Anthropic 的 Messages API。",
       "baseUrlInvalid": "请填写完整的 http(s) 地址且不带查询参数，例如 https://api.deepseek.com/anthropic",
       "apiKeyLabel": "API 密钥",
-      "apiKeyHint": "以 DEEPSEEK_API_KEY 传入。deepseek-acp --setup 存下的密钥优先；要更换请重新用它登录。"
+      "apiKeyHint": "以 DEEPSEEK_API_KEY 传入。deepseek-acp --setup 存下的密钥优先；要更换请重新用它登录。",
+      "sourceLabel": "连接方式"
     },
     "codex": {
       "configDescription": "快捷配置 API URL、API Key 和模型，与 `auth.json` / `config.toml` 双向同步。",
@@ -1642,9 +1663,9 @@
     "authModeCustomEndpointHint": "手动配置 API URL 和 API Key 连接自定义接口。",
     "authModeModelProvider": "模型供应商",
     "modelProvider": "模型供应商",
-    "modelProviderHint": "使用已配置的模型供应商的 API URL、API Key 和模型。",
+    "modelProviderHint": "使用已配置模型供应商的端点和 API Key，模型在此处设置。",
     "selectModelProvider": "选择模型供应商",
-    "noModelProviderAvailable": "该代理未配置模型供应商。请前往模型供应商设置添加。",
+    "noModelProviderAvailable": "没有供应商支持此智能体使用的消息格式，请先在「模型供应商」中添加。",
     "claude": {
       "authMode": "认证方式",
       "officialSubscription": "官方订阅",
@@ -2602,7 +2623,12 @@
       "search": "搜索",
       "openSettings": "打开设置",
       "backToConversations": "返回会话",
-      "withShortcut": "{label}（{shortcut}）"
+      "withShortcut": "{label}（{shortcut}）",
+      "openConversations": "已打开的会话",
+      "openFiles": "已打开的文件",
+      "noOpenConversations": "没有已打开的会话",
+      "noOpenFiles": "没有已打开的文件",
+      "closeTab": "关闭标签"
     },
     "statusBar": {
       "connection": {
@@ -4876,42 +4902,18 @@
   },
   "ModelProviderSettings": {
     "sectionTitle": "模型供应商",
-    "sectionDescription": "管理 Agent 的 API 供应商凭据。",
+    "sectionDescription": "每个 API 供应商只需添加一次，填上它支持的每种消息格式的端点；凡是使用其中某种格式的智能体都能用它。",
     "filterAll": "全部",
-    "providerListTitle": "已配置的供应商",
     "addProvider": "添加供应商",
     "editProvider": "编辑供应商",
     "noProviders": "尚未配置模型供应商。",
     "providerName": "名称",
     "providerNamePlaceholder": "例如 OpenAI、Anthropic",
-    "apiUrl": "API 地址",
-    "apiUrlPlaceholder": "https://api.openai.com/v1",
     "apiKey": "API 密钥",
     "apiKeyPlaceholder": "sk-...",
-    "apiKeyKeepCurrent": "留空则保持不变",
-    "agentTypes": "代理类型",
-    "agentTypesRequired": "至少选择一个代理类型。",
-    "agentType": "智能体类型",
-    "agentTypeRequired": "请选择智能体类型。",
-    "agentTypeImmutableHint": "智能体类型创建后不可修改。",
-    "model": "模型",
-    "modelPlaceholderCodex": "gpt-6.2-sol / gpt-6.2-astra",
-    "modelPlaceholderGemini": "gemini-3-pro-preview",
-    "claudeMainModel": "主模型",
-    "claudeReasoningModel": "推理模型（思考）",
-    "claudeHaikuDefaultModel": "默认 Haiku 模型",
-    "claudeSonnetDefaultModel": "默认 Sonnet 模型",
-    "claudeOpusDefaultModel": "默认 Opus 模型",
-    "claudeFableDefaultModel": "默认 Fable 模型",
-    "claudeCustomModelOption": "自定义模型 ID",
-    "claudeCustomModelOptionName": "自定义模型名称",
-    "claudeCustomModelOptionDescription": "自定义模型描述",
-    "claudeCustomModelOptionHint": "在 Claude 模型选择器中追加一个自定义条目（例如经自定义网关/代理提供的模型）。名称与描述为可选的显示信息。",
     "nameRequired": "供应商名称不能为空。",
-    "apiUrlRequired": "API 地址不能为空。",
     "apiKeyRequired": "API 密钥不能为空。",
     "loadFailed": "加载供应商失败。",
-    "saveFailed": "保存更改失败。",
     "createSuccess": "供应商已创建。",
     "editSuccess": "供应商已更新。",
     "deleteSuccess": "供应商已删除。",
@@ -4922,7 +4924,43 @@
     "delete": "删除",
     "create": "创建",
     "save": "保存",
-    "affectedRunningSessions": "{count} 个进行中的会话需重连以应用更改"
+    "affectedRunningSessions": "{count} 个进行中的会话需重连以应用更改",
+    "preset": "模板",
+    "presetCustom": "自定义",
+    "presetWithRegion": "{name}（{region}）",
+    "presetRegion": {
+      "cn": "国内",
+      "global": "海外"
+    },
+    "getApiKey": "获取 API Key",
+    "showApiKey": "显示 API Key",
+    "hideApiKey": "隐藏 API Key",
+    "endpoints": "API 端点",
+    "endpointsHint": "供应商支持的每种消息格式各填一个 Base URL；智能体按这些格式匹配供应商。",
+    "addEndpoint": "添加端点",
+    "removeEndpoint": "删除端点",
+    "protocol": "消息格式",
+    "baseUrl": "Base URL",
+    "protocols": {
+      "anthropic_messages": "Anthropic Messages",
+      "openai_chat": "OpenAI Chat Completions",
+      "openai_responses": "OpenAI Responses",
+      "gemini": "Gemini"
+    },
+    "protocolUrlPlaceholder": {
+      "anthropic_messages": "https://api.anthropic.com",
+      "openai_chat": "https://api.openai.com/v1",
+      "openai_responses": "https://api.openai.com/v1",
+      "gemini": "https://generativelanguage.googleapis.com"
+    },
+    "usableBy": "可用于：{agents}",
+    "usableByNone": "暂无智能体使用此格式。",
+    "models": "模型",
+    "modelsHint": "该供应商提供的模型，会在各智能体的设置页中作为候选。",
+    "endpointRequired": "至少需要一个填写了 Base URL 的端点。",
+    "endpointInUse": "改动后，{agents} 在这个供应商上就没有能用的消息格式了。请先在 {agents} 的设置里改绑到其他供应商。",
+    "filterByProtocol": "按消息格式筛选",
+    "usedBy": "使用中"
   },
   "SkillMatrix": {
     "loading": "加载中…",
@@ -6491,6 +6529,9 @@
     "followUpPlaceholderVerify": "可选：有什么想让它重点检查的？",
     "followUpPlaceholderRetry": "可选：这次要怎么做才不一样？例如：先跑 pnpm install",
     "followUpPlaceholderRequeue": "可选：当时为什么取消？这次要注意什么？",
+    "requeueSessionLabel": "下次运行的会话",
+    "requeueSessionContinue": "继续原会话",
+    "requeueSessionFresh": "新会话从头开始",
     "actionArchive": "归档",
     "actionUnarchive": "取消归档",
     "actionDefer": "以后处理",
@@ -6969,7 +7010,8 @@
         "provider_not_found": "绑定的模型供应商已不存在。",
         "key_source_not_allowed": "绑定的供应商只能用它自己的密钥获取列表。",
         "config_changed": "保存期间 Codex 配置被别处修改了，请重试。",
-        "database": "读取设置失败：{message}"
+        "database": "读取设置失败：{message}",
+        "provider_endpoint_missing": "绑定的模型供应商没有 OpenAI Responses 端点。"
       }
     }
   },
@@ -10297,6 +10339,7 @@
     },
     "timeline": {
       "loadOlder": "加载更早的记录",
+      "loadingOlder": "正在加载更早的记录…",
       "empty": "打个招呼，或者交给它一件事。",
       "newMessages": "以下是新消息",
       "openTask": "在看板中打开",
@@ -10921,7 +10964,7 @@
         },
         "rule_repeat": {
           "title": "重复的请求",
-          "hint": "30 天内相近的请求到第几次时，提议做成例程。",
+          "hint": "30 天内相近的请求出现在几个不同的日子时，提议做成例程。",
           "on": "开",
           "off": "关"
         },
@@ -10968,8 +11011,8 @@
           "hint": "事项太久没动：多少天后出卡"
         },
         "rule_repeat_count": {
-          "title": "重复的请求：第几次时提议",
-          "hint": "重复的请求：第几次时提议"
+          "title": "重复的请求：出现在几天时提议",
+          "hint": "重复的请求：出现在几天时提议"
         },
         "brief": {
           "title": "晨报",
@@ -11412,7 +11455,11 @@
       "more": "还有 {count} 件",
       "doneWhen": "验收标准",
       "check": "验收检查",
-      "checkRound": "验收检查 · 第 {round} 轮"
+      "checkRound": "验收检查 · 第 {round} 轮",
+      "ownerWords": "主人原话",
+      "notes": "补充说明",
+      "handoffPending": "需求已更新 · 待送达",
+      "staleResult": "按旧需求完成"
     },
     "event": {
       "acceptanceEvidence": "验收依据",
@@ -11421,8 +11468,9 @@
       "more": "展开",
       "less": "收起",
       "source": "来源",
-      "showText": "展开原文",
-      "hideText": "收起原文",
+      "report": "工作汇报",
+      "ignored": "已忽略",
+      "showActions": "显示操作",
       "fold": "收起",
       "makeRoutine": "设成例程…",
       "note": {
@@ -11750,7 +11798,7 @@
         "suggested": "建议：新建一个助手",
         "dismissed": "没建",
         "undone": "已撤销",
-        "open": "打开",
+        "open": "打开它的对话",
         "undoOne": "撤销",
         "undoneOne": "已撤销",
         "quote": "你说：「{quote}」",
@@ -11766,14 +11814,19 @@
       },
       "delete": {
         "title": "删除 {name}？",
-        "description": "它的记忆和对话一起删掉。主助手不能删。",
+        "description": "它的记忆和对话一起删掉。",
+        "primaryDescription": "它的对话一起删掉。删掉后可以重新初始化主助手。",
+        "workersFirst": "还有 {count} 个工作助手。先把它们都删掉，才能删除主助手：",
+        "workersMore": "还有 {count} 个…",
         "running": "它派出的 {count} 件活还在跑：",
+        "primaryRunning": "它派出的 {count} 件活还在跑，会一起停下：",
         "handOver": "交给主助手接着跟（推荐）",
         "stop": "停下",
         "messages": "发给它的 {count} 条消息还没回：退回给发信的助手。",
         "listJoiner": "、",
         "dropWorkdir": "一起删掉它的工作目录",
         "workdirCustom": "这个目录是你选的，codeg 不动它。",
+        "primaryWorkdirKept": "不勾的话目录留着（记忆和 USER.md 都在里面），重新初始化主助手时接着用。",
         "cancel": "取消",
         "confirm": "删除",
         "plans": "它的 {count} 个计划会停下：{titles}。",
@@ -11823,16 +11876,16 @@
       "compact": "正在整理上下文",
       "dispatch": "正在交给 {target}",
       "dispatchSome": "正在派活",
-      "followup": "正在跟进 #{id}",
+      "followup": "正在跟进 {work}",
       "followupSome": "正在跟进",
-      "stop": "停掉 #{id}",
+      "stop": "停掉 {work}",
       "stopSome": "停掉工作",
       "message": "正在问 {target}",
       "messageSome": "正在问别的助手",
       "awaitingReply": "等 {name} 回复",
       "needsAnswer": "需要你回答",
       "needsApproval": "需要你批准",
-      "workPrefix": "#{id} {title}：{activity}",
+      "workPrefix": "{work}：{activity}",
       "notes": "压缩前记要点"
     },
     "did": {
@@ -11856,12 +11909,12 @@
       "searchSome": "找了东西",
       "commit": "提交了：{target}",
       "commitPlain": "提交了",
-      "dispatch": "交给了 {target}：#{id}",
-      "dispatchPlain": "派出了 #{id}",
+      "dispatch": "交给了 {target}：{work}",
+      "dispatchPlain": "派出了 {work}",
       "dispatchSome": "派出了活",
-      "followup": "跟进了 #{id}",
+      "followup": "跟进了 {work}",
       "followupSome": "跟进了",
-      "stop": "停掉了 #{id}",
+      "stop": "停掉了 {work}",
       "stopSome": "停掉了工作",
       "message": "已发消息给 {target}",
       "messageSome": "发了消息",
@@ -11976,7 +12029,7 @@
       "diff": "<add>+{added}</add> <del>−{removed}</del>，{files} 个文件",
       "diffOnly": "<add>+{added}</add> <del>−{removed}</del>",
       "viewPr": "查看 PR",
-      "openSession": "打开会话",
+      "openSession": "查看执行会话",
       "stop": "停止",
       "prOpened": "已提 PR",
       "prNotTracked": "codeg 没在看护它",
@@ -12020,7 +12073,7 @@
       },
       "suggestion": "{name} 倾向于：{suggestion}",
       "reason": "依据：{reason}",
-      "openSession": "打开会话",
+      "openSession": "查看执行会话",
       "answer": {
         "skipped": "略过",
         "empty": "没有回答",
@@ -12062,7 +12115,9 @@
         "title": "放弃这件事？",
         "description": "「{summary}」会从事项里移除。",
         "confirm": "放弃"
-      }
+      },
+      "listMore": "展开全部（还有 {count} 条）",
+      "listLess": "收起"
     },
     "due": {
       "tomorrow": "明天 {time}",
@@ -12459,7 +12514,7 @@
       "revise": "按卡上的意见退回",
       "accept": "算通过",
       "recheck": "重新检查",
-      "openTask": "打开任务",
+      "openTask": "查看执行会话",
       "accepted": "已通过",
       "revised": "已退回修改",
       "void": "检查期间工作树被改动，这一轮作废",
@@ -12474,7 +12529,10 @@
       "historyAccepted": "第 {round} 轮：通过",
       "historyAsked": "第 {round} 轮：问你",
       "historyChanged": "第 {round} 轮：通过后工作树变了",
-      "historyOpen": "第 {round} 轮：进行中"
+      "historyOpen": "第 {round} 轮：进行中",
+      "acceptedUnverified": "未验证即接受",
+      "staleHandoff": "已失效：需求已更新",
+      "recheckPending": "主人的更新正在送达，送达后会自动重新检查。"
     },
     "forge": {
       "heading": {
@@ -12520,6 +12578,7 @@
         "draft": "还是草稿",
         "after_acceptance": "PR 有验收之后的新提交",
         "not_accepted": "验收还没有通过",
+        "requirement_updated": "验收通过后需求又更新了",
         "not_delivered": "验收通过的版本不是 codeg 交付到这个 PR 的",
         "checks_unreadable": "codeg 读不到它的检查",
         "checks_partial": "有些检查读不到",
@@ -12535,7 +12594,10 @@
       "look": "查看",
       "again": "再做一次",
       "letBe": "不用了",
-      "open": "打开"
+      "open": "在 {site} 上查看",
+      "ignored": "已忽略",
+      "showActions": "展开按钮",
+      "hideActions": "收起按钮"
     },
     "pr": {
       "event": {
@@ -12760,7 +12822,7 @@
           "run_now": "立即跑",
           "edit": "修改"
         },
-        "repeatBody": "30 天里你第 {count} 次让它做这类事。",
+        "repeatBody": "30 天里你有 {count} 天都让它做过这类事。",
         "pausedWorkAgent": "它干活用的智能体用不了：没装，或者被停用了。",
         "pausedFailures": "连续失败了 3 次。",
         "trial": "已开始试跑。",
@@ -12775,7 +12837,8 @@
         "open": "打开例程",
         "confirm": "待确认的例程",
         "confirmChange": "待确认的例程改动",
-        "setWorkAgent": "去选干活用的智能体"
+        "setWorkAgent": "去选干活用的智能体",
+        "pausedUpgrade": "升级时暂停：助手的数据已清空，确认还需要后点恢复。"
       },
       "more": "更多操作"
     },
@@ -12875,7 +12938,7 @@
           "hours": "小时",
           "minutes": "分钟",
           "days": "天",
-          "times": "次"
+          "requestDays": "天"
         },
         "failed": {
           "title": "失败没人管",
@@ -12907,7 +12970,7 @@
         },
         "repeat": {
           "title": "重复的请求",
-          "hint": "30 天内相近的请求到第几次时，提议做成例程。"
+          "hint": "30 天内相近的请求出现在几个不同的日子时，提议做成例程。"
         },
         "suggest": {
           "title": "助手的建议",
@@ -12945,7 +13008,6 @@
         "loose": "没收尾的事",
         "yesterday": "昨天的你"
       },
-      "more": "……还有 {count} 件",
       "bot": {
         "done": "做完 {count} 件（{titles}）",
         "idle": "没有做完的",

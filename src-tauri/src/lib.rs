@@ -63,6 +63,7 @@ pub mod pets;
 #[cfg(feature = "tauri-runtime")]
 pub mod preferences;
 pub mod process;
+pub mod process_tree;
 #[cfg(all(feature = "tauri-runtime", target_os = "macos"))]
 mod relaunch;
 pub mod runtime_lock;
@@ -1991,6 +1992,7 @@ mod tauri_app {
                 crate::commands::personal_agent::personal_agent_today,
                 crate::commands::personal_agent::personal_agent_activity,
                 crate::commands::personal_agent::personal_agent_activity_dismiss,
+                crate::commands::personal_agent::personal_agent_notice_ignore,
                 crate::commands::personal_agent::notification_prefs_sync,
                 crate::commands::personal_agent::personal_agent_avatar_png,
                 crate::commands::personal_agent::personal_agent_card_act,

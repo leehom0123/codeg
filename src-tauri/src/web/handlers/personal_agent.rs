@@ -562,13 +562,38 @@ pub async fn personal_agent_activity(
 #[derive(Debug, Deserialize)]
 pub struct ActivityDismissParams {
     pub mark: String,
+    /// The work the row is of, ignored with it.
+    #[serde(default)]
+    pub hand: Option<pa::HandIgnore>,
 }
 
 pub async fn personal_agent_activity_dismiss(
     Extension(state): Extension<Arc<AppState>>,
     Json(params): Json<ActivityDismissParams>,
 ) -> Result<Json<()>, AppCommandError> {
-    pa::personal_agent_activity_dismiss_core(&state.db, params.mark).await?;
+    pa::personal_agent_activity_dismiss_core(&state.db, params.mark, params.hand).await?;
+    Ok(Json(()))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoticeIgnoreParams {
+    pub notice_id: i32,
+    /// What it answers to, as the owner saw it.
+    #[serde(default)]
+    pub expect: Option<pa::NoticeIgnoreExpect>,
+}
+
+pub async fn personal_agent_notice_ignore(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(params): Json<NoticeIgnoreParams>,
+) -> Result<Json<()>, AppCommandError> {
+    pa::personal_agent_notice_ignore_core(
+        &state.db,
+        params.notice_id,
+        params.expect.unwrap_or_default(),
+    )
+    .await?;
     Ok(Json(()))
 }
 

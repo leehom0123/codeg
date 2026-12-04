@@ -225,6 +225,11 @@ export type ContentBlock =
       status?: ToolCallStatus | null
       /** Real tool/page name when this card is not Codex image generation. */
       label?: string | null
+      /**
+       * Text an ordinary tool returned next to its image. Never a prompt: that
+       * is `revised_prompt`, which only image generation sets.
+       */
+      output_text?: string | null
     }
   | {
       type: "tool_use"
@@ -1203,12 +1208,6 @@ export const ALL_AGENT_TYPES: BuiltinAgentType[] = [
   "zcode",
   "trae",
   "command_code",
-]
-
-export const MODEL_PROVIDER_AGENT_TYPES: BuiltinAgentType[] = [
-  "claude_code",
-  "codex",
-  "gemini",
 ]
 
 /**
@@ -2290,6 +2289,22 @@ export interface ThreadView {
   dispatches: ThreadDispatch[]
 }
 
+/** What a dispatch was handed: its bundle of the owner's words, as far as
+ *  it goes and as far as its work has it. */
+export interface DispatchHandoff {
+  version: number
+  delivered_version?: number | null
+  /** The owner's own words, the first of them, cut. */
+  owner_excerpt: string | null
+  /** With no words of the owner's: what codeg has the work do, cut. */
+  task_excerpt?: string | null
+  notes: string | null
+  /** The inputs it came from (#83, m4, …). */
+  sources: string[]
+  /** Added to since its work last got it: on its way. */
+  pending?: boolean
+}
+
 export interface DispatchInfo {
   id: number
   mode: DispatchMode
@@ -2320,8 +2335,8 @@ export interface DispatchInfo {
   /** How many of its work's questions and plan approvals its assistant
    *  answered for the owner (7.3.1). */
   answered_for_you: number
-  /** What done looks like, as its assistant wrote it (7.5). */
-  done_when?: string | null
+  /** What it was handed: the owner's words and the assistant's notes. */
+  handoff?: DispatchHandoff | null
   /** Its latest round of acceptance, when it has one (7.5). */
   acceptance?: AcceptanceInfo | null
   /** For a check codeg sent out: the dispatch it checks, and which round. */
@@ -2428,6 +2443,7 @@ export type ForgeRefusalCode =
   | "draft"
   | "after_acceptance"
   | "not_accepted"
+  | "requirement_updated"
   | "not_delivered"
   | "checks_unreadable"
   | "checks_partial"
@@ -3545,6 +3561,8 @@ export interface RowNotice {
   phase?: string
   /** An acceptance's: it says what sending the work back would. */
   has_message?: boolean
+  /** Its notice as it stands: what an Ignore on the row answers to. */
+  updated_at?: string
 }
 
 export interface RowPr {
@@ -3596,6 +3614,12 @@ export interface PersonalAgentActivity {
   brief: TodayBrief | null
   /** Acceptance cards on the timeline nothing can be done on any more. */
   stale_acceptance: number[]
+  /** Open cards on the timeline the owner ignored as they stand: waiting
+   *  on nobody. Left out by an older codeg. */
+  ignored_cards?: number[]
+  /** The work (dispatch ids) the owner ignored that still stands as it did
+   *  then: its card says it was. Left out by an older codeg. */
+  ignored_work?: number[]
   dispatches: DispatchInfo[]
   day_start: string
   day_end: string
@@ -4099,12 +4123,16 @@ export interface StepLine {
   exit_code?: number
   hits?: number
   dispatch_id?: number
+  /** That dispatch's board task: what the owner knows it by. */
+  work_task_id?: number
+  /** That dispatch's title: what work with no board task is shown by. */
+  work_title?: string
 }
 
 export interface BotActivity {
   step: StepLine
   /** The handed-out work it is from (its brain at rest). */
-  work?: { dispatch_id: number; title: string }
+  work?: { dispatch_id: number; work_task_id?: number; title: string }
   /** The brain's turn: picks the wording that rotates. */
   turn?: number
 }
@@ -4120,6 +4148,9 @@ export interface BotHandWork {
   ladder: Ladder
   /** Its pull request, watched. */
   pr: PrFacts | null
+  /** The owner ignored it as it stands (its row waiting on them, or its
+   *  card): still on its hands, not a line that waits on them. */
+  ignored?: boolean
 }
 
 export interface BotAwaitedReply {
@@ -4204,8 +4235,15 @@ export interface BotMade {
 export interface BotImpact {
   bot_id: number
   name: string
+  /** It is the primary: its running work is stopped (nobody to hand it
+   *  to), and it can be deleted only once `workers` is empty. */
+  primary?: boolean
+  /** The primary's only: the work assistants still there, to delete first. */
+  workers?: { bot_id: number; name: string }[]
   running: {
     dispatch_id: number
+    /** Its board task: what the owner knows it by. */
+    work_task_id: number | null
     title: string
     mode: DispatchMode
     state: DispatchState
@@ -5839,6 +5877,7 @@ export type AcpEvent =
       type: "turn_complete"
       session_id: string
       stop_reason: string
+      origin?: "agent_initiated" | "agent_initiated_superseded"
     }
   | {
       // Synthetic notification-only event (chat-channel "user message" push).
@@ -6837,6 +6876,12 @@ export interface AcpAgentInfo {
    *  Claude Code only. */
   claude_model_picker?: string[] | null
   model_provider_id: number | null
+  /** The format the bound provider is talked to in. */
+  model_provider_protocol?: ProviderProtocol | null
+  /** The agent's own model value for the bound provider, in its format:
+   *  Claude Code's `ClaudeProviderModel` JSON, Codex's `CodexModelConfig`
+   *  JSON, else a model id. */
+  model_provider_model?: string | null
   /** Display icon for a custom ACP agent — normally an inlined
    *  `data:image/…;base64,…` URL. Always null for built-ins, which ship
    *  hand-drawn marks in `agent-icon.tsx`. */
@@ -8256,24 +8301,49 @@ export interface ChatChannelMessageLog {
   created_at: string
 }
 
+/** The wire format a provider endpoint speaks (Rust `ProviderProtocol`). */
+export type ProviderProtocol =
+  | "anthropic_messages"
+  | "openai_chat"
+  | "openai_responses"
+  | "gemini"
+
+export const PROVIDER_PROTOCOLS: readonly ProviderProtocol[] = [
+  "anthropic_messages",
+  "openai_chat",
+  "openai_responses",
+  "gemini",
+]
+
+/** One format a provider serves, at its base URL. */
+export interface ProviderEndpoint {
+  protocol: ProviderProtocol
+  baseUrl: string
+}
+
+/** A model a provider serves: a suggestion for the agents bound to it. */
+export interface ProviderModelEntry {
+  id: string
+  name?: string
+  contextWindow?: number
+}
+
+export interface ProviderBoundAgent {
+  agentType: AgentType
+  protocol: ProviderProtocol | null
+}
+
 export interface ModelProviderInfo {
   id: number
   name: string
-  api_url: string
   api_key: string
   api_key_masked: string
-  agent_type: AgentType
-  /**
-   * Model value, interpretation depends on agent_type:
-   * - claude_code: JSON `ClaudeProviderModel` — {main, reasoning, haiku,
-   *   sonnet, opus, fable}, the custom model option trio and `pickerModels`
-   *   (`parseClaudeProviderModel`)
-   * - codex: JSON `CodexModelConfig` — {customs, excludedOfficials?,
-   *   default?, catalog?} (`parseCodexModelConfig`, which also reads a legacy
-   *   bare slug)
-   * - gemini / others: plain model name string
-   */
-  model: string | null
+  /** One base URL per format the provider serves. */
+  endpoints: ProviderEndpoint[]
+  models: ProviderModelEntry[]
+  preset_id: string | null
+  /** The agents bound to it, and the format each talks it in. */
+  bound_agents: ProviderBoundAgent[]
   created_at: string
   updated_at: string
 }

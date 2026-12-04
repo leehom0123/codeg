@@ -4147,6 +4147,7 @@ mod tests {
                 seq: 1,
                 connection_id: "durable".into(),
                 payload: AcpEvent::TurnComplete {
+                    origin: Default::default(),
                     session_id: "s".into(),
                     stop_reason: "end_turn".into(),
                     agent_type: "codex".into(),

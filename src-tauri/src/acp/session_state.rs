@@ -3431,6 +3431,7 @@ mod tests {
         state.active_turn_id = Some("stable-first".into());
         state.last_assistant_text = Some("first answer".into());
         state.apply_event(&AcpEvent::TurnComplete {
+            origin: Default::default(),
             session_id: "session".into(),
             stop_reason: "end_turn".into(),
             agent_type: "claude_code".into(),

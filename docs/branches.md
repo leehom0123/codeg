@@ -2,7 +2,7 @@
 
 开发基准、冲突处理和发布版本规则见 [AGENTS.md](../AGENTS.md#分支与发布)。`origin` 指上游 `spacering-net/codeg`，`fork` 指 `leehom0123/codeg`。
 
-状态截至 2026-11-29。"自有提交"指不属于上游 main 的提交数。
+状态截至 2026-12-04（已同步上游 0.51.1）。"自有提交"指不属于上游 main 的提交数。
 
 ### 已合入 release/custom
 
@@ -31,7 +31,7 @@
 | feat/codeg-static-dir | CODEG_STATIC_DIR 加载 web 静态目录 | [#829](https://github.com/spacering-net/codeg/pull/829) open | 2 | |
 | feat/rename-session | MCP 重命名当前/子会话 | 无 | 1 | 分支基线含上游 0.48.1，custom 追平后差异缩小到自有提交；内容是 session-messaging 的子集，可只留 PR 分支 |
 | fix/steer-turn-settings | Codex 转向/设置变更后的回合重启 | [#1298](https://github.com/spacering-net/codeg/pull/1298) closed 未合并 | 2 | 对应 PR 已关闭且未合并 |
-| feat/aux-subagent-panel-two-column | 子智能体面板双列布局 | 无 | 3 | 2026-09-20 后无更新，先评估去留 |
+| feat/aux-subagent-panel-two-column | 子智能体面板双列布局 | 无 | 4 | 2026-09-20 后无更新，先评估去留 |
 | pr/render-page | MCP 渲染可应答页面卡片 | [#1061](https://github.com/spacering-net/codeg/pull/1061) open | 3 | 贡献分支 |
 | integration/long-task | 长程协作联调 | 无 | — | 联调分支，功能已通过正式分支合入 |
 
@@ -40,12 +40,11 @@
 
 ## 维护规则
 
-- PR 一律开到上游 `spacering-net/codeg`，源分支推到 `leehom0123/codeg`。默认按上游仓库查找 PR 编号。
+- 自 2026-12-04 起不再向 `spacering-net/codeg` 提交或更新 PR，功能只经 `release/custom` 交付。表中的"上游 PR"链接与状态停留在最后一次记录，仅作历史索引。
 - 新建开发分支：在"未合入"表中加一行，写清用途。
 - 分支合入后移到「已合入」表并记录版本。放弃的分支在备注里记录。
-- 在上游开 PR 或 PR 状态变化（合并、关闭）：更新"上游 PR"列的链接和状态。PR 被上游合并后，custom 下次合 main 即自动对齐，不需要额外动作。
 - 每次完成上游同步后：更新"状态截至"日期，并按需修正"自有提交"数。
 
-## 长程协作合并顺序
+## 长程协作合并顺序（历史）
 
-先合 #1207，再合 #1302。#1303 和 #1304 随后可并行合入。#1299 和 #1313 可独立合入。每个交付分支对应一个上游 PR，验收清单见 [#1300](https://github.com/spacering-net/codeg/issues/1300)。
+当时计划先合 #1207，再合 #1302。#1303 和 #1304 随后可并行合入。#1299 和 #1313 可独立合入。每个交付分支对应一个上游 PR，验收清单见 [#1300](https://github.com/spacering-net/codeg/issues/1300)。上述分支均已合入 `release/custom`，顺序记录保留备查。

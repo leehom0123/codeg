@@ -4737,6 +4737,8 @@ impl ConnectionManager {
         .map(|(_, outcome)| outcome)
     }
 
+    // The custom `message_delivery` binding puts this one over the threshold.
+    #[allow(clippy::too_many_arguments)]
     async fn submit_feedback_native(
         conn_id: &str,
         state: Arc<tokio::sync::RwLock<crate::acp::session_state::SessionState>>,

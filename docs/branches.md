@@ -2,7 +2,7 @@
 
 开发基准、冲突处理和发布版本规则见 [AGENTS.md](../AGENTS.md#分支与发布)。`origin` 指上游 `spacering-net/codeg`，`fork` 指 `leehom0123/codeg`。
 
-状态截至 2026-12-04（已同步上游 0.51.1）。"自有提交"指不属于上游 main 的提交数。
+状态截至 2026-12-09（已同步上游 0.53.0）。"自有提交"指不属于上游 main 的提交数。
 
 ### 已合入 release/custom
 
@@ -26,14 +26,14 @@
 
 | 分支 | 用途 | 上游 PR | 自有提交 | 备注 |
 |---|---|---|---|---|
-| feat/acp-close-session-on-disconnect | ACP 断连时关闭 agent 侧会话 | [#1030](https://github.com/spacering-net/codeg/pull/1030) open | 1 | |
+| feat/acp-close-session-on-disconnect | ACP 断连时关闭 agent 侧会话 | [#1030](https://github.com/spacering-net/codeg/pull/1030) open | 1 | 上游仍未实现，保留待定 |
 | feat/acp-delete-session-on-disconnect | 删除会话时丢弃 agent 侧会话 | [#1031](https://github.com/spacering-net/codeg/pull/1031) open | 2 | 建立在 close 分支之上，先合 close |
-| feat/codeg-static-dir | CODEG_STATIC_DIR 加载 web 静态目录 | [#829](https://github.com/spacering-net/codeg/pull/829) open | 2 | |
-| feat/rename-session | MCP 重命名当前/子会话 | 无 | 1 | 分支基线含上游 0.48.1，custom 追平后差异缩小到自有提交；内容是 session-messaging 的子集，可只留 PR 分支 |
-| fix/steer-turn-settings | Codex 转向/设置变更后的回合重启 | [#1298](https://github.com/spacering-net/codeg/pull/1298) closed 未合并 | 2 | 对应 PR 已关闭且未合并 |
-| feat/aux-subagent-panel-two-column | 子智能体面板双列布局 | 无 | 4 | 2026-09-20 后无更新，先评估去留 |
-| pr/render-page | MCP 渲染可应答页面卡片 | [#1061](https://github.com/spacering-net/codeg/pull/1061) open | 3 | 贡献分支 |
-| integration/long-task | 长程协作联调 | 无 | — | 联调分支，功能已通过正式分支合入 |
+| feat/codeg-static-dir | CODEG_STATIC_DIR 加载 web 静态目录 | [#829](https://github.com/spacering-net/codeg/pull/829) open | 2 | 淘汰：上游 main 已自行实现同一环境变量（bin/codeg_server.rs） |
+| feat/rename-session | MCP 重命名当前/子会话 | 无 | 1 | 淘汰：内容已随 session-messaging 进 custom（补丁等价） |
+| fix/steer-turn-settings | Codex 转向/设置变更后的回合重启 | [#1298](https://github.com/spacering-net/codeg/pull/1298) closed 未合并 | 2 | 淘汰：0.53 上游重写 steering/准入，补丁落点已不存在 |
+| feat/aux-subagent-panel-two-column | 子智能体面板双列布局 | 无 | 4 | 淘汰候选：2026-09-20 后无更新，未进 custom；确认不要双列布局后删 |
+| pr/render-page | MCP 渲染可应答页面卡片 | [#1061](https://github.com/spacering-net/codeg/pull/1061) open | 3 | 贡献分支，不合即淘汰 |
+| integration/long-task | 长程协作联调 | 无 | — | 淘汰：14 个独有提交全是被正式分支覆盖的中间版本 |
 
 
 已有合入记录的分支继续同步，新的功能分支按开发与集成流程纳入。已关闭且未合并的 PR 及其定制版本排除。已由正式分支覆盖的试验或旧实现保留作记录。

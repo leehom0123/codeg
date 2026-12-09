@@ -16,7 +16,10 @@ import {
 } from "lucide-react"
 import { useActiveProjectFolderId } from "@/hooks/use-active-project-folder"
 import { useFolderForgeProvider } from "@/lib/forge-provider-cache"
-import type { AuxPanelTab } from "@/lib/aux-panel-tab-order"
+import type {
+  AuxPanelTab,
+  AuxTabKey,
+} from "@/lib/aux-panel-tab-order"
 
 // The shared identity of the aux tabs — glyph, label, and which ones apply —
 // lived in aux-panel.tsx beside the switchers; it now sits here so the panel's
@@ -65,10 +68,10 @@ const FOLDER_TAB_LABEL_KEY: Record<
  * one-frame flash before the reconciling effect corrects the stored value.
  */
 export function resolveAuxTabView(
-  activeTab: AuxPanelTab,
+  activeTab: AuxTabKey,
   activeFolderId: number | null,
   isChatMode: boolean
-): { showFolderTabs: boolean; effectiveTab: AuxPanelTab } {
+): { showFolderTabs: boolean; effectiveTab: AuxTabKey } {
   const showFolderTabs = activeFolderId != null && !isChatMode
   return {
     showFolderTabs,

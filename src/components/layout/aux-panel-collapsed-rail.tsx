@@ -4,7 +4,7 @@ import { useAuxPanelContext } from "@/contexts/aux-panel-context"
 import { useActiveFolder } from "@/contexts/active-folder-context"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { useIsActiveChatMode } from "@/hooks/use-is-active-chat-mode"
-import { useAuxTabOrder } from "@/lib/aux-panel-tab-order"
+import { isAuxPanelTab, useAuxTabOrder } from "@/lib/aux-panel-tab-order"
 import {
   TAB_ICONS,
   resolveAuxTabView,
@@ -64,7 +64,7 @@ export function AuxPanelCollapsedRail() {
         data-aux-collapsed-rail
         className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto border-s border-border py-1.5 ws-chrome-border"
       >
-        {tabOrder.map((tab) => (
+        {tabOrder.filter(isAuxPanelTab).map((tab) => (
           <AuxPanelTabButton
             key={tab}
             icon={TAB_ICONS[tab]}

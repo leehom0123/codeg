@@ -117,6 +117,30 @@ describe("sidecar Cargo output staging", () => {
     }
   )
 
+  it("builds every sidecar package in one Cargo invocation", () => {
+    const { result, commands, target } = prepare()
+    expect(result.status, result.stdout + result.stderr).toBe(0)
+    const builds = readFileSync(commands, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as string[])
+      .filter((args) => args[0] === "build")
+    expect(builds).toEqual([
+      [
+        "build",
+        "--release",
+        "-p",
+        "codeg-mcp",
+        "-p",
+        "codeg-computer-helper",
+        "-p",
+        "codeg-cli",
+        "--target",
+        target,
+      ],
+    ])
+  })
+
   it("preserves the Windows executable suffix with a configured output directory", () => {
     const target = "x86_64-pc-windows-msvc"
     const { result, crate } = prepare({ shared: true, target })
@@ -128,7 +152,7 @@ describe("sidecar Cargo output staging", () => {
     }
   })
 
-  it("builds the server and sidecars in the same locked Cargo invocation", () => {
+  it("adds a locked server build alongside the sidecar invocation", () => {
     const { result, commands, crate, target } = prepare({ withServer: true })
     expect(result.status, result.stdout + result.stderr).toBe(0)
     const calls = readFileSync(commands, "utf8")
@@ -136,9 +160,19 @@ describe("sidecar Cargo output staging", () => {
       .split("\n")
       .map((line) => JSON.parse(line))
     const builds = calls.filter((args) => args[0] === "build")
-    expect(builds).toHaveLength(1)
-    expect(builds[0]).toEqual(
-      expect.arrayContaining(["--locked", "codeg-server", ...bins])
+    // Two invocations by design: a global --no-default-features would strip
+    // the helper's default executor feature, so the server (which needs it)
+    // builds separately from the sidecars.
+    expect(builds).toHaveLength(2)
+    expect(builds[0]).toEqual(expect.arrayContaining([...bins]))
+    expect(builds[1]).toEqual(
+      expect.arrayContaining([
+        "--locked",
+        "codeg-server",
+        "--no-default-features",
+        "--features",
+        "server-bin",
+      ])
     )
     expect(
       readFileSync(join(crate, "binaries", `codeg-mcp-${target}`), "utf8")

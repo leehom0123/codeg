@@ -170,6 +170,7 @@ pub async fn btw_create_core(
             vec![PromptInputBlock::Text {
                 text: render_btw_boundary_frame(),
             }],
+            crate::acp::prompt_admission::PromptSource::user(),
         )
         .await
     {

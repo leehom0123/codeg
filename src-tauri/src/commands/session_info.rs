@@ -97,25 +97,6 @@ impl DbSessionInfoLookup {
     }
 }
 
-pub(crate) async fn authorize_session_control(
-    conn: &sea_orm::DatabaseConnection,
-    caller_id: i32,
-    session_id: i32,
-) -> Result<(), String> {
-    conversation_service::get_by_id(conn, caller_id)
-        .await
-        .map_err(|e| e.to_string())?;
-    let target = conversation_service::get_by_id(conn, session_id)
-        .await
-        .map_err(|e| e.to_string())?;
-    if target.id != caller_id
-        && (target.parent_id != Some(caller_id)
-            || target.kind != crate::db::entities::conversation::ConversationKind::Delegate)
-    {
-        return Err("You can only control your own session or a direct delegation child".into());
-    }
-    Ok(())
-}
 
 #[async_trait]
 impl SessionInfoAccess for DbSessionInfoLookup {
@@ -770,6 +751,8 @@ mod tests {
 
     fn turn(role: TurnRole, blocks: Vec<ContentBlock>) -> MessageTurn {
         MessageTurn {
+            send_id: None,
+            extension_appended: Vec::new(),
             id: "t".into(),
             role,
             blocks,

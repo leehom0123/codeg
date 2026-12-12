@@ -16,10 +16,7 @@ import {
 } from "lucide-react"
 import { useActiveProjectFolderId } from "@/hooks/use-active-project-folder"
 import { useFolderForgeProvider } from "@/lib/forge-provider-cache"
-import type {
-  AuxPanelTab,
-  AuxTabKey,
-} from "@/lib/aux-panel-tab-order"
+import type { AuxPanelTab, AuxTabKey } from "@/lib/aux-panel-tab-order"
 
 // The shared identity of the aux tabs — glyph, label, and which ones apply —
 // lived in aux-panel.tsx beside the switchers; it now sits here so the panel's

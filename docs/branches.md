@@ -2,7 +2,7 @@
 
 开发基准、冲突处理和发布版本规则见 [AGENTS.md](../AGENTS.md#分支与发布)。`origin` 指上游 `spacering-net/codeg`，`fork` 指 `leehom0123/codeg`。
 
-状态截至 2026-12-09（已同步上游 0.53.0 并发 custom 0.53.1）。"自有提交"指不属于上游 main 的提交数。
+状态截至 2026-12-12（已同步上游 0.54.0 并发 custom 0.54.1）。"自有提交"指不属于上游 main 的提交数。
 
 ### 已合入 release/custom
 
@@ -21,7 +21,7 @@
 | feat/session-progress-stacked | 会话 Brief、Digest 和手动协作关系管理 | [#1303](https://github.com/spacering-net/codeg/pull/1303) 草稿 | 已合入，依赖 #1302。0.50.1 起 Brief/Digest 并入协作页签（不可折叠） |
 | feat/delegation-model-options | 委派时指定模型和推理档位 | [#1304](https://github.com/spacering-net/codeg/pull/1304) 草稿 | 已合入，依赖 #1302，复用 list_agent_options 与 ACP 启动配置 |
 | fix/personal-agent-aux-path | Windows 兼容的个人助理侧栏目录 | 无 | 已随上游同步合入 |
-| feat/windows-server-self-update | Windows 服务器版原地自更新（rename 交换 + spawn 重启 + 端口交接） | [#1462](https://github.com/spacering-net/codeg/pull/1462) open（pr/windows-server-self-update） | 已合入，真机验证于 custom 0.53.1 资产，随下次发版生效 |
+| feat/windows-server-self-update | Windows 服务器版原地自更新（rename 交换 + spawn 重启 + 端口交接） | [#1462](https://github.com/spacering-net/codeg/pull/1462) open（pr/windows-server-self-update） | 已合入，真机验证于 custom 0.53.1 资产；自 custom 0.54.1 起 Windows 服务器版可原地自更新 |
 
 ### 未合入 release/custom
 

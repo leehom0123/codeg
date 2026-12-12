@@ -6,7 +6,7 @@
 //!   [`SwitchLease`] carrying the `SwitchToken` it passes to
 //!   `ExtensionLifecycle::start` / `run_migration`; the coordinator publishes
 //!   an activation only while the token is valid. A stop (disable,
-//!   uninstall, unlink, suspension) takes ownership over: the running
+//!   uninstall, unlink) takes ownership over: the running
 //!   owner's token is revoked, and that switch gives up at its next check
 //!   (it never publishes, and rolls back only while it still owns the id).
 //! - **The activation entry point** ([`activate`]): every activation goes
@@ -40,8 +40,8 @@ use codeg_extension::ids::{ActivationRef, ContentSha256, ExtensionId, InstanceId
 use codeg_extension::mounts::{TimelineChanged, TIMELINE_CHANGED_EVENT};
 // CCR(K0b-rt-1): `ExtensionListItem` is in `codeg_extension::install::view`.
 use codeg_extension::install::{
-    now_ms, CleanupReplay, ExtensionListItem, InstallRecord, InstallRecords, PreviousRevision,
-    StopIntent, Suspension,
+    now_ms, web_origin, CleanupReplay, ExtensionListItem, InstallRecord, InstallRecords,
+    PreviousRevision, StopIntent,
 };
 use codeg_extension::runtime::{
     ActivationSpec, LaunchSettings, LifecycleError, Revision, RevokeOutcome, RevokeReason, RunMode,
@@ -56,7 +56,7 @@ use crate::web::event_bridge::emit_event;
 use super::eligibility::{self, Eligibility, Ineligible};
 use super::install::{self, ExpectedRecord, PendingPreview};
 use super::store::{self, RecoveryReport};
-use super::{dev_link, guard, secrets_index, settings, view, ExtensionsCtx, InstallError};
+use super::{dev_link, secrets_index, settings, view, ExtensionsCtx, InstallError};
 
 /// What a switch is doing (logs, and whether it may be taken over).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -81,8 +81,6 @@ pub enum SwitchOp {
     DevUnlink,
     /// A development reload.
     DevReload,
-    /// SRN suspended it (a stop).
-    Suspend,
     /// A settings form write (it may activate a repaired instance).
     Settings,
     /// The startup activation.
@@ -95,7 +93,7 @@ impl SwitchOp {
     pub fn is_stop(self) -> bool {
         matches!(
             self,
-            SwitchOp::Disable | SwitchOp::Uninstall | SwitchOp::DevUnlink | SwitchOp::Suspend
+            SwitchOp::Disable | SwitchOp::Uninstall | SwitchOp::DevUnlink
         )
     }
 
@@ -609,8 +607,9 @@ pub(super) fn announce(ctx: &Arc<ExtensionsCtx>, instance: Option<&InstanceId>) 
 // ── Activating and stopping ────────────────────────────────────────────
 
 /// The activation entry point: eligibility check
-/// ([`super::eligibility::check_installed`] / `check_dev`), launch settings,
-/// then `ExtensionLifecycle::start(spec, lease.token.clone())`. Stores the
+/// ([`super::eligibility::check_installed`] / `check_dev`, which also reads
+/// the launch settings), then
+/// `ExtensionLifecycle::start(spec, lease.token.clone())`. Stores the
 /// blocking reason for the list when refused.
 ///
 /// A start the coordinator refuses (no Node.js, the process failed) is an
@@ -658,7 +657,7 @@ async fn activate_noted(
     // This attempt decides (E2E-D): a failure before the start is noted
     // again below.
     set_start_failure(ctx, &instance, None);
-    let (verdict, binding, stale_repair) = match &instance {
+    let (verdict, stale_repair) = match &instance {
         InstanceId::Installed(id) => {
             let records = store::load_records(ctx).await?;
             let record = records
@@ -670,7 +669,7 @@ async fn activate_noted(
             let verdict = eligibility::check_installed(ctx, &record)
                 .await
                 .map_err(|error| start_failed(ctx, lease, cause, error))?;
-            (verdict, record.settings, record.settings_repair.is_some())
+            (verdict, record.settings_repair.is_some())
         }
         InstanceId::Dev(id) => {
             let link = dev_link::link_record(ctx, id).ok_or_else(|| InstallError::NotFound {
@@ -680,12 +679,13 @@ async fn activate_noted(
                 eligibility::check_dev(ctx, &link)
                     .await
                     .map_err(|error| start_failed(ctx, lease, cause, error))?,
-                link.settings,
                 false,
             )
         }
     };
-    let mut spec = match verdict {
+    // The settings it starts with came with the verdict, from the check's
+    // own read of the secrets (each read may ask the system keychain).
+    let spec = match verdict {
         Eligibility::Ineligible(reason) => {
             tracing::info!(
                 target: "codeg_lib::harness::extensions::transition",
@@ -710,19 +710,6 @@ async fn activate_noted(
             .await?;
         }
     }
-    let manifest = Arc::clone(&spec.manifest);
-    spec.settings = match settings::launch_settings(
-        ctx,
-        &instance,
-        manifest.settings_schema(),
-        binding,
-        RunMode::Normal,
-    )
-    .await
-    {
-        Ok(settings) => settings,
-        Err(error) => return Err(start_failed(ctx, lease, cause, error.into())),
-    };
     if !lease.token.is_valid() {
         return Ok(ActivationResult::Superseded);
     }
@@ -824,7 +811,7 @@ pub async fn deactivate(
 /// later activation from passing the eligibility check).
 ///
 /// When the remembered activation is no longer the current one, only a stop
-/// (`reason` disable, uninstall, unlink, pause, suspension) drains the
+/// (`reason` disable, uninstall, unlink, pause) drains the
 /// current one instead; anything else (a reload, restart or update) leaves
 /// it alone: it belongs to a newer owner.
 pub(super) async fn drain(
@@ -905,8 +892,8 @@ pub(super) async fn drain_logged(
 /// returns the new record. The answer to the user waits for this write.
 ///
 /// An intent already written that is as strong or stronger is kept
-/// ([`intent_rank`]: uninstall, then disable, then suspension, then a
-/// development link's pause), so the stop it stands for still finishes, by
+/// ([`intent_rank`]: uninstall, then disable, then a development link's
+/// pause), so the stop it stands for still finishes, by
 /// whichever request gets there first (a second uninstall or disable
 /// finishes the first one's intent). The record returned says which intent
 /// is in effect.
@@ -927,8 +914,8 @@ pub async fn write_stop_intent(
 }
 
 /// Which stop intent wins when one is already written: an uninstall over
-/// everything, then a disable, then a suspension (SRN's withdrawal must
-/// survive a restart), then a pause for a development link (the record
+/// everything, then a disable, then an older Codeg's suspension (nothing
+/// writes one any more), then a pause for a development link (the record
 /// keeps the stronger one; the weaker stop still drains).
 pub(super) fn intent_rank(intent: &StopIntent) -> u8 {
     match intent {
@@ -1113,15 +1100,16 @@ pub(super) fn announce_timeline_items(ctx: &Arc<ExtensionsCtx>, conversations: &
 }
 
 /// The part of an uninstall after the drain (also the replay of an
-/// `Uninstall` stop intent), all under one `extensions.lock` acquisition and
+/// `Uninstall` stop intent), under one `extensions.lock` acquisition and
 /// only while the record still carries `intent` (an overlapping uninstall
 /// that finished first, or a reinstall after it, leaves nothing for this one
-/// to do): the cleanup log entry, the secrets, the files and the record are
-/// committed first; then the instance's storage rows are deleted with the
-/// lock still held (it keeps a reinstall of the id by any Codeg on this data
-/// directory out until they are gone). Runs as its own task, which owns the
-/// lock: a dropped request neither stops it half-way nor releases the lock
-/// while the delete is still queued in the database.
+/// to do): the cleanup log entry, the secrets, the files (moved into the
+/// trash) and the record are committed first; then the instance's storage
+/// rows are deleted with the lock still held (it keeps a reinstall of the id
+/// by any Codeg on this data directory out until they are gone). Only the
+/// trashed files are deleted after the lock is released. Runs as its own
+/// task, which owns the lock: a dropped request neither stops it half-way
+/// nor releases the lock while the delete is still queued in the database.
 async fn finish_uninstall(
     ctx: &Arc<ExtensionsCtx>,
     id: &ExtensionId,
@@ -1161,7 +1149,7 @@ async fn finish_uninstall_owned(
     let secrets = Arc::clone(&ctx.secrets);
     let probe = instance.clone();
     let target = id.clone();
-    let finished = store::update_records_locked(ctx, &guard, move |layout, guard, records| {
+    let removed = store::update_records_locked(ctx, &guard, move |layout, guard, records| {
         let ours = records
             .get(&target)
             .is_some_and(|record| record.stop_intent.as_ref() == Some(&intent));
@@ -1173,13 +1161,14 @@ async fn finish_uninstall_owned(
         // A directory another program holds open (Windows) does not fail
         // it (E2E-E W-1): it stays, listed for the next startup's recovery,
         // as an old revision an update could not remove. Only a list that
-        // cannot be written fails it: the intent then stays.
-        store::remove_extension_files(layout, guard, &target)?;
+        // cannot be written fails it: the intent then stays. What moved
+        // into the trash is deleted once the lock is released.
+        let trashed = store::remove_extension_files(layout, guard, &target)?;
         records.extensions.remove(&target);
-        Ok(Some(finished))
+        Ok(Some((finished, trashed)))
     })
     .await?;
-    let Some(finished) = finished else {
+    let Some((finished, trashed)) = removed else {
         drop(guard);
         tracing::info!(
             target: "codeg_lib::harness::extensions::transition",
@@ -1198,6 +1187,14 @@ async fn finish_uninstall_owned(
     // lock: a reinstall of the id cannot have written any yet.
     let timeline = remove_timeline_items(ctx, &instance).await;
     drop(guard);
+    // With the lock released: the directories moved into the trash (a large
+    // tree takes a while). A crash before this leaves them to the next
+    // startup's recovery.
+    let _ = store::off_thread(move || {
+        store::delete_trashed(&trashed);
+        Ok(())
+    })
+    .await;
     announce_timeline_items(ctx, &timeline);
     if let Err(error) = deleted {
         tracing::warn!(
@@ -1421,8 +1418,6 @@ async fn commit_switch(
         record.source = provenance;
         record.settings = binding;
         record.settings_repair = plan.repair;
-        // Only an update the user agreed to lifts a suspension.
-        record.suspension = None;
         store::commit_change(record);
         Ok(CommittedSwitch {
             record: record.clone(),
@@ -1449,17 +1444,28 @@ async fn drop_unreferenced_revision(
                     .as_ref()
                     .is_some_and(|previous| previous.content_sha256 == content)
         });
-        if !named {
-            store::trash(layout, &layout.revision_dir(&id, &content))?;
+        if named {
+            return Ok(None);
         }
-        Ok(())
+        // Only moved into the trash under the lock; deleted below, once the
+        // lock is released.
+        let dir = layout.revision_dir(&id, &content);
+        store::put_away(layout, &dir).map_err(|error| InstallError::Io { path: dir, error })
     })
     .await;
-    if let Err(error) = result {
-        tracing::warn!(
+    match result {
+        Ok(Some(trashed)) => {
+            let _ = store::off_thread(move || {
+                store::delete_trashed(&[trashed]);
+                Ok(())
+            })
+            .await;
+        }
+        Ok(None) => {}
+        Err(error) => tracing::warn!(
             target: "codeg_lib::harness::extensions::transition",
             "[extensions] an old revision stays until the next startup: {error}"
-        );
+        ),
     }
 }
 
@@ -1567,8 +1573,9 @@ async fn revert_switch(
 
 /// Replays every unfinished stop intent (startup, after a restore):
 /// `Disable` ends disabled, `Uninstall` finishes the uninstall,
-/// `Suspend` ends suspended, `PauseForDevLink` resumes (links do not
-/// survive a restart). Returns the ids replayed.
+/// `PauseForDevLink` resumes (links do not survive a restart), and an older
+/// Codeg's `Suspend` is dropped (SRN stops nothing). Returns the ids
+/// replayed.
 pub async fn replay_stop_intents(
     ctx: &Arc<ExtensionsCtx>,
 ) -> Result<Vec<ExtensionId>, InstallError> {
@@ -1614,24 +1621,11 @@ async fn replay_intent(
         else {
             return Ok(());
         };
-        match &intent {
-            StopIntent::Disable { .. } => record.enabled = false,
-            StopIntent::Suspend {
-                reason,
-                requested_at_ms,
-            } => {
-                if record.suspension.is_none() {
-                    let revision = guard::srn_item(record).map_or(0, |(_, revision)| revision);
-                    record.suspension = Some(Suspension {
-                        reason: reason.clone(),
-                        revision,
-                        at_ms: *requested_at_ms,
-                    });
-                }
-            }
-            // Links do not survive a restart: the copy resumes.
-            StopIntent::PauseForDevLink { .. } | StopIntent::Uninstall { .. } => {}
+        if matches!(intent, StopIntent::Disable { .. }) {
+            record.enabled = false;
         }
+        // Links do not survive a restart: the copy resumes; an older
+        // Codeg's suspension is only dropped.
         record.stop_intent = None;
         store::commit_change(record);
         Ok(())
@@ -1786,6 +1780,58 @@ pub fn auto_answer_permissions(ctx: &Arc<ExtensionsCtx>, instance: &InstanceId) 
             .get(id)
             .is_some_and(|link| link.auto_answer_permissions),
     }
+}
+
+/// See `ExtensionInstaller::open_url_origins`.
+pub async fn open_url_origins(
+    ctx: &Arc<ExtensionsCtx>,
+    instance: &InstanceId,
+) -> Result<Vec<String>, InstallError> {
+    let origins = match instance {
+        InstanceId::Installed(id) => store::load_records(ctx)
+            .await?
+            .get(id)
+            .map(|record| record.open_url_origins.clone()),
+        InstanceId::Dev(id) => dev_link::open_url_origins(ctx, id),
+    };
+    origins
+        .map(|origins| origins.into_iter().collect())
+        .ok_or_else(|| InstallError::NotFound {
+            instance: instance.to_string(),
+        })
+}
+
+/// See `ExtensionInstaller::set_open_url_origin`.
+pub async fn set_open_url_origin(
+    ctx: &Arc<ExtensionsCtx>,
+    instance: &InstanceId,
+    origin: &str,
+    allowed: bool,
+) -> Result<Vec<String>, InstallError> {
+    let Some(normalized) = web_origin(origin) else {
+        return Err(InstallError::InvalidRequest {
+            message: format!("{origin:?} is not a web site (http(s)://host[:port])"),
+        });
+    };
+    let origins = match instance {
+        InstanceId::Installed(id) => {
+            store::modify_record(ctx, id, move |record| {
+                if allowed {
+                    record.open_url_origins.insert(normalized);
+                } else {
+                    record.open_url_origins.remove(&normalized);
+                }
+                Ok(())
+            })
+            .await?
+            .open_url_origins
+        }
+        InstanceId::Dev(id) => dev_link::set_open_url_origin(ctx, id, normalized, allowed)
+            .ok_or_else(|| InstallError::NotFound {
+                instance: instance.to_string(),
+            })?,
+    };
+    Ok(origins.into_iter().collect())
 }
 
 /// Shared scaffolding of the installer's unit tests: an installer over a
@@ -2240,8 +2286,8 @@ pub(super) mod test_kit {
                 source: srn_provenance(item_id, revision),
                 enabled: true,
                 auto_answer_permissions: true,
+                open_url_origins: Default::default(),
                 stop_intent: None,
-                suspension: None,
                 settings: None,
                 settings_repair: None,
                 previous: None,
@@ -2344,8 +2390,8 @@ pub(super) mod test_kit {
             },
             enabled: true,
             auto_answer_permissions: true,
+            open_url_origins: Default::default(),
             stop_intent: None,
-            suspension: None,
             settings: None,
             settings_repair: None,
             previous: None,
@@ -2394,7 +2440,7 @@ mod tests {
 
     use codeg_extension::gate::ExpectedActivation;
     use codeg_extension::ids::ActivationId;
-    use codeg_extension::install::{StopIntent, SuspensionReason};
+    use codeg_extension::install::StopIntent;
     use codeg_extension::runtime::ExtensionLifecycle;
     use codeg_extension::runtime::{LifecycleError, RevokeReason};
     use codeg_extension::testing::install::{code_manifest_json, minimal_manifest_json};
@@ -2404,11 +2450,9 @@ mod tests {
     use serde_json::{json, Map};
 
     use super::super::eligibility::{self, Eligibility, Ineligible};
-    use super::super::guard::{self, SrnAnswer};
     use super::super::settings;
     use super::test_kit::*;
     use super::*;
-    use crate::harness::types::Installed;
 
     fn package_with_readme(kit: &Kit, name: &str, raw: &str, readme: &str) -> std::path::PathBuf {
         kit.package(
@@ -2524,13 +2568,7 @@ mod tests {
         let intents = [
             ("acme.one", StopIntent::Disable { requested_at_ms: 1 }),
             ("acme.two", StopIntent::Uninstall { requested_at_ms: 1 }),
-            (
-                "acme.three",
-                StopIntent::Suspend {
-                    reason: SuspensionReason::ItemUnavailable,
-                    requested_at_ms: 1,
-                },
-            ),
+            ("acme.three", StopIntent::Suspend { requested_at_ms: 1 }),
             (
                 "acme.four",
                 StopIntent::PauseForDevLink {
@@ -2558,11 +2596,12 @@ mod tests {
         assert!(!one.enabled && one.stop_intent.is_none());
         assert!(kit.records().get(&id("acme.two")).is_none());
         assert!(!kit.layout().install_dir(&id("acme.two")).exists());
-        assert!(kit.record("acme.three").suspension.is_some());
+        // An older Codeg's suspension: dropped, and it runs again.
+        assert_eq!(kit.record("acme.three").stop_intent, None);
         assert_eq!(kit.record("acme.four").stop_intent, None);
         assert_eq!(kit.starts("acme.one"), before[0]);
         assert_eq!(kit.starts("acme.two"), before[1]);
-        assert_eq!(kit.starts("acme.three"), before[2]);
+        assert_eq!(kit.starts("acme.three"), before[2] + 1);
         assert_eq!(kit.starts("acme.four"), before[3] + 1);
         kit.installer.shutdown().await;
     }
@@ -2574,8 +2613,7 @@ mod tests {
         let spec = kit.serve(&dir);
         kit.install(spec).await;
         let starts = kit.starts("acme.board");
-        std::fs::write(kit.revision_dir("acme.board").join("README.md"), b"changed")
-            .expect("tamper");
+        std::fs::remove_dir_all(kit.revision_dir("acme.board")).expect("delete");
         let board = instance("acme.board");
 
         set_enabled(&kit.ctx, &id("acme.board"), true)
@@ -2595,7 +2633,7 @@ mod tests {
             assert!(
                 matches!(
                     result,
-                    ActivationResult::Blocked(Ineligible::Tampered { .. })
+                    ActivationResult::Blocked(Ineligible::BrokenPackage { .. })
                 ),
                 "{cause:?}: {result:?}"
             );
@@ -2605,11 +2643,11 @@ mod tests {
             .blocked
             .iter()
             .any(|(instance, reason)| *instance == board
-                && matches!(reason, Ineligible::Tampered { .. })));
+                && matches!(reason, Ineligible::BrokenPackage { .. })));
         assert_eq!(
             kit.starts("acme.board"),
             starts,
-            "nothing tampered ever starts"
+            "nothing unreadable ever starts"
         );
         shutdown(&kit.ctx).await;
     }
@@ -2756,46 +2794,6 @@ mod tests {
             starts + 1,
             "only the attempt that was taken over"
         );
-    }
-
-    #[tokio::test]
-    async fn transition_suspended_while_working_drains_and_stays_stopped() {
-        let kit = Kit::new().await;
-        let dir = kit.package(
-            "board",
-            &code_manifest_json("acme.board"),
-            &[("dist/index.js", b"x".as_slice())],
-        );
-        let item = crate::harness::test_support::DEFAULT_ITEM_ID;
-        kit.install_official(&dir, item, 3);
-        let board = instance("acme.board");
-        let update = acquire(&kit.ctx, &board, SwitchOp::Update)
-            .await
-            .expect("update owns it");
-        let starts = kit.starts("acme.board");
-        guard::official_items(&kit.ctx).await.expect("items");
-        let answer = SrnAnswer {
-            asked: Installed {
-                id: item.to_owned(),
-                revision: 3,
-            },
-            resolved: resolved(
-                json!({ "status": "retired", "installed": { "revision": 3, "status": "ok" } }),
-            ),
-        };
-        let actions = guard::enforce(&kit.ctx, &[answer]).await.expect("guard");
-        assert_eq!(actions.len(), 1);
-        assert!(!update.token.is_valid(), "the update gave up");
-        assert!(kit
-            .revokes("acme.board")
-            .iter()
-            .any(|(_, reason)| *reason == RevokeReason::Suspended));
-        let result = activate(&kit.ctx, &update, ActivationCause::Update)
-            .await
-            .expect("activate");
-        assert_eq!(result, ActivationResult::Superseded);
-        assert!(kit.record("acme.board").suspension.is_some());
-        assert_eq!(kit.starts("acme.board"), starts);
     }
 
     #[tokio::test]
@@ -3099,6 +3097,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn transition_open_url_origins_are_kept_with_the_record() {
+        let kit = Kit::new().await;
+        kit.install_manifest("board", &minimal_manifest_json("acme.board"), &[])
+            .await;
+        let board = instance("acme.board");
+        assert!(kit
+            .installer
+            .open_url_origins(&board)
+            .await
+            .expect("origins")
+            .is_empty());
+        let allowed = kit
+            .installer
+            .set_open_url_origin(&board, "https://Acme.atlassian.net", true)
+            .await
+            .expect("allow");
+        assert_eq!(allowed, ["https://acme.atlassian.net"]);
+        let raw = std::fs::read_to_string(kit.layout().records_file()).expect("records");
+        assert!(raw.contains("https://acme.atlassian.net"));
+        // Only web origins.
+        for refused in ["https://acme.net/path", "mailto:me@acme.net", "null"] {
+            assert!(matches!(
+                kit.installer
+                    .set_open_url_origin(&board, refused, true)
+                    .await,
+                Err(InstallError::InvalidRequest { .. })
+            ));
+        }
+        let restarted = kit.reopen().await;
+        restarted.startup().await.expect("startup");
+        assert_eq!(
+            restarted.open_url_origins(&board).await.expect("origins"),
+            ["https://acme.atlassian.net"]
+        );
+        let removed = restarted
+            .set_open_url_origin(&board, "https://acme.atlassian.net", false)
+            .await
+            .expect("remove");
+        assert!(removed.is_empty());
+        assert!(matches!(
+            restarted.open_url_origins(&instance("acme.nope")).await,
+            Err(InstallError::NotFound { .. })
+        ));
+        restarted.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn transition_uninstall_deletes_the_instance_storage_rows() {
         use crate::db::entities::extension_storage;
         let kit = Kit::new().await;
@@ -3173,5 +3218,55 @@ mod tests {
             .calls()
             .iter()
             .any(|call| matches!(call, LifecycleCall::RevokeAndDrain { .. })));
+    }
+
+    #[tokio::test]
+    async fn transition_activation_reads_each_secret_once() {
+        let kit = Kit::new().await;
+        let manifest = with_settings(
+            code_manifest_json("acme.board"),
+            json!({ "version": 1, "fields": [
+                { "key": "token", "type": "string", "secret": true, "required": true, "title": { "en": "Token" } },
+                { "key": "other", "type": "string", "secret": true, "title": { "en": "Other" } }
+            ] }),
+        );
+        kit.install_manifest("board", &manifest, &[("dist/index.js", b"x".as_slice())])
+            .await;
+        let board = instance("acme.board");
+        let access = kit.installer.settings_access();
+        let view = access.view(&board).await.expect("view");
+        access
+            .write_secret(
+                &board,
+                &view.target,
+                &codeg_extension::settings::SettingKey::new("token").expect("key"),
+                Some(codeg_extension::settings::SecretValue::new("s3cret")),
+            )
+            .await
+            .expect("secret");
+        let lease = take_over(&kit.ctx, &board, SwitchOp::Restart);
+        drain_logged(&kit.ctx, &lease, RevokeReason::Reloaded).await;
+        kit.secrets
+            .reads
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+        let ActivationResult::Activated(outcome) =
+            activate(&kit.ctx, &lease, ActivationCause::Restart)
+                .await
+                .expect("activate")
+        else {
+            panic!("activated");
+        };
+        // The check and the start values from one read of each secret field.
+        assert_eq!(
+            kit.secrets.reads.load(std::sync::atomic::Ordering::SeqCst),
+            2
+        );
+        let launch = kit
+            .fake()
+            .launch_settings(&outcome.activation)
+            .expect("launch settings");
+        assert_eq!(launch.values.get("token"), Some(&json!("s3cret")));
+        assert!(launch.set_secret_keys.contains("token"));
+        assert!(!launch.set_secret_keys.contains("other"));
     }
 }

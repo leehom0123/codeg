@@ -3,13 +3,14 @@
 //!
 //! Reads only: the records, the development links, the runtime state
 //! (`ExtensionLifecycle::runtime_state`), the switch table, the pending
-//! cleanups and the last update checks. No lock, no network (the detail
-//! page hashes the installed tree, off the async threads).
+//! cleanups and the last update checks (with what SRN last said of an
+//! official revision, `srn_status`). No lock, no network.
 //!
 //! The one status of a row (`ExtensionStatus`, most important first):
-//! pending cleanup, switching, stopping, suspended, tampered, needs a newer
-//! Codeg, unsupported platform, paused for a development link, disabled,
-//! settings need repair, needs Node.js, errored, active.
+//! pending cleanup, switching, stopping, needs a newer Codeg, unsupported
+//! platform, paused for a development link, disabled, settings need repair,
+//! needs Node.js, errored, active. SRN's word is beside it (`srnStatus`),
+//! never part of it.
 //!
 //! The root crate's host fills in what only it knows: `dev.watching` (R1's
 //! watcher).
@@ -23,25 +24,28 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use codeg_extension::cli_wire::{ListedExtension, SourceView};
 use codeg_extension::grants::{grants_sha256, GrantSet, HighImpact};
 use codeg_extension::ids::InstanceId;
+use sea_orm::{ConnectionTrait, Statement};
 // CCR(K0b-rt-1): `ExtensionListItem`, `ExtensionDetail` are in
 // `codeg_extension::install::view`.
 use codeg_extension::install::{
     DevLinkView, ExtensionDetail, ExtensionListItem, ExtensionStatus, InstallChannel,
-    InstallRecord, IntegrityView, SourceProvenance, SrnItemView, StopIntent, SuspensionReason,
-    UpdateCheck,
+    InstallRecord, SourceProvenance, SrnItemView, SrnStatus, StopIntent, UpdateCheck,
 };
 use codeg_extension::manifest::Manifest;
 use codeg_extension::runtime::RuntimeState;
 use codeg_extension::LocalizedText;
 
+use crate::harness::updates::Answer;
+
 use super::dev_link::{self, DevLinkState};
-use super::eligibility::{self, Ineligible};
-use super::guard;
+use super::eligibility::Ineligible;
 use super::transition;
-use super::{install, secrets_index, store, update, ExtensionsCtx, InstallError};
+use super::{install, secrets_index, srn_status, store, update, ExtensionsCtx, InstallError};
 
 /// Icons larger than this are not inlined into a row.
 const MAX_ICON_BYTES: usize = 512 * 1024;
+/// The most of a package's README the detail carries.
+const MAX_README_BYTES: usize = 256 * 1024;
 
 /// The manifest of a package root and its icon as a data URL (either may
 /// be missing: a row still shows).
@@ -100,6 +104,41 @@ fn icon_data_url(dir: &Path, file: &str) -> Option<String> {
     Some(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
+/// The package's `README.md` (any case), `None` when it has none or it is
+/// empty. Like the icon, only a regular file inside the package; past
+/// `MAX_README_BYTES` it is cut at the last line end before the limit.
+fn package_readme(dir: &Path) -> Option<String> {
+    let root = fs::canonicalize(dir).ok()?;
+    let path = fs::read_dir(&root)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("README.md"))
+        })?;
+    let resolved = fs::canonicalize(&path).ok()?;
+    if !resolved.starts_with(&root) || !fs::metadata(&resolved).ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(&resolved)
+        .ok()?
+        .take(MAX_README_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MAX_README_BYTES {
+        let end = bytes[..MAX_README_BYTES]
+            .iter()
+            .rposition(|&byte| byte == b'\n')
+            .map_or(MAX_README_BYTES, |at| at + 1);
+        bytes.truncate(end);
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    (!text.trim().is_empty()).then_some(text)
+}
+
 /// The total size of the files under `dir` (links not followed); `0` when
 /// it is missing.
 fn dir_size(dir: &Path) -> io::Result<u64> {
@@ -124,6 +163,34 @@ fn dir_size(dir: &Path) -> io::Result<u64> {
     Ok(total)
 }
 
+/// What the instance keeps: the files of its data directory and the values
+/// it stored in Codeg's database (`storage/*`). `None` when the directory
+/// cannot be read.
+fn data_bytes(ctx: &ExtensionsCtx, instance: &InstanceId, stored: u64) -> Option<u64> {
+    dir_size(&ctx.layout.data_dir(instance))
+        .ok()
+        .map(|files| files.saturating_add(stored))
+}
+
+/// The bytes of JSON text the instance keeps in storage, all values
+/// together; 0 when the database cannot say.
+async fn storage_bytes(ctx: &ExtensionsCtx, instance: &InstanceId) -> u64 {
+    let statement = Statement::from_sql_and_values(
+        ctx.db.get_database_backend(),
+        "SELECT COALESCE(SUM(LENGTH(CAST(value AS BLOB))), 0) AS total \
+         FROM extension_storage WHERE instance_id = ?",
+        [instance.to_string().into()],
+    );
+    match ctx.db.query_one_raw(statement).await {
+        Ok(Some(row)) => row
+            .try_get::<i64>("", "total")
+            .ok()
+            .and_then(|total| u64::try_from(total).ok())
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
 /// Whether `grants` may answer permissions (then the row has the switch).
 fn answers_permissions(grants: &GrantSet) -> bool {
     grants
@@ -136,31 +203,29 @@ fn pending_cleanup(ctx: &Arc<ExtensionsCtx>, instance: &InstanceId) -> bool {
     secrets_index::is_pending_cleanup(&ctx.layout, instance).unwrap_or(false)
 }
 
-/// The row of an installed extension.
+/// The row of an installed extension; `kept`: the answers the update check
+/// kept ([`srn_status::kept_answers`]).
 fn item_for_record(
     ctx: &Arc<ExtensionsCtx>,
     record: &InstallRecord,
     package: &Package,
     pending: bool,
-    blocked: Option<&Ineligible>,
+    kept: &[Answer],
 ) -> ExtensionListItem {
     let instance = InstanceId::installed(record.id.clone());
     let runtime = ctx.lifecycle.runtime_state(&instance);
     let switching = transition::is_switching(ctx, &instance);
-    let remembered = transition::blocked_reason(ctx, &instance);
-    let blocked = blocked.or(remembered.as_ref());
+    let blocked = transition::blocked_reason(ctx, &instance);
     let status = with_start_failure(
-        status_of(record, blocked, &runtime, pending, switching),
+        status_of(record, blocked.as_ref(), &runtime, pending, switching),
         transition::start_failure(ctx, &instance),
     );
     let manifest = package.manifest.as_ref();
     let update = update::current(ctx, record);
-    let official = record.channel() == InstallChannel::Official;
-    let withdrawn = matches!(
-        &record.suspension,
-        Some(suspension) if suspension.reason == SuspensionReason::ApprovalWithdrawn
-    );
-    let approved = official.then_some(!withdrawn);
+    let srn_status = srn_status::of(record, kept);
+    let approved = srn_status
+        .as_ref()
+        .map(|status| *status != SrnStatus::ApprovalWithdrawn);
     ExtensionListItem {
         instance: instance.clone(),
         version: record.version.to_string(),
@@ -172,6 +237,7 @@ fn item_for_record(
         channel: record.channel(),
         source: source_view_for(ctx, &record.source),
         approved,
+        srn_status,
         switching_to: if switching {
             transition::switch_target(ctx, &instance)
         } else {
@@ -217,7 +283,7 @@ fn dev_status(
         };
     }
     match blocked {
-        Some(Ineligible::Tampered { message }) => {
+        Some(Ineligible::BrokenPackage { message }) => {
             return ExtensionStatus::Errored {
                 message: message.clone(),
             }
@@ -281,6 +347,7 @@ fn item_for_link(
             official: false,
         },
         approved: None,
+        srn_status: None,
         status,
         switching_to: None,
         runtime,
@@ -317,6 +384,7 @@ pub async fn list(ctx: &Arc<ExtensionsCtx>) -> Result<Vec<ExtensionListItem>, In
     let installed: Vec<InstallRecord> = records.extensions.into_values().collect();
     let rows = store::off_thread(move || {
         let ctx = &reader;
+        let kept = srn_status::kept_answers(ctx);
         let mut rows = Vec::with_capacity(installed.len() + links.len());
         for record in &installed {
             let dir = ctx.layout.revision_dir(&record.id, &record.content_sha256);
@@ -327,7 +395,7 @@ pub async fn list(ctx: &Arc<ExtensionsCtx>) -> Result<Vec<ExtensionListItem>, In
                 record,
                 &read_package(&dir),
                 pending,
-                None,
+                &kept,
             ));
         }
         for state in &links {
@@ -372,7 +440,7 @@ pub async fn list_item(
                     &record,
                     &read_package(&dir),
                     pending,
-                    None,
+                    &srn_status::kept_answers(ctx),
                 ))
             })
             .await
@@ -404,6 +472,7 @@ pub async fn detail(
     let not_found = || InstallError::NotFound {
         instance: instance.to_string(),
     };
+    let stored = storage_bytes(ctx, instance).await;
     match instance {
         InstanceId::Installed(id) => {
             let record = store::load_records(ctx)
@@ -421,16 +490,10 @@ pub async fn detail(
                     Some(manifest) => manifest.clone(),
                     None => store::read_manifest(&dir)?,
                 };
-                let tampered = eligibility::verify_files(&ctx.layout, &record)?;
-                let integrity = match &tampered {
-                    Some(Ineligible::Tampered { message }) => IntegrityView::Tampered {
-                        message: message.clone(),
-                    },
-                    _ => IntegrityView::Intact,
-                };
                 let pending = pending_cleanup(ctx, &instance);
-                let item = item_for_record(ctx, &record, &package, pending, tampered.as_ref());
-                let srn = match (guard::srn_item(&record), &record.source.resolved) {
+                let kept = srn_status::kept_answers(ctx);
+                let item = item_for_record(ctx, &record, &package, pending, &kept);
+                let srn = match (srn_status::srn_item(&record), &record.source.resolved) {
                     (
                         Some((_, revision)),
                         codeg_extension::install::ResolvedSource::Srn { item_ref, .. },
@@ -448,10 +511,10 @@ pub async fn detail(
                     content_sha256: Some(record.content_sha256.clone()),
                     consent_sha256: Some(record.consent_sha256.clone()),
                     source_spec: Some(record.source.spec.clone()),
-                    integrity,
                     srn,
-                    data_bytes: dir_size(&ctx.layout.data_dir(&instance)).ok(),
+                    data_bytes: data_bytes(ctx, &instance, stored),
                     installed_at_ms: Some(record.installed_at_ms),
+                    readme: package_readme(&dir),
                 })
             })
             .await
@@ -477,10 +540,10 @@ pub async fn detail(
                     content_sha256: None,
                     consent_sha256: confirmed.as_ref().map(grants_sha256),
                     source_spec: None,
-                    integrity: IntegrityView::NotChecked,
                     srn: None,
-                    data_bytes: dir_size(&ctx.layout.data_dir(&instance)).ok(),
+                    data_bytes: data_bytes(ctx, &instance, stored),
                     installed_at_ms: None,
+                    readme: package_readme(&state.record.path),
                 })
             })
             .await
@@ -507,13 +570,12 @@ pub fn status_of(
     if record.stop_intent.is_some() && !paused {
         return ExtensionStatus::Stopping;
     }
-    if let Some(suspension) = &record.suspension {
-        return ExtensionStatus::Suspended {
-            reason: suspension.reason.clone(),
-        };
-    }
     match blocked {
-        Some(Ineligible::Tampered { .. }) => return ExtensionStatus::Tampered,
+        Some(Ineligible::BrokenPackage { message }) => {
+            return ExtensionStatus::Errored {
+                message: message.clone(),
+            }
+        }
         Some(Ineligible::NeedsNewerCodeg { required }) => {
             return ExtensionStatus::NeedsNewerCodeg {
                 required: required.clone(),
@@ -548,12 +610,6 @@ pub fn status_of(
         _ => {}
     }
     match blocked {
-        Some(Ineligible::OfficialRefused { reason }) => ExtensionStatus::Suspended {
-            reason: reason.clone(),
-        },
-        Some(Ineligible::OfficialUnverified { message }) => ExtensionStatus::Errored {
-            message: format!("SRN could not vouch for it now: {message}"),
-        },
         Some(Ineligible::PendingCleanup) => ExtensionStatus::PendingCleanup,
         Some(Ineligible::StopPending) => ExtensionStatus::Stopping,
         Some(Ineligible::ConsentRequired { .. }) => ExtensionStatus::Errored {
@@ -584,8 +640,6 @@ fn status_word(status: &ExtensionStatus) -> String {
         ExtensionStatus::PendingCleanup => "cleanup pending".to_owned(),
         ExtensionStatus::Switching => "switching".to_owned(),
         ExtensionStatus::Stopping => "stopping".to_owned(),
-        ExtensionStatus::Suspended { .. } => "suspended".to_owned(),
-        ExtensionStatus::Tampered => "files changed".to_owned(),
         ExtensionStatus::NeedsNewerCodeg { required } => {
             format!("needs Codeg {required}")
         }
@@ -612,8 +666,8 @@ fn status_message(status: &ExtensionStatus) -> Option<String> {
 }
 
 /// A row as the CLI's `list` prints it (`status` in words: `active`,
-/// `disabled`, `paused`, `settings need repair`, `suspended`,
-/// `cleanup pending`, …). For C3.
+/// `disabled`, `paused`, `settings need repair`, `cleanup pending`, …).
+/// For C3.
 pub fn listed_for_cli(item: &ExtensionListItem) -> ListedExtension {
     let update_available = match &item.update {
         Some(UpdateCheck::Available { version, resolved }) => Some(
@@ -640,7 +694,7 @@ pub fn listed_for_cli(item: &ExtensionListItem) -> ListedExtension {
 mod tests {
     use codeg_extension::cli_wire::DevLinkResponse;
     use codeg_extension::install::{
-        IndexExpectation, NpmSelector, ResolvedSource, SettingsRepair, SourceSpec, Suspension,
+        IndexExpectation, NpmSelector, ResolvedSource, SettingsRepair, SourceSpec,
     };
     use codeg_extension::manifest::PackageVersion;
     use codeg_extension::testing::install::{code_manifest_json, minimal_manifest_json};
@@ -664,6 +718,7 @@ mod tests {
                 None,
             ),
             approved: None,
+            srn_status: None,
             status,
             switching_to: None,
             runtime: RuntimeState::NotRunning,
@@ -716,17 +771,6 @@ mod tests {
             ExtensionStatus::Active
         );
         record.enabled = false;
-        record.suspension = Some(Suspension {
-            reason: SuspensionReason::ItemUnavailable,
-            revision: 3,
-            at_ms: 1,
-        });
-        assert_eq!(
-            status_of(&record, None, &running, false, false),
-            ExtensionStatus::Suspended {
-                reason: SuspensionReason::ItemUnavailable
-            }
-        );
         assert_eq!(
             status_of(&record, None, &running, false, true),
             ExtensionStatus::Switching
@@ -735,7 +779,6 @@ mod tests {
             status_of(&record, None, &running, true, true),
             ExtensionStatus::PendingCleanup
         );
-        record.suspension = None;
         record.stop_intent = Some(StopIntent::Disable { requested_at_ms: 1 });
         assert_eq!(
             status_of(&record, None, &running, false, false),
@@ -763,12 +806,14 @@ mod tests {
                 message: "crashed".to_owned()
             }
         );
-        let tampered = Ineligible::Tampered {
-            message: "x".to_owned(),
+        let broken = Ineligible::BrokenPackage {
+            message: "no manifest".to_owned(),
         };
         assert_eq!(
-            status_of(&record, Some(&tampered), &errored, false, false),
-            ExtensionStatus::Tampered
+            status_of(&record, Some(&broken), &running, false, false),
+            ExtensionStatus::Errored {
+                message: "no manifest".to_owned()
+            }
         );
         record.settings_repair = Some(SettingsRepair {
             issues: Vec::new(),
@@ -786,7 +831,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn view_detail_reports_tampered_files() {
+    async fn view_detail_does_not_check_the_installed_files() {
         let kit = Kit::new().await;
         kit.install_manifest(
             "board",
@@ -798,18 +843,89 @@ mod tests {
         )
         .await;
         let board = instance("acme.board");
-        let intact = detail(&kit.ctx, &board).await.expect("detail");
-        assert_eq!(intact.integrity, IntegrityView::Intact);
-        assert_eq!(intact.item.status, ExtensionStatus::Active);
-        assert!(intact.source_spec.is_some());
-        std::fs::write(kit.revision_dir("acme.board").join("README.md"), b"two").expect("tamper");
-        let tampered = detail(&kit.ctx, &board).await.expect("detail");
-        assert!(matches!(tampered.integrity, IntegrityView::Tampered { .. }));
-        assert_eq!(tampered.item.status, ExtensionStatus::Tampered);
+        let shown = detail(&kit.ctx, &board).await.expect("detail");
+        assert_eq!(shown.item.status, ExtensionStatus::Active);
+        assert!(shown.source_spec.is_some());
+        // Self-installed: SRN has nothing to say of it.
+        assert_eq!(shown.item.srn_status, None);
+        assert_eq!(shown.srn, None);
+        // The package's README comes with the detail, whatever the source.
+        assert_eq!(shown.readme.as_deref(), Some("one"));
+        std::fs::write(kit.revision_dir("acme.board").join("README.md"), b"two").expect("modify");
+        let modified = detail(&kit.ctx, &board).await.expect("detail");
+        assert_eq!(modified.item.status, ExtensionStatus::Active);
+        assert_eq!(modified.readme.as_deref(), Some("two"));
         assert!(matches!(
             detail(&kit.ctx, &instance("acme.none")).await,
             Err(InstallError::NotFound { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn view_detail_data_counts_the_storage_values_and_the_data_files() {
+        use crate::db::entities::extension_storage;
+        use sea_orm::{ActiveModelTrait, Set};
+        let kit = Kit::new().await;
+        kit.install_manifest("board", &minimal_manifest_json("acme.board"), &[])
+            .await;
+        let board = instance("acme.board");
+        assert_eq!(
+            detail(&kit.ctx, &board).await.expect("detail").data_bytes,
+            Some(0)
+        );
+        for (instance, value) in [("acme.board", "\"hello\""), ("acme.other", "123456")] {
+            extension_storage::ActiveModel {
+                instance_id: Set(instance.to_owned()),
+                key: Set("k".to_owned()),
+                value: Set(value.to_owned()),
+                updated_at: Set(chrono::Utc::now()),
+                ..Default::default()
+            }
+            .insert(&kit.ctx.db)
+            .await
+            .expect("row");
+        }
+        let data = kit.ctx.layout.data_dir(&board);
+        std::fs::create_dir_all(&data).expect("data dir");
+        std::fs::write(data.join("cache.bin"), b"12345").expect("file");
+        // 7 bytes of `"hello"` and the 5-byte file; not the other's value.
+        assert_eq!(
+            detail(&kit.ctx, &board).await.expect("detail").data_bytes,
+            Some(12)
+        );
+    }
+
+    #[test]
+    fn view_package_readme_reads_the_package_readme_only() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let package = dir.path().join("package");
+        std::fs::create_dir(&package).expect("package");
+        // None, then an empty one: nothing to show.
+        assert_eq!(package_readme(&package), None);
+        std::fs::write(package.join("readme.md"), b" \n").expect("write");
+        assert_eq!(package_readme(&package), None);
+        // Any case of the name.
+        std::fs::write(package.join("readme.md"), b"# Board\n").expect("write");
+        assert_eq!(package_readme(&package).as_deref(), Some("# Board\n"));
+        std::fs::remove_file(package.join("readme.md")).expect("remove");
+
+        // Past the limit: cut at the last line end before it.
+        let line = format!("{}\n", "a".repeat(1023));
+        let long = line.repeat(MAX_README_BYTES / 1024 + 3);
+        std::fs::write(package.join("README.md"), &long).expect("write");
+        let cut = package_readme(&package).expect("readme");
+        assert_eq!(cut.len(), MAX_README_BYTES);
+        assert!(cut.ends_with('\n'));
+
+        // A link out of the package is not followed.
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(package.join("README.md")).expect("remove");
+            let outside = dir.path().join("secret.md");
+            std::fs::write(&outside, b"secret").expect("write");
+            std::os::unix::fs::symlink(&outside, package.join("README.md")).expect("link");
+            assert_eq!(package_readme(&package), None);
+        }
     }
 
     #[test]
@@ -866,16 +982,9 @@ mod tests {
             (ExtensionStatus::Disabled, "disabled"),
             (ExtensionStatus::PausedForDevLink, "paused"),
             (ExtensionStatus::SettingsNeedRepair, "settings need repair"),
-            (
-                ExtensionStatus::Suspended {
-                    reason: SuspensionReason::ItemUnavailable,
-                },
-                "suspended",
-            ),
             (ExtensionStatus::PendingCleanup, "cleanup pending"),
             (ExtensionStatus::Switching, "switching"),
             (ExtensionStatus::Stopping, "stopping"),
-            (ExtensionStatus::Tampered, "files changed"),
             (ExtensionStatus::UnsupportedPlatform, "unsupported platform"),
             (
                 ExtensionStatus::Errored {

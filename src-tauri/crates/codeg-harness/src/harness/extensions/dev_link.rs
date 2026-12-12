@@ -23,7 +23,7 @@
 //! - [`unlink`]: takes ownership over, drains `dev:<id>`, forgets the link,
 //!   resumes the paused installed copy (clears its intent, activates it).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -33,9 +33,8 @@ use codeg_extension::cli_wire::{DevLinkResponse, DevUnlinkResponse, ExtensionPre
 use codeg_extension::grants::{diff_grants, grants_sha256, GrantDiff, GrantSet};
 use codeg_extension::ids::{ActivationRef, ConsentSha256, ExtensionId, InstanceId, LinkGeneration};
 use codeg_extension::install::{now_ms, DevLinkRecord, SettingsBinding, SourceError, StopIntent};
-use codeg_extension::manifest::{load_package, HostCompat, LoadedPackage, Manifest, PackageRules};
+use codeg_extension::manifest::{load_linked_folder, HostCompat, Manifest, PackageRules};
 use codeg_extension::runtime::{DevLinkReloadRequest, RevokeReason, SwitchEnd};
-use codeg_extension::tree_hash::ExecutableBits;
 use tokio::sync::mpsc;
 
 use super::eligibility;
@@ -54,6 +53,10 @@ pub struct DevLinkState {
     pub reloaded_at_ms: Option<u64>,
     /// The "answer permissions automatically" switch of `dev:<id>`.
     pub auto_answer_permissions: bool,
+    /// The web sites `dev:<id>` may open without asking (`ui/openUrl`), as
+    /// `InstallRecord::open_url_origins` for an installed extension; kept in
+    /// memory with the link.
+    pub open_url_origins: BTreeSet<String>,
 }
 
 /// Every development link, by extension id.
@@ -162,13 +165,44 @@ pub(super) fn set_auto_answer(ctx: &Arc<ExtensionsCtx>, id: &ExtensionId, enable
     }
 }
 
+/// The web sites the link of `id` may open without asking; `None` when there
+/// is no link.
+pub(super) fn open_url_origins(
+    ctx: &Arc<ExtensionsCtx>,
+    id: &ExtensionId,
+) -> Option<BTreeSet<String>> {
+    hold(&ctx.dev_links.links)
+        .get(id)
+        .map(|state| state.open_url_origins.clone())
+}
+
+/// Adds (`allowed`) or removes `origin` among the web sites the link of `id`
+/// may open without asking; the new set, or `None` when there is no link.
+pub(super) fn set_open_url_origin(
+    ctx: &Arc<ExtensionsCtx>,
+    id: &ExtensionId,
+    origin: String,
+    allowed: bool,
+) -> Option<BTreeSet<String>> {
+    let mut links = hold(&ctx.dev_links.links);
+    let state = links.get_mut(id)?;
+    if allowed {
+        state.open_url_origins.insert(origin);
+    } else {
+        state.open_url_origins.remove(&origin);
+    }
+    Some(state.open_url_origins.clone())
+}
+
 /// Puts `record` in place of any link of its id (keeping the auto-answer
-/// switch of the one it replaces).
+/// switch and the allowed web sites of the one it replaces).
 fn insert_link(ctx: &Arc<ExtensionsCtx>, record: DevLinkRecord) {
     let mut links = hold(&ctx.dev_links.links);
-    let auto_answer_permissions = links
-        .get(&record.id)
-        .is_none_or(|previous| previous.auto_answer_permissions);
+    let previous = links.get(&record.id);
+    let auto_answer_permissions = previous.is_none_or(|previous| previous.auto_answer_permissions);
+    let open_url_origins = previous
+        .map(|previous| previous.open_url_origins.clone())
+        .unwrap_or_default();
     links.insert(
         record.id.clone(),
         DevLinkState {
@@ -176,6 +210,7 @@ fn insert_link(ctx: &Arc<ExtensionsCtx>, record: DevLinkRecord) {
             consent_required: false,
             reloaded_at_ms: None,
             auto_answer_permissions,
+            open_url_origins,
         },
     );
 }
@@ -209,16 +244,15 @@ fn mark_reloaded(ctx: &Arc<ExtensionsCtx>, id: &ExtensionId) {
     }
 }
 
-/// Reads and checks the folder as a package (execute bits from disk, no
-/// size limits). Blocking.
-pub fn inspect_folder(host: &HostCompat, path: &Path) -> Result<LoadedPackage, InstallError> {
-    load_package(
-        path,
-        ExecutableBits::FromDisk,
-        host,
-        &PackageRules::self_installed(),
-    )
-    .map_err(|error| InstallError::from(SourceError::Manifest(error)))
+/// Reads and checks the folder as a package: its manifest, and every file
+/// the manifest names (no size limits). The folder is neither walked nor
+/// hashed (`load_linked_folder`): a link records no content hash, and its
+/// folder holds `node_modules`, `.git` and links out of it (a workspace's
+/// packages) that are read on every reload otherwise. Blocking.
+pub fn inspect_folder(host: &HostCompat, path: &Path) -> Result<Manifest, InstallError> {
+    load_linked_folder(path, host, &PackageRules::self_installed())
+        .map(|loaded| loaded.manifest)
+        .map_err(|error| InstallError::from(SourceError::Manifest(error)))
 }
 
 /// What the user is asked to trust when linking `folder`.
@@ -273,8 +307,7 @@ pub async fn link(
     let folder = checked_folder(path)?;
     let host = ctx.host.clone();
     let inspected = folder.clone();
-    let package = store::off_thread(move || inspect_folder(&host, &inspected)).await?;
-    let manifest = package.manifest;
+    let manifest = store::off_thread(move || inspect_folder(&host, &inspected)).await?;
     let id = manifest.id.clone();
     let grants = manifest.grants();
     let fingerprint = grants_sha256(&grants);
@@ -563,7 +596,6 @@ async fn resume_installed(
     transition::announce(ctx, Some(&installed));
     if !record.enabled
         || record.stop_intent.is_some()
-        || record.suspension.is_some()
         || transition::current_activation(ctx, &installed).is_some()
     {
         return;
@@ -664,17 +696,14 @@ pub async fn handle_reload(
     // Why the link stays stopped goes into its log too (E2E-A L1): `dev`
     // follows that log, and the runtime only saw a reload's stop.
     let tell = |message: &str| ctx.lifecycle.host_log(&instance, LogLevel::Warn, message);
-    let package = match inspected {
-        Ok(package) if package.manifest.id == id => package,
-        Ok(package) => {
+    let manifest = match inspected {
+        Ok(manifest) if manifest.id == id => manifest,
+        Ok(manifest) => {
             // The reload failed: the drain settled the switch as failed, so
             // a hook chain that waited for the new start applies the
             // extension's `onError` (E2Efix5).
             transition::drain_logged(ctx, &lease, RevokeReason::Reloaded).await;
-            let message = format!(
-                "the linked folder now holds {}, not {id}",
-                package.manifest.id
-            );
+            let message = format!("the linked folder now holds {}, not {id}", manifest.id);
             tell(&format!("stopped: {message}"));
             transition::announce(ctx, Some(&instance));
             return Ok(stopped(message));
@@ -689,7 +718,7 @@ pub async fn handle_reload(
             return Ok(stopped(message));
         }
     };
-    let grants = package.manifest.grants();
+    let grants = manifest.grants();
     if let Some(changes) = eligibility::dev_grant_change(link.confirmed_grants.as_ref(), &grants) {
         transition::drain_logged(ctx, &lease, RevokeReason::Reloaded).await;
         // Waiting for the user's confirmation, like a refused eligibility

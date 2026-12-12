@@ -44,7 +44,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -116,8 +116,15 @@ const INPUT_STALL: Duration = Duration::from_secs(30);
 /// the server.
 const INPUT_DRAIN: Duration = Duration::from_secs(1);
 
-/// How often a server's root is checked for having exited.
+/// How often a server's root is checked for having exited while it is
+/// being stopped ([`McpRelay::stop_tree`]).
 const EXIT_POLL: Duration = Duration::from_millis(50);
+
+/// How often a server's root is checked for having exited while it relays.
+/// Slow on purpose: a server that ends normally closes its output, which
+/// ends the relay at once; this only catches a root that exited while a
+/// descendant holds its output open.
+const RELAY_EXIT_POLL: Duration = Duration::from_secs(1);
 
 /// Longest stderr line logged as one; longer ones are split (as the
 /// runtime's own stderr reader does).
@@ -170,6 +177,15 @@ pub struct McpRelay {
     /// it is held, so it is taken inside the gate's effect.
     groups: Mutex<HashMap<u64, OwnedGroup>>,
     next_serial: AtomicU64,
+    /// Set by [`McpRelay::kill_all`]: Codeg is closing. A launch holds it
+    /// from its check through spawning and registering (taken before
+    /// `groups`, which the reapers take alone, so a slow spawn holds up no
+    /// reaper), so the kill pass sees every server that started.
+    closed: Mutex<bool>,
+    /// Set first by [`McpRelay::kill_all`], without the lock: a launch that
+    /// gets `closed` only after the kill pass gave up waiting for it still
+    /// finds Codeg closing.
+    closing: AtomicBool,
 }
 
 /// A server the handshake started and registered, not yet relaying.
@@ -203,6 +219,8 @@ impl McpRelay {
             ended: watch::Sender::new(0),
             groups: Mutex::new(HashMap::new()),
             next_serial: AtomicU64::new(1),
+            closed: Mutex::new(false),
+            closing: AtomicBool::new(false),
         })
     }
 
@@ -213,6 +231,21 @@ impl McpRelay {
     /// signal is otherwise killed only when its relay's own grace ends, which
     /// may be after Codeg exited. Returns how many.
     pub fn kill_all(&self) -> usize {
+        self.closing.store(true, Ordering::SeqCst);
+        // No launch starts after this, nor registers unseen. Waited for
+        // briefly only: a launch whose spawn is stuck holds it, and the exit
+        // path must not hang on it (that one server may survive).
+        let closed = crate::extensions::runtime::process::lock_within(
+            &self.closed,
+            crate::extensions::runtime::process::EXIT_LOCK_WAIT,
+        );
+        match closed {
+            Some(mut closed) => *closed = true,
+            None => tracing::warn!(
+                target: "codeg_lib::extensions::mcp_relay",
+                "a launch of an extension MCP server is stuck; killing the others without waiting for it"
+            ),
+        }
         // Signalled under the lock: no root is reaped meanwhile.
         let groups = self.lock_groups();
         for group in groups.values() {
@@ -247,19 +280,19 @@ impl McpRelay {
     }
 
     /// Completes once `child`'s root has exited, reaped by
-    /// [`McpRelay::reap`] (polled every [`EXIT_POLL`]: nothing else reaps
-    /// it).
+    /// [`McpRelay::reap`] (polled every `poll`: nothing else reaps it).
     async fn root_exit(
         &self,
         child: &mut OwnedChild,
         group: &OwnedGroup,
         serial: u64,
+        poll: Duration,
     ) -> std::process::ExitStatus {
         loop {
             if let Some(status) = self.reap(child, group, serial) {
                 return status;
             }
-            tokio::time::sleep(EXIT_POLL).await;
+            tokio::time::sleep(poll).await;
         }
     }
 
@@ -281,8 +314,11 @@ impl McpRelay {
         }
         // A failed polite request is not fatal: the kill below follows.
         let _ = group.terminate();
-        if let Ok(status) =
-            tokio::time::timeout(self.stop_budget, self.root_exit(child, &group, serial)).await
+        if let Ok(status) = tokio::time::timeout(
+            self.stop_budget,
+            self.root_exit(child, &group, serial, EXIT_POLL),
+        )
+        .await
         {
             return status;
         }
@@ -296,8 +332,11 @@ impl McpRelay {
                     "killing extension MCP server failed: {error}"
                 );
             }
-            if let Ok(status) =
-                tokio::time::timeout(self.stop_budget, self.root_exit(child, &group, serial)).await
+            if let Ok(status) = tokio::time::timeout(
+                self.stop_budget,
+                self.root_exit(child, &group, serial, EXIT_POLL),
+            )
+            .await
             {
                 return status;
             }
@@ -478,6 +517,8 @@ impl McpRelay {
         let server_id = server.server_id.clone();
         let serial = self.next_serial.fetch_add(1, Ordering::Relaxed);
         let groups = &self.groups;
+        let closed = &self.closed;
+        let closing_flag = &self.closing;
         let committed =
             self.deps
                 .gate
@@ -488,16 +529,23 @@ impl McpRelay {
                             "Experimental: Extensions was switched off".to_owned(),
                         ));
                     }
+                    // Spawned and registered for `kill_all` before anyone can
+                    // revoke it, under `closed`: the exit's kill pass sees
+                    // it, or ran first and no server starts.
+                    let closing = closed.lock().unwrap_or_else(PoisonError::into_inner);
+                    if *closing || closing_flag.load(Ordering::SeqCst) {
+                        return Err(McpLaunchError::Unavailable("Codeg is closing".to_owned()));
+                    }
                     let child = spawn_owned(command).map_err(|error| {
                         McpLaunchError::Unavailable(format!(
                             "starting MCP server {server_id:?} failed: {error}"
                         ))
                     })?;
-                    // Registered for `kill_all` before anyone can revoke it.
                     groups
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .insert(serial, child.group());
+                    drop(closing);
                     Ok(child)
                 });
         let (mut child, guard) = match committed {
@@ -646,7 +694,7 @@ impl McpRelay {
                 _ = running.guard.cancelled() => RelayEnd::Revoked,
                 why = &mut input => RelayEnd::Input(why),
                 _ = &mut output => RelayEnd::Output,
-                status = self.root_exit(&mut running.child, &group, serial) => {
+                status = self.root_exit(&mut running.child, &group, serial, RELAY_EXIT_POLL) => {
                     RelayEnd::Exited(status)
                 }
             };
@@ -799,6 +847,19 @@ impl McpLaunchIssuer for McpRelay {
             });
         }
         Ok(server)
+    }
+
+    /// Drops `credentials` from the table: a later handshake with one is
+    /// refused as unknown. A server already relaying holds no credential and
+    /// runs on until it ends.
+    fn release(&self, credentials: &[String]) {
+        if credentials.is_empty() {
+            return;
+        }
+        let mut issued = self.lock_credentials();
+        for credential in credentials {
+            issued.remove(credential);
+        }
     }
 }
 
@@ -1480,6 +1541,38 @@ pub(crate) mod tests {
         ));
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn mcp_relay_released_credentials_stop_handshakes_but_not_running_servers() {
+        let h = harness(ECHO);
+        let port = serve_relay(&h.relay).await;
+        let descriptor = h.relay.issue(&h.server).expect("issued");
+        let kept = h.relay.issue(&h.server).expect("issued again");
+        let (mut stream, status, head) =
+            handshake(port, &descriptor.request_head().expect("head")).await;
+        assert_eq!(status, RELAY_STATUS_SWITCHING, "{head}");
+
+        // The launch's connection is gone.
+        h.relay
+            .release(std::slice::from_ref(&descriptor.credential));
+        assert_eq!(
+            h.relay.verify("sentry", &descriptor.credential),
+            Err(McpLaunchError::UnknownCredential)
+        );
+        assert_eq!(
+            h.relay.verify("sentry", &kept.credential),
+            Ok(h.server.clone())
+        );
+        // The server it started still relays.
+        stream.write_all(b"still here\n").await.expect("send");
+        assert_eq!(read_line(&mut stream).await, "still here\n");
+        assert_eq!(h.gate.in_flight(&h.activation), 1);
+
+        stream.shutdown().await.expect("half-close");
+        assert!(closes(&mut stream).await);
+        wait_ended(&h.relay, 1).await;
+    }
+
     #[tokio::test]
     async fn mcp_relay_issue_without_listener_is_unavailable() {
         let h = harness(ECHO);
@@ -1815,7 +1908,7 @@ pub(crate) mod tests {
         let budget = Duration::from_millis(400);
         let h = harness_with(
             "a1",
-            "#!/bin/sh\ntrap '' TERM\necho $$ > server.pid\necho ready\nexec tail -f /dev/null\n",
+            "#!/bin/sh\ntrap '' TERM\necho $$ > server.pid\necho ready\nexec sleep 86400\n",
             json!({}),
             budget,
         );
@@ -1837,8 +1930,9 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn mcp_relay_launcher_disconnect_ends_the_server() {
-        // `tail` does not read stdin: only the relay can end it.
-        let h = harness("#!/bin/sh\necho $$ > server.pid\necho ready\nexec tail -f /dev/null\n");
+        // `sleep` reads no stdin and minds no closed stdout (GNU `tail -f`
+        // leaves when its output pipe closes): only the relay can end it.
+        let h = harness("#!/bin/sh\necho $$ > server.pid\necho ready\nexec sleep 86400\n");
         let port = serve_relay(&h.relay).await;
         let descriptor = h.relay.issue(&h.server).expect("issued");
         let (mut stream, status, head) =
@@ -1878,7 +1972,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn mcp_relay_launcher_disconnect_ends_a_server_that_stopped_reading() {
-        let h = harness("#!/bin/sh\necho $$ > server.pid\necho ready\nexec tail -f /dev/null\n");
+        let h = harness("#!/bin/sh\necho $$ > server.pid\necho ready\nexec sleep 86400\n");
         let port = serve_relay(&h.relay).await;
         let descriptor = h.relay.issue(&h.server).expect("issued");
         let (mut stream, status, head) =
@@ -1905,7 +1999,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn mcp_relay_kill_all_ends_running_servers() {
         let h = harness(
-            "#!/bin/sh\ntrap '' TERM\necho $$ > server.pid\necho ready\nexec tail -f /dev/null\n",
+            "#!/bin/sh\ntrap '' TERM\necho $$ > server.pid\necho ready\nexec sleep 86400\n",
         );
         let port = serve_relay(&h.relay).await;
         let descriptor = h.relay.issue(&h.server).expect("issued");

@@ -6739,6 +6739,7 @@
     "detailInfo": "詳細",
     "detailBranch": "ブランチ",
     "detailSource": "ソース",
+    "detailExtSourceBy": "拡張機能 {extension} が作成",
     "detailMergeCommit": "マージコミット",
     "detailChanges": "変更",
     "detailScheduled": "開始予定",
@@ -7890,7 +7891,8 @@
         "mcp": "MCP",
         "prompt": "プロンプト",
         "assistant": "アシスタント",
-        "plugin": "プラグイン"
+        "plugin": "プラグイン",
+        "extension": "拡張機能"
       },
       "kind": {
         "skill": "スキル",
@@ -13805,12 +13807,19 @@
         "description": "パネルのページが {seconds} 秒以内に Codeg との接続を開きませんでした。この接続を使わないパネルであれば無視してかまいません。",
         "proxyHint": "Codeg の前段に認証プロキシ（Cloudflare Access など）がある場合、プロキシがパネルのファイルをブロックしている可能性があります。{path} への GET リクエストはプロキシのサインインなしで通してください。各リクエストは専用の短期アクセストークンを持ち、レスポンスはサンドボックス化されています。",
         "dismiss": "閉じる"
+      },
+      "openUrl": {
+        "title": "このリンクを開きますか？",
+        "description": "{name} が Codeg の外でこのアドレスを開こうとしています：",
+        "always": "{origin} を常に開くことを許可",
+        "open": "開く",
+        "cancel": "キャンセル",
+        "rememberFailed": "このサイトを記憶できませんでした。次回もう一度確認します"
       }
     },
     "U1": {
       "common": {
         "cancel": "キャンセル",
-        "close": "閉じる",
         "done": "完了",
         "loading": "読み込み中…"
       },
@@ -13846,22 +13855,21 @@
       },
       "row": {
         "version": "v{version}",
-        "dev": "dev",
-        "approved": "承認済み",
         "updateTo": "{version} に更新可能",
-        "updateAvailable": "更新あり"
+        "updateAvailable": "更新あり",
+        "devLink": "ローカル開発"
       },
       "rowActions": {
         "confirmDev": "確認する",
-        "repair": "設定を直す",
+        "repair": "設定する",
         "restart": "再起動",
         "reinstall": "再インストール",
         "update": "更新"
       },
       "source": {
         "official": "公式拡張機能センター",
-        "approved": "このリビジョンはメンテナーが承認済み",
-        "notApproved": "未承認",
+        "approved": "Codeg の審査で承認済み",
+        "notApproved": "Codeg が承認を取り消しました",
         "notReviewed": "公式の審査なし",
         "npm": "npm から",
         "github": "GitHub から",
@@ -13871,31 +13879,36 @@
         "dev": "ローカル開発",
         "other": "{kind} から"
       },
+      "srnStatus": {
+        "label": "公式センター",
+        "notChecked": "まだ確認していません",
+        "ok": "正常",
+        "itemUnavailable": "公式センターから削除されました",
+        "revisionWithdrawn": "公式センターがこのリビジョンを取り下げました",
+        "approvalWithdrawn": "公式センターが承認を取り消しました",
+        "consentMismatch": "権限が公式の登録内容と一致しません",
+        "advisory": "公式センターが無効化を推奨しています（アドバイザリー {id}）",
+        "shownOnly": "お知らせのみです。Codeg はこれを理由に停止しません"
+      },
       "status": {
         "pendingCleanup": "削除中…",
         "switching": "切り替え中…",
         "switchingTo": "{version} に更新中…",
         "stopping": "停止中…",
-        "suspended": {
-          "itemUnavailable": "公式センターから削除されました",
-          "revisionWithdrawn": "公式センターがこのリビジョンを取り下げました",
-          "approvalWithdrawn": "公式センターが承認を取り消しました",
-          "advisory": "公式センターが一時停止しました（アドバイザリー {id}）",
-          "other": "公式センターが一時停止しました"
-        },
-        "tampered": "ファイルが変更されています。再インストールしてください",
         "needsNewerCodeg": "Codeg {required} が必要です",
         "unsupportedPlatform": "このプラットフォームには対応していません",
         "pausedForDevLink": "一時停止中 · 開発用リンクが代わりに動作中",
         "disabled": "オフ",
-        "settingsNeedRepair": "設定の修正が必要です",
+        "settingsNeedRepair": "設定を入力すると使えます",
         "needsNode": "Node.js {required} が必要です",
         "needsNodeFound": "Node.js {required} が必要です（見つかったのは {found}）",
         "errored": "エラー：{message}",
-        "unknown": "不明な状態"
+        "unknown": "不明な状態",
+        "on": "オン"
       },
       "runtime": {
         "notRunning": "停止中",
+        "idle": "待機中（必要なときに起動）",
         "starting": "起動中…",
         "running": "実行中",
         "restarting": "再起動中（{attempt} 回目）",
@@ -13984,10 +13997,6 @@
         "none": "権限は同じで、コードが更新されました。"
       },
       "actions": {
-        "enabled": "オン",
-        "disabled": "オフ",
-        "settings": "設定",
-        "logs": "ログ",
         "more": "その他",
         "restart": "再起動",
         "checkUpdates": "更新を確認",
@@ -14001,34 +14010,26 @@
         "enableFailed": "拡張機能をオンにできませんでした",
         "disableFailed": "拡張機能をオフにできませんでした",
         "restartFailed": "拡張機能を再起動できませんでした",
-        "replaceMismatch": "このソースの中身は {expected} ではなく {found} です。何も変更していません。"
+        "replaceMismatch": "このソースの中身は {expected} ではなく {found} です。何も変更していません。",
+        "disable": "オフにする",
+        "enable": "オンにする",
+        "manage": "管理",
+        "reinstall": "再インストール…"
       },
       "detail": {
         "back": "拡張機能",
         "loadFailed": "この拡張機能を読み込めませんでした。",
         "source": "ソース",
-        "from": "入手元",
-        "srnItem": "項目 {ref} · リビジョン {revision}",
         "integrity": {
-          "label": "状態",
-          "intact": "インストール時と同じ",
-          "tampered": "ファイルが変更されています。再インストールしてください",
-          "notChecked": "未確認：開発用フォルダーは作業中に変わります",
           "treeHash": "ツリーハッシュ {hash}"
         },
         "updates": {
-          "label": "更新",
           "checking": "確認中…",
           "failed": "確認に失敗しました：{message}",
           "never": "まだ確認していません",
-          "upToDate": "最新です",
-          "available": "更新があります",
-          "availableVersion": "{version} に更新できます",
           "pinned": "バージョンを固定しているため、更新は案内しません",
           "notChecked": "このソースは更新を確認しません",
-          "unknown": "不明な結果",
-          "checkedAt": "{time}に確認",
-          "checkNow": "今すぐ確認"
+          "checkedAt": "{time}に確認"
         },
         "grants": "できること",
         "grantsHint": "インストール時に同意した範囲",
@@ -14052,14 +14053,24 @@
           "terminalTheme": "ターミナル配色「{title}」",
           "quickMessage": "クイックメッセージ「{title}」",
           "automation": "自動化テンプレート「{title}」",
-          "settings": "設定 {count} 項目"
+          "settings": "設定 {count} 項目",
+          "darkOnly": "ダークモードのみ",
+          "lightOnly": "ライトモードのみ",
+          "hint": "Codeg に追加するもの"
         },
-        "more": "その他",
-        "settingsLabel": "設定",
-        "settingsSummary": "{count} 項目{secrets, plural, =0 {} other {（うちシークレット # 個）}}",
-        "noSettings": "設定はありません",
         "data": "データ",
-        "installedAt": "インストール日時"
+        "installedAt": "インストール日時",
+        "review": "審査",
+        "allowedSites": {
+          "label": "許可したサイト",
+          "hint": "このパネルはこれらのサイトへのリンクを確認せずに開きます。",
+          "remove": "{origin} の許可を取り消す",
+          "removeFailed": "サイトを削除できませんでした"
+        },
+        "channel": "入手先",
+        "reviewed": "公式審査済み",
+        "noReadme": "この拡張機能には説明がありません。",
+        "info": "バージョンと入手元"
       },
       "install": {
         "title": "拡張機能をインストール",
@@ -14118,7 +14129,7 @@
           "title": "ソース",
           "from": "現在",
           "to": "変更後",
-          "keeps": "データ、設定、設定内のシークレットは残ります。残した設定は新しいバージョンのスキーマで検証され、通らず移行もできない場合は設定を直すまで待機します。"
+          "keeps": "データ、設定、設定内のシークレットは残ります。残した設定は新しいバージョンのスキーマで検証され、合わず移行もできない場合は、設定を入力し直すまで待機します。"
         },
         "versionChange": "バージョン {from} → {to}",
         "agreeAgain": "もう一度同意が必要です：権限かコードが変わりました。同意しなければ今のバージョンのままです。",
@@ -14141,7 +14152,8 @@
         },
         "installed": "{title} をインストールしました",
         "updated": "{title} を {version} に更新しました",
-        "settingsNeedRepair": "{title} は設定を直すまで待機します"
+        "settingsNeedRepair": "{title} をインストールしました。設定を入力すると使えます",
+        "updatedNeedsSettings": "{title} を {version} に更新しました。設定を確認すると引き続き使えます"
       },
       "uninstall": {
         "title": "{title} をアンインストールしますか？",
@@ -14153,13 +14165,13 @@
         "done": "{title} をアンインストールしました"
       },
       "settings": {
-        "title": "{title} · 設定",
         "autoAnswer": "権限に自動応答",
         "autoAnswerHint": "この拡張機能が、エージェントの権限リクエストにあなたの代わりに応答できるようにします（フックと permissions/respond の両方）。オフにすると応答は一切反映されず、リクエストはいつも通りあなたに届きます。Codeg が提供します。",
-        "autoAnswerFailed": "権限の自動応答を変更できませんでした"
+        "autoAnswerFailed": "権限の自動応答を変更できませんでした",
+        "noOtherSettings": "ほかの設定はありません。",
+        "fromCodeg": "Codeg が提供"
       },
       "logs": {
-        "title": "ログ · {title}",
         "runtimeWithPid": "{runtime} · pid {pid}",
         "filter": "表示",
         "all": "すべて",
@@ -14244,7 +14256,6 @@
         "pausedNote": "インストール済みのものはリンクを解除するまで一時停止します。",
         "failed": "フォルダーは読み込まれませんでした。",
         "consentRequired": "権限が変わりました。確認すると再び動きます",
-        "watching": "変更を監視中",
         "unlinked": "フォルダーのリンクを解除しました",
         "unlinkedResumes": "フォルダーのリンクを解除しました。この拡張機能のインストール済みのものがあれば、再び動きます。",
         "unlinkFailed": "フォルダーのリンクを解除できませんでした"
@@ -14265,7 +14276,72 @@
         "switchOff": "拡張機能をインストールするには、設定 › 一般 で「試験運用：拡張機能」をオンにしてください。",
         "catalogOff": "この Codeg で閉じているのは公式拡張機能センターだけです。インデックス、npm、GitHub、リンク、ローカルフォルダーからの拡張機能は引き続きインストールできます。",
         "searchLabel": "このインデックスを検索",
-        "searchPlaceholder": "このインデックスの拡張機能を検索"
+        "searchPlaceholder": "このインデックスの拡張機能を検索",
+        "manage": "管理"
+      },
+      "channel": {
+        "official": "Codeg 公式拡張機能センター",
+        "npm": "npm",
+        "github": "GitHub",
+        "directory": "このコンピューターのフォルダー",
+        "archive": "ダウンロードリンク",
+        "index": "拡張機能インデックス「{name}」",
+        "dev": "開発フォルダー（リンク）"
+      },
+      "badge": {
+        "needsConsent": "確認待ち",
+        "on": "オン",
+        "running": "実行中",
+        "idle": "待機中",
+        "starting": "起動中",
+        "restarting": "再起動中",
+        "stopping": "停止中",
+        "errored": "エラー",
+        "needsNode": "Node.js が必要",
+        "unknown": "不明",
+        "disabled": "オフ",
+        "needsSettings": "設定待ち",
+        "needsNewerCodeg": "Codeg の更新が必要",
+        "unsupported": "非対応",
+        "paused": "一時停止",
+        "cleaning": "整理中",
+        "updating": "更新中"
+      },
+      "version": {
+        "title": "バージョン",
+        "devHint": "フォルダー内のバージョン。保存すると自動で再読み込みします",
+        "devNoCheck": "更新を確認しません",
+        "updating": "更新中",
+        "available": "更新あり",
+        "latest": "最新",
+        "pinned": "固定バージョン",
+        "current": "現在",
+        "next": "新しいバージョン",
+        "newer": "より新しい版",
+        "installedOn": "{date}にインストール",
+        "updateHint": "更新の前に、権限が変わるかどうかが表示されます。",
+        "updateTo": "v{version} に更新…",
+        "update": "更新…",
+        "revision": "第 {revision} 版"
+      },
+      "strip": {
+        "resident": "常駐プロセス",
+        "onDemand": "必要時に起動",
+        "pid": "pid {pid}",
+        "watching": "フォルダーが変わると自動で再読み込み",
+        "idleHint": "必要なときに起動し、しばらく使わないと終了します",
+        "noCode": "コードを実行しません",
+        "disabledHint": "パネル、サイドバー項目、ツール、フックは取り外されています。設定とデータは残ります",
+        "disabledNoCodeHint": "追加した内容は取り外されています。オンにすると戻ります",
+        "needsSettings": "実行するには設定が必要です",
+        "needsSettingsHint": "必須の設定を入力して保存すると自動で起動します",
+        "fill": "入力する"
+      },
+      "tabs": {
+        "about": "説明",
+        "settings": "設定",
+        "grants": "権限と提供内容",
+        "logs": "ログ"
       }
     },
     "U3": {
@@ -14300,8 +14376,8 @@
       "retry": "再試行",
       "noSettings": "この拡張機能には設定がありません。",
       "repair": {
-        "title": "設定の修正が必要です",
-        "hint": "下の項目を直して保存してください。設定が条件を満たすと拡張機能が再び有効になります。"
+        "title": "設定を完了してください",
+        "hint": "下の項目を入力して保存してください。設定がそろうと拡張機能が有効になります。"
       },
       "issueAt": "{key}: {message}",
       "changed": "フォームを開いた後に設定が変更されました。現在の設定を表示しているので、確認してからもう一度保存してください。",
@@ -14313,7 +14389,8 @@
       "actions": {
         "save": "保存",
         "reset": "既定値に戻す",
-        "cancel": "キャンセル"
+        "cancel": "キャンセル",
+        "close": "閉じる"
       },
       "range": {
         "between": "{min}–{max}",
@@ -14385,7 +14462,9 @@
         "noComposer": "入力できるメッセージ欄がありません",
         "copied": "コピーしました",
         "copyFailed": "コピーできませんでした",
-        "unsupportedUrl": "このリンクは開けません"
+        "unsupportedUrl": "このリンクは開けません",
+        "launchTooLarge": "パネルの起動データが大きすぎます（最大 4 KB）",
+        "launchFailed": "そのパネルはここでは開けません"
       },
       "confirm": {
         "confirm": "確認",
@@ -14400,7 +14479,13 @@
         "sectionDescription": "ターミナルの文字と背景の色です。拡張機能で配色を追加できます。",
         "label": "ターミナルの配色",
         "follow": "インターフェースのテーマに合わせる"
-      }
+      },
+      "darkOnly": "ダークのみ",
+      "lightOnly": "ライトのみ",
+      "darkOnlyHint": "「{title}」はダークモード用のテーマです。ライトモードでは Codeg 標準の配色になります。",
+      "lightOnlyHint": "「{title}」はライトモード用のテーマです。ダークモードでは Codeg 標準の配色になります。",
+      "switchToDark": "ダークモードにする",
+      "switchToLight": "ライトモードにする"
     },
     "X3": {
       "sentBy": "拡張機能 {name} が送信",

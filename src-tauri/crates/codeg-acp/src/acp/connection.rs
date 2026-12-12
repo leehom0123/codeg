@@ -3246,7 +3246,12 @@ pub async fn spawn_agent_connection(
     // process exit; no JoinHandle is awaited), so a thread is behaviorally
     // equivalent to the previous task.
     let connection_rt = tokio::runtime::Handle::current();
-    let launch = seed.launch;
+    let mut launch = seed.launch;
+    // Extension seam (§7.2): the relay credentials of the launch's MCP
+    // servers live as long as the connection (released when dropped, also
+    // when the thread fails to spawn): the agent may start those servers
+    // again at any time.
+    let launch_credentials = std::mem::take(&mut launch.mcp_credentials);
     // RAII guard built OUTSIDE the thread body and moved in: on a normal exit
     // or panic unwind its Drop removes the manager map entry, AND if the thread
     // fails to spawn the dropped closure runs the same Drop — so the entry is
@@ -3319,6 +3324,11 @@ pub async fn spawn_agent_connection(
                 .cancel_plan_approvals_by_parent(&conn_id)
                 .await;
         }
+        // Extension seam (§7.2): the relay credentials of the launch's and
+        // its forks' MCP servers go with it (servers still running end with
+        // their agent).
+        drop(launch_credentials);
+        crate::acp::ext_launch::release_fork_credentials(&conn_id);
 
         if let Err(e) = result {
             let code = e.code().map(String::from);
@@ -10601,6 +10611,20 @@ async fn run_connection(
             async move |notif: AuthStatusUpdateNotification, _cx: ConnectionTo<Agent>| {
                 handle_auth_status_update(agent_type, notif);
                 Ok(())
+            },
+            on_receive_notification!(),
+        )
+        .on_receive_notification(
+            {
+                // The account's quota snapshot, connection-level like the
+                // auth status (no `sessionId`). See `QuotaStatusUpdateNotification`.
+                let state_inner = Arc::clone(&state);
+                let emitter_inner = emitter_clone.clone();
+                async move |notif: QuotaStatusUpdateNotification, _cx: ConnectionTo<Agent>| {
+                    handle_quota_status_update(agent_type, &state_inner, &emitter_inner, notif)
+                        .await;
+                    Ok(())
+                }
             },
             on_receive_notification!(),
         )
@@ -19049,10 +19073,15 @@ async fn run_conversation_loop(
                                     // stay up only until this turn ends (see
                                     // the turn exit's reclaim) and every new ask
                                     // until then would be refused, the slot
-                                    // still taken. Declining it here keeps the
-                                    // old meaning — redirecting the agent drops
-                                    // its question — and the agent reads the
-                                    // decline beside the steer.
+                                    // still taken. claude-agent-acp 0.117.0
+                                    // (#1809) steers at priority `next`: the
+                                    // CLI moves nothing and takes the steer at
+                                    // the next tool boundary, which a blocked
+                                    // ask never reaches until someone answers
+                                    // it. Declining it here keeps the old
+                                    // meaning on every version — redirecting
+                                    // the agent drops its question — and the
+                                    // agent reads the decline beside the steer.
                                     if let Some(inj) = delegation_injection {
                                         inj.questions.cancel_questions_by_parent(conn_id).await;
                                     }
@@ -19769,6 +19798,10 @@ async fn run_conversation_loop(
                             )
                             .await;
                         }
+                        // The forked session carries the fork's servers from
+                        // now on: their credentials stay until the
+                        // connection is torn down (a failed fork's go now).
+                        crate::acp::ext_launch::keep_fork_credentials(conn_id, extensions);
                         return Ok(Some(ForkExitInfo {
                             fork_response,
                             fork_models_raw,
@@ -23513,7 +23546,7 @@ fn response_session_failure(
 /// metadata (`+sha`) is precedence-ignored per spec. Fail closed: anything
 /// `semver` can't parse (missing segments, `v` prefixes, garbage suffixes)
 /// routes live feedback to the MCP pull path — today's behavior.
-fn version_at_least(version: &str, min: &str) -> bool {
+pub(crate) fn version_at_least(version: &str, min: &str) -> bool {
     let (Ok(actual), Ok(floor)) = (
         semver::Version::parse(version.trim()),
         semver::Version::parse(min),
@@ -26098,6 +26131,48 @@ async fn apply_grok_model_catalog(
 #[serde(rename_all = "camelCase")]
 struct AuthStatusUpdateNotification {
     auth_status: serde_json::Value,
+}
+
+/// `quota/status_update` — ACP's draft quota extension (the "Quotas and Limits"
+/// RFD, `unstable_quota`). claude-agent-acp 0.117.0 (#1802) advertises
+/// `agentCapabilities.quota = {}` to every client and pushes the connection's
+/// whole snapshot whenever it changes, unasked: after each `rate_limit_event`
+/// and the `/usage` read it then runs through a live session. Measured against
+/// a gateway login, `quota/status` answers `{pools: []}` and nothing is pushed;
+/// a subscription gets every window, each model's weekly one included, which
+/// the `_claude/rateLimit` of a `usage_update` names only one at a time and
+/// with a figure only near its limit. The params carry no `sessionId`; the
+/// payload is kept raw for [`crate::usage_limits::sources::claude::quota_windows`].
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, agent_client_protocol::JsonRpcNotification)]
+#[notification(method = "quota/status_update")]
+struct QuotaStatusUpdateNotification {
+    #[serde(flatten)]
+    status: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Fold a [`QuotaStatusUpdateNotification`] into the usage page's figures for
+/// the login this connection's session runs on. Only Claude Code's: its pool
+/// and meter ids are the ones the mapping knows, and another agent that adopts
+/// the extension reports another account. A session with no binding (a key, a
+/// gateway, the page switched off, or a push before the binding settled) takes
+/// nothing; the next push carries the whole snapshot again.
+async fn handle_quota_status_update(
+    agent_type: AgentType,
+    state: &Arc<RwLock<SessionState>>,
+    emitter: &EventEmitter,
+    notif: QuotaStatusUpdateNotification,
+) {
+    if agent_type != AgentType::ClaudeCode {
+        return;
+    }
+    let binding = state.read().await.usage_limits_binding.clone();
+    if let Some(binding) = binding {
+        crate::usage_limits::observe_claude_quota(
+            &binding,
+            &serde_json::Value::Object(notif.status),
+            emitter,
+        );
+    }
 }
 
 /// Kiro CLI's slash-command list: `_kiro.dev/commands/available
@@ -42032,6 +42107,33 @@ mod tests {
                 });
             assert!(notif.auth_status.is_object());
         }
+    }
+
+    /// claude-agent-acp 0.117.0's `quota/status_update` params: the empty
+    /// snapshot a gateway login has (measured), and a subscription's, whose
+    /// windows reach the usage mapping whole. Any shape must parse — a typed
+    /// handler that fails drops the frame with `Handler errored`.
+    #[test]
+    fn quota_status_update_keeps_the_snapshot_for_the_usage_page() {
+        let notif: QuotaStatusUpdateNotification =
+            serde_json::from_value(serde_json::json!({"pools": []})).unwrap();
+        let empty = serde_json::Value::Object(notif.status);
+        assert!(crate::usage_limits::sources::claude::quota_windows(&empty).is_empty());
+        let notif: QuotaStatusUpdateNotification = serde_json::from_value(serde_json::json!({
+            "pools": [{"poolId": "plan", "label": "Plan usage", "state": "available",
+                       "meters": [{"meterId": "five_hour", "usedPercent": 12.5}]}],
+            "_meta": {"future": true}
+        }))
+        .unwrap();
+        let windows = crate::usage_limits::sources::claude::quota_windows(
+            &serde_json::Value::Object(notif.status),
+        );
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].id, "five_hour");
+        assert_eq!(windows[0].used_percent, 12.5);
+        let odd: QuotaStatusUpdateNotification =
+            serde_json::from_value(serde_json::json!({"pools": "later"})).unwrap();
+        assert!(odd.status.contains_key("pools"));
     }
 
     /// The interceptor sits in front of EVERY dispatch, so a false positive

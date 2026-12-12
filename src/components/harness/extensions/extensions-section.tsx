@@ -52,7 +52,7 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { onInstallsChanged } from "@/lib/extensions/api"
 import { extensionIdOf } from "@/lib/extensions/ids"
 import { useExtensionText } from "@/lib/extensions/text"
-import type { ExtensionListItem } from "@/lib/extensions/types.gen"
+import type { ExtensionListItem, InstanceId } from "@/lib/extensions/types.gen"
 import { subscribeSafely } from "@/lib/harness/updates"
 import { onTransportReconnect } from "@/lib/platform"
 import { cn } from "@/lib/utils"
@@ -61,9 +61,11 @@ import { ExtensionDetailPane } from "./extension-detail"
 import { ExtensionDialogs } from "./extension-dialogs"
 import { ExtensionRow } from "./extension-row"
 import {
+  coalesceInstallsChanged,
   EXTENSIONS_LIST,
   EXTENSIONS_QUERY,
   EXTENSIONS_SELECTED,
+  EXTENSION_DETAIL_TAB,
   openDevLinkDialog,
   openInstallSourceDialog,
   openSourcesDialog,
@@ -134,17 +136,21 @@ function ListSkeleton() {
 }
 
 /** Keeps the list current while the section is on show: once on opening,
- *  on every `extensions://installs-changed`, and after a reconnect (events
- *  sent while the stream was down are lost). */
+ *  once per burst of `extensions://installs-changed`
+ *  (`coalesceInstallsChanged`), and after a reconnect (events sent while
+ *  the stream was down are lost). */
 function useExtensionsSync() {
   const { slots } = useHarnessView()
   useEffect(() => {
     reloadExtensionsView(slots)
     let disposed = false
     let unsubscribe: (() => void) | null = null
+    const changed = coalesceInstallsChanged((instance) =>
+      reloadExtensionsView(slots, instance)
+    )
     void subscribeSafely(() =>
       onInstallsChanged((payload) => {
-        reloadExtensionsView(slots, payload?.instance ?? null)
+        changed.cue(payload?.instance ?? null)
       })
     ).then((off) => {
       if (disposed) off?.()
@@ -158,6 +164,7 @@ function useExtensionsSync() {
     }
     return () => {
       disposed = true
+      changed.cancel()
       unsubscribe?.()
       offReconnect?.()
     }
@@ -170,7 +177,16 @@ function SectionBody() {
   const { slots, discoverEnabled, setSection } = useHarnessView()
   const [list] = useHarnessSlot(EXTENSIONS_LIST)
   const [query, setQuery] = useHarnessSlot(EXTENSIONS_QUERY)
-  const [selected, setSelected] = useHarnessSlot(EXTENSIONS_SELECTED)
+  const [selected, setSelectedSlot] = useHarnessSlot(EXTENSIONS_SELECTED)
+  const [, setDetailTab] = useHarnessSlot(EXTENSION_DETAIL_TAB)
+  // Opening another extension (or leaving one) forgets the tab shown last:
+  // a row opens on its own first tab, Settings while it waits for them. The
+  // one already open keeps its tab.
+  const setSelected = (instance: InstanceId | null) => {
+    if (instance === selected) return
+    setDetailTab(null)
+    setSelectedSlot(instance)
+  }
   const isMobile = useIsMobile()
   const [rootRef, width] = useElementWidth<HTMLDivElement>()
   useExtensionsSync()

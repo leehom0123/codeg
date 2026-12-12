@@ -132,7 +132,9 @@ pub struct PanelSpec {
     /// The elements by key: `{type, props, children?, slots?, visible?, on?,
     /// repeat?, watch?}` as json-render defines them.
     pub elements: Map<String, Value>,
-    /// The initial state the elements read and write.
+    /// The initial state the elements read and write. Its `codeg` key is
+    /// Codeg's: `/codeg/context` is the window's folder and conversation
+    /// (`PanelContext`), read-only to the panel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<Map<String, Value>>,
 }
@@ -147,7 +149,7 @@ pub struct PanelSpec {
 pub enum PanelHostAction {
     /// `{name, input?, resultPath?}`: sends the process a `panel/request`
     /// named `name` with `input`; the result is written into the panel's
-    /// state at `resultPath` (a JSON Pointer) when given.
+    /// state at `resultPath` (a JSON Pointer, not into `/codeg`) when given.
     #[serde(rename = "codeg.request")]
     Request,
     /// `{conversationId}`: opens a conversation.
@@ -169,11 +171,17 @@ pub enum PanelHostAction {
     /// `{text}`: copies text to the clipboard.
     #[serde(rename = "codeg.copy")]
     Copy,
+    /// `{panel, placement?, launch?}` (API 1.2): opens one of the extension's
+    /// own panels in the window, as `ui/launchPanel` does (`launch` reaches an
+    /// iframe panel as `FrameContext.launch`). Only when pressed: bound
+    /// anywhere else (`watch`, a follow-up) it is refused.
+    #[serde(rename = "codeg.launchPanel")]
+    LaunchPanel,
 }
 
 impl PanelHostAction {
     /// Every action, in the SDK's order.
-    pub const ALL: [PanelHostAction; 7] = [
+    pub const ALL: [PanelHostAction; 8] = [
         PanelHostAction::Request,
         PanelHostAction::OpenConversation,
         PanelHostAction::OpenFolder,
@@ -181,6 +189,7 @@ impl PanelHostAction {
         PanelHostAction::DraftMessage,
         PanelHostAction::OpenUrl,
         PanelHostAction::Copy,
+        PanelHostAction::LaunchPanel,
     ];
 
     /// The name an `action` binding uses, e.g. `codeg.openUrl`.
@@ -193,6 +202,7 @@ impl PanelHostAction {
             PanelHostAction::DraftMessage => "codeg.draftMessage",
             PanelHostAction::OpenUrl => "codeg.openUrl",
             PanelHostAction::Copy => "codeg.copy",
+            PanelHostAction::LaunchPanel => "codeg.launchPanel",
         }
     }
 
@@ -211,7 +221,9 @@ impl PanelHostAction {
 /// array is addressed by index, and the index equal to its length (or `-`)
 /// appends. `null` is stored as `null` (to remove a key, write its parent).
 /// No pointer may pass through `__proto__`, `constructor` or `prototype`,
-/// and no written value may contain a `__proto__` key.
+/// and no written value may contain a `__proto__` key. `/codeg` is Codeg's
+/// (`/codeg/context`, see the spec's `state`): the panel shows Codeg's
+/// value there whatever is written.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
 pub struct PanelStatePatch(pub Map<String, Value>);
@@ -937,6 +949,7 @@ mod tests {
             "codeg.draftMessage",
             "codeg.openUrl",
             "codeg.copy",
+            "codeg.launchPanel",
         ];
         let names: Vec<&str> = PanelHostAction::ALL
             .iter()

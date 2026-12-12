@@ -2,15 +2,16 @@
 
 /**
  * The pieces the extension rows, the detail and the dialogs share: how a
- * source, a status, a runtime, a grant and a high-impact ability are worded,
- * and the blocks that list grants and grant changes.
+ * source, a status, the official center's word, a runtime, a grant and a
+ * high-impact ability are worded, and the blocks that list grants and grant
+ * changes.
  *
  * Extension text (titles, tool descriptions) is untrusted: it is rendered as
  * text only.
  */
 
 import { useCallback, useSyncExternalStore } from "react"
-import { Puzzle } from "lucide-react"
+import { Puzzle, ShieldAlert } from "lucide-react"
 import { useLocale, useTranslations } from "next-intl"
 
 import { ExtensionIcon } from "@/components/extensions/extension-icon"
@@ -32,7 +33,7 @@ import type {
   RuntimeMode,
   RuntimeState,
   SourceView,
-  SuspensionReason,
+  SrnStatus,
 } from "@/lib/extensions/types.gen"
 import { formatBytes } from "@/lib/harness/display"
 import { cn } from "@/lib/utils"
@@ -178,18 +179,63 @@ export function useExtensionLabels() {
     }
   }
 
-  const suspension = (reason: SuspensionReason): string => {
-    switch (reason.kind) {
-      case "itemUnavailable":
-        return t("status.suspended.itemUnavailable")
-      case "revisionWithdrawn":
-        return t("status.suspended.revisionWithdrawn")
-      case "approvalWithdrawn":
-        return t("status.suspended.approvalWithdrawn")
-      case "advisory":
-        return t("status.suspended.advisory", { id: reason.id })
+  /** The same channel, named bare for a row already labelled "Installed
+   *  from": "npm", "Codeg's official extension center", "Index ACME". */
+  const channel = (view: SourceView): string => {
+    if (view.official) return t("channel.official")
+    switch (view.kind) {
+      case "npm":
+        return t("channel.npm")
+      case "github":
+        return t("channel.github")
+      case "directory":
+      case "dir":
+        return t("channel.directory")
+      case "archive":
+        return t("channel.archive")
+      case "index":
+        return t("channel.index", { name: view.index ?? view.spec })
+      case "dev":
+        return t("channel.dev")
+      case "srn":
+        return t("channel.official")
       default:
-        return t("status.suspended.other")
+        return view.kind
+    }
+  }
+
+  /** Whether Codeg reviewed it: `null` for an official install whose
+   *  approval is not known. */
+  const review = (
+    view: SourceView,
+    approved: boolean | null | undefined
+  ): string | null => {
+    if (!view.official) return t("source.notReviewed")
+    if (approved === true) return t("source.approved")
+    if (approved === false) return t("source.notApproved")
+    return null
+  }
+
+  /** What the official center last said of an official extension's
+   *  revision (shown only: it never stops the extension). */
+  const srnStatus = (value: SrnStatus): string => {
+    switch (value.kind) {
+      case "notChecked":
+        return t("srnStatus.notChecked")
+      case "ok":
+        return t("srnStatus.ok")
+      case "itemUnavailable":
+        return t("srnStatus.itemUnavailable")
+      case "revisionWithdrawn":
+        return t("srnStatus.revisionWithdrawn")
+      case "approvalWithdrawn":
+        return t("srnStatus.approvalWithdrawn")
+      case "consentMismatch":
+        return t("srnStatus.consentMismatch")
+      case "advisory":
+        return t("srnStatus.advisory", { id: value.id })
+      default:
+        return t("status.unknown")
     }
   }
 
@@ -226,7 +272,7 @@ export function useExtensionLabels() {
   /** The one status a row says (`ExtensionStatus`, 13 kinds). */
   const status = (
     value: ExtensionStatus,
-    item: Pick<ExtensionListItem, "runtime" | "switchingTo">
+    item: Pick<ExtensionListItem, "runtime" | "switchingTo" | "runsCode">
   ): string => {
     switch (value.kind) {
       case "pendingCleanup":
@@ -237,10 +283,6 @@ export function useExtensionLabels() {
           : t("status.switching")
       case "stopping":
         return t("status.stopping")
-      case "suspended":
-        return suspension(value.reason)
-      case "tampered":
-        return t("status.tampered")
       case "needsNewerCodeg":
         return t("status.needsNewerCodeg", { required: value.required })
       case "unsupportedPlatform":
@@ -261,7 +303,14 @@ export function useExtensionLabels() {
       case "errored":
         return t("status.errored", { message: value.message })
       case "active":
-        return runtime(item.runtime)
+        // One without a process (a theme, a declarative panel) is simply
+        // on: "not running" would read as a fault.
+        // Code that starts on demand is idle, not "not running"; the bare
+        // runtime word stays for the logs.
+        if (!item.runsCode) return t("status.on")
+        return item.runtime.kind === "notRunning"
+          ? t("runtime.idle")
+          : runtime(item.runtime)
       default:
         return t("status.unknown")
     }
@@ -296,6 +345,9 @@ export function useExtensionLabels() {
     surface,
     highImpact,
     source,
+    channel,
+    review,
+    srnStatus,
     runtime,
     mode,
     status,
@@ -358,18 +410,41 @@ export function SourceLabel({
   approved?: boolean | null
   className?: string
 }) {
-  const t = useTranslations("extensions.U1")
   const labels = useExtensionLabels()
+  const review = labels.review(source, approved)
   return (
     <span className={cn("min-w-0", className)}>
       {labels.source(source)}
-      {source.official
-        ? approved === true
-          ? ` · ${t("source.approved")}`
-          : approved === false
-            ? ` · ${t("source.notApproved")}`
-            : null
-        : ` · ${t("source.notReviewed")}`}
+      {review ? ` · ${review}` : null}
+    </span>
+  )
+}
+
+/** Whether the official center's word on a revision is worth a mark: not
+ *  when it is fine or not heard yet. */
+export function srnStatusIsAbnormal(
+  status: SrnStatus | null | undefined
+): boolean {
+  return !!status && status.kind !== "ok" && status.kind !== "notChecked"
+}
+
+/** A small warning mark for what the official center said, only when it is
+ *  not normal; nothing for a self-installed extension. */
+export function SrnStatusMark({
+  status,
+}: {
+  status: SrnStatus | null | undefined
+}) {
+  const t = useTranslations("extensions.U1")
+  const labels = useExtensionLabels()
+  if (!status || !srnStatusIsAbnormal(status)) return null
+  const text = labels.srnStatus(status)
+  return (
+    <span
+      title={`${text} · ${t("srnStatus.shownOnly")}`}
+      className="inline-flex shrink-0 text-tone-warning"
+    >
+      <ShieldAlert role="img" aria-label={text} className="size-3" />
     </span>
   )
 }

@@ -32,11 +32,11 @@
 //!   drops the guard once the process has exited.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::{Duration, Instant, SystemTime};
 
 use codeg_extension::api::logging::LogLevel;
 use codeg_extension::cli_wire::{ExtensionLogLine, LogSource};
@@ -82,6 +82,7 @@ macro_rules! inherited_env {
             "https_proxy",
             "all_proxy",
             "no_proxy",
+            NODE_ENV_PROXY_VAR,
             // Certificate authorities a proxy needs (no credentials).
             "NODE_EXTRA_CA_CERTS",
             "SSL_CERT_FILE",
@@ -90,6 +91,19 @@ macro_rules! inherited_env {
         ]
     };
 }
+
+/// Makes Node's own `fetch` go through `HTTP(S)_PROXY` / `NO_PROXY` (Node
+/// 24 and 22.21 on; earlier ones ignore it). Without it a Node extension
+/// reaches the network directly, past the proxy set in Codeg's settings,
+/// though its environment names it. Set to `1` unless Codeg's own
+/// environment sets it, either way (the agent installs do the same), and
+/// only for an `http://` or `https://` proxy: Node speaks HTTP to whatever
+/// the variable names, so a SOCKS-only proxy would fail every request that
+/// reached the network directly before.
+const NODE_ENV_PROXY_VAR: &str = "NODE_USE_ENV_PROXY";
+
+/// The variables Node reads its proxy from when [`NODE_ENV_PROXY_VAR`] is on.
+const NODE_PROXY_VARS: [&str; 4] = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
 
 /// Environment variables an extension process inherits from Codeg, when set
 /// (plan §5 "环境变量"). Everything else is cleared. None of them carries a
@@ -252,6 +266,27 @@ pub async fn find_node(required: &VersionRange) -> Result<NodeRuntime, ProcessEr
     check_node(required, found).await
 }
 
+/// A node executable's identity: the file it resolves to (symlinks
+/// followed), its modification time and size. A node upgraded or switched in
+/// place changes one of them.
+type NodeIdentity = (PathBuf, Option<SystemTime>, u64);
+
+/// The versions `--version` printed, by [`NodeIdentity`], for the life of
+/// the process: an on-demand extension restarting after an idle recycle,
+/// each of an extension's Node MCP servers and every npx agent launch would
+/// otherwise start a node just to ask its version. Only a version that was
+/// read is kept; a node that failed the probe is asked again next time.
+static NODE_VERSIONS: LazyLock<Mutex<HashMap<NodeIdentity, semver::Version>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// `path`'s [`NodeIdentity`]; `None` when it cannot be read (then nothing is
+/// cached).
+fn node_identity(path: &Path) -> Option<NodeIdentity> {
+    let real = std::fs::canonicalize(path).ok()?;
+    let meta = std::fs::metadata(&real).ok()?;
+    Some((real, meta.modified().ok(), meta.len()))
+}
+
 /// [`find_node`] for the `node` already looked up (absolute; `None`: none on
 /// the search path).
 async fn check_node(
@@ -280,35 +315,61 @@ async fn check_node(
     if let Some(problem) = node_launch_problem(&path) {
         return Err(unusable(problem));
     }
-    let mut command = crate::process::tokio_command(&path);
-    command.arg("--version").kill_on_drop(true);
-    let output = match tokio::time::timeout(NODE_VERSION_TIMEOUT, command.output()).await {
-        Ok(Ok(output)) if output.status.success() => output,
-        Ok(Ok(output)) => {
-            return Err(unusable(format!("`--version` failed: {}", output.status)));
-        }
-        Ok(Err(error)) => {
-            return Err(unusable(format!("running `--version` failed: {error}")));
-        }
-        Err(_elapsed) => {
-            return Err(unusable(format!(
-                "`--version` did not answer within {} s",
-                NODE_VERSION_TIMEOUT.as_secs()
-            )));
+    let identity = node_identity(&path);
+    let cached = identity.as_ref().and_then(|identity| {
+        NODE_VERSIONS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(identity)
+            .cloned()
+    });
+    let version = match cached {
+        Some(version) => version,
+        None => {
+            let version = probe_node_version(&path).await.map_err(unusable)?;
+            if let Some(identity) = identity {
+                NODE_VERSIONS
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(identity, version.clone());
+            }
+            version
         }
     };
-    let printed = String::from_utf8_lossy(&output.stdout);
-    let Some((major, minor, patch)) = crate::acp::preflight::parse_node_version(&printed) else {
-        return Err(unusable(format!(
-            "`--version` printed an unknown version: {:?}",
-            printed.trim()
-        )));
-    };
-    let version = semver::Version::new(u64::from(major), u64::from(minor), u64::from(patch));
     if !required.matches(&version) {
         return Err(unavailable(Some(version.to_string())));
     }
     Ok(NodeRuntime { path, version })
+}
+
+/// Runs `<path> --version` (bounded by [`NODE_VERSION_TIMEOUT`]) and reads
+/// the version it prints; `Err` says why the node cannot be used.
+async fn probe_node_version(path: &Path) -> Result<semver::Version, String> {
+    let mut command = crate::process::tokio_command(path);
+    command.arg("--version").kill_on_drop(true);
+    let output = match tokio::time::timeout(NODE_VERSION_TIMEOUT, command.output()).await {
+        Ok(Ok(output)) if output.status.success() => output,
+        Ok(Ok(output)) => return Err(format!("`--version` failed: {}", output.status)),
+        Ok(Err(error)) => return Err(format!("running `--version` failed: {error}")),
+        Err(_elapsed) => {
+            return Err(format!(
+                "`--version` did not answer within {} s",
+                NODE_VERSION_TIMEOUT.as_secs()
+            ));
+        }
+    };
+    let printed = String::from_utf8_lossy(&output.stdout);
+    let Some((major, minor, patch)) = crate::acp::preflight::parse_node_version(&printed) else {
+        return Err(format!(
+            "`--version` printed an unknown version: {:?}",
+            printed.trim()
+        ));
+    };
+    Ok(semver::Version::new(
+        u64::from(major),
+        u64::from(minor),
+        u64::from(patch),
+    ))
 }
 
 /// What [`ProcessError::NodeUnavailable`] says was found for a node at
@@ -458,7 +519,8 @@ pub fn launch_command(
 }
 
 /// The environment of `spec`'s process: the [`INHERITED_ENV`] variables that
-/// are set in Codeg's own environment, plus [`EXTENSION_ID_ENV`] and
+/// are set in Codeg's own environment, plus [`NODE_ENV_PROXY_VAR`] (when
+/// Codeg's does not set it), [`EXTENSION_ID_ENV`] and
 /// [`EXTENSION_DATA_DIR_ENV`]. Nothing else: no Codeg token, no
 /// `CODEG_CLI_ENDPOINT_FILE`, no `CODEG_*` switch.
 pub fn extension_env(spec: &ActivationSpec) -> BTreeMap<String, String> {
@@ -474,6 +536,16 @@ fn extension_env_from(
         .iter()
         .filter_map(|name| lookup(name).map(|value| ((*name).to_owned(), value)))
         .collect();
+    let http_proxy_only = NODE_PROXY_VARS.iter().all(|name| {
+        env.get(*name).is_none_or(|value| {
+            let value = value.trim().to_ascii_lowercase();
+            value.is_empty() || value.starts_with("http://") || value.starts_with("https://")
+        })
+    });
+    if http_proxy_only {
+        env.entry(NODE_ENV_PROXY_VAR.to_owned())
+            .or_insert_with(|| "1".to_owned());
+    }
     env.insert(EXTENSION_ID_ENV.to_owned(), spec.instance.to_string());
     env.insert(
         EXTENSION_DATA_DIR_ENV.to_owned(),
@@ -669,6 +741,15 @@ struct Tracked {
 struct Shared {
     processes: Mutex<BTreeMap<u64, Tracked>>,
     exits: Mutex<Option<mpsc::UnboundedSender<ExitNotice>>>,
+    /// Set by [`ProcessSupervisor::close_and_kill_all`]: Codeg is exiting
+    /// now. A spawn holds it from its check through starting and
+    /// registering the process (taken before `processes`), so the kill pass
+    /// sees every process that started.
+    closed: Mutex<bool>,
+    /// Set first by [`ProcessSupervisor::close_and_kill_all`], without the
+    /// lock: a spawn that gets `closed` only after the kill pass gave up
+    /// waiting for it still finds Codeg exiting.
+    closing: AtomicBool,
 }
 
 /// Starts and ends extension processes and keeps the registry of every live
@@ -692,6 +773,8 @@ impl ProcessSupervisor {
             shared: Arc::new(Shared {
                 processes: Mutex::new(BTreeMap::new()),
                 exits: Mutex::new(None),
+                closed: Mutex::new(false),
+                closing: AtomicBool::new(false),
             }),
             next_serial: AtomicU64::new(1),
             backstop: codeg_extension::protocol::STOP_BUDGET,
@@ -713,6 +796,8 @@ impl ProcessSupervisor {
             shared: Arc::new(Shared {
                 processes: Mutex::new(BTreeMap::new()),
                 exits: Mutex::new(None),
+                closed: Mutex::new(false),
+                closing: AtomicBool::new(false),
             }),
             next_serial: AtomicU64::new(1),
             backstop,
@@ -777,6 +862,10 @@ impl ProcessSupervisor {
             .deps
             .gate
             .commit(deps, InFlightKind::ProcessSpawn, |ticket| {
+                let closed = lock(&self.shared.closed);
+                if *closed || self.shared.closing.load(Ordering::SeqCst) {
+                    return Err(ProcessError::Spawn("Codeg is exiting".to_owned()));
+                }
                 let started = self.start_root(command)?;
                 lock(&self.shared.processes).insert(
                     serial,
@@ -789,6 +878,7 @@ impl ProcessSupervisor {
                         stopping: Arc::clone(&stopping),
                     },
                 );
+                drop(closed);
                 Ok::<_, ProcessError>((started, ticket.cancellation().clone()))
             });
         let ((started, cancelled), guard) = match committed {
@@ -908,6 +998,24 @@ impl ProcessSupervisor {
         self.kill_where(|_, _| true)
     }
 
+    /// [`ProcessSupervisor::kill_all`], and nothing starts any more: a spawn
+    /// under way has either registered its process (killed here) or finds
+    /// the supervisor closed. The last resort of an exit path, so it never
+    /// waits long: a spawn stuck while starting its process (a slow mount)
+    /// is waited for at most [`EXIT_LOCK_WAIT`]; then what is registered is
+    /// killed all the same, and that one process may survive.
+    pub fn close_and_kill_all(&self) -> usize {
+        self.shared.closing.store(true, Ordering::SeqCst);
+        match lock_within(&self.shared.closed, EXIT_LOCK_WAIT) {
+            Some(mut closed) => *closed = true,
+            None => tracing::warn!(
+                target: "codeg_lib::extensions::runtime",
+                "[extensions] an extension process start is stuck; killing the others without waiting for it"
+            ),
+        }
+        self.kill_all()
+    }
+
     /// Whether process `serial` is still registered (it has not exited).
     pub fn is_running(&self, serial: u64) -> bool {
         lock(&self.shared.processes).contains_key(&serial)
@@ -1021,6 +1129,27 @@ impl ProcessSupervisor {
             stdout: Box::new(stdout),
             stderr: stderr.map(|stderr| Box::new(stderr) as BoxedRead),
         })
+    }
+}
+
+/// How long an exit path's kill pass waits for a lock a start holds while
+/// it spawns ([`lock_within`]).
+pub(crate) const EXIT_LOCK_WAIT: Duration = Duration::from_millis(500);
+
+/// `mutex`, waited for at most `wait` (polled); `None` when its holder does
+/// not let go in time. For an exit path that must not hang on a spawn that
+/// stalls while holding it.
+pub(crate) fn lock_within<T>(mutex: &Mutex<T>, wait: Duration) -> Option<MutexGuard<'_, T>> {
+    let deadline = Instant::now() + wait;
+    loop {
+        match mutex.try_lock() {
+            Ok(guard) => return Some(guard),
+            Err(TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(TryLockError::WouldBlock) => return None,
+        }
     }
 }
 
@@ -1239,6 +1368,49 @@ pub struct LogPage {
     pub gap: bool,
 }
 
+/// How many lines per second of one instance go on to Codeg's own log
+/// after [`TRACE_LINES_BURST`]. The extension's ring keeps every line; Codeg's
+/// log has a daily size budget shared by everything, which one chatty
+/// extension (stderr, stray stdout, `log` calls) could otherwise use up.
+const TRACE_LINES_PER_SECOND: f64 = 20.0;
+
+/// How many lines of one instance may go to Codeg's log at once.
+const TRACE_LINES_BURST: f64 = 40.0;
+
+/// One instance's share of Codeg's log: a token bucket, and how many lines
+/// it held back since the last one it let through.
+#[derive(Default)]
+struct TraceBudget {
+    tokens: f64,
+    /// When `tokens` was last brought up to date; `None` before the first
+    /// line (a full bucket).
+    at: Option<Instant>,
+    held_back: u64,
+}
+
+impl TraceBudget {
+    /// Whether a line arriving at `now` goes to Codeg's log, and, when it
+    /// does, how many lines were held back before it (to be reported first).
+    fn admit(&mut self, now: Instant) -> (bool, u64) {
+        let tokens = match self.at {
+            None => TRACE_LINES_BURST,
+            Some(at) => {
+                let elapsed = now.saturating_duration_since(at).as_secs_f64();
+                (self.tokens + elapsed * TRACE_LINES_PER_SECOND).min(TRACE_LINES_BURST)
+            }
+        };
+        self.at = Some(now);
+        if tokens >= 1.0 {
+            self.tokens = tokens - 1.0;
+            (true, std::mem::take(&mut self.held_back))
+        } else {
+            self.tokens = tokens;
+            self.held_back += 1;
+            (false, 0)
+        }
+    }
+}
+
 /// One instance's ring.
 #[derive(Default)]
 struct Ring {
@@ -1247,6 +1419,8 @@ struct Ring {
     bytes: usize,
     /// The `seq` of the newest line dropped from the ring (0: none).
     evicted_through: u64,
+    /// Its share of Codeg's own log.
+    trace: TraceBudget,
 }
 
 /// Every instance's in-memory log: a ring of the last [`LOG_RING_LINES`]
@@ -1325,6 +1499,63 @@ impl LogSink for ExtensionLogs {
     fn append(&self, instance: &InstanceId, level: LogLevel, source: LogSource, message: &str) {
         let message = cap_message(message, LOG_RING_BYTES);
         let from = source_name(source);
+        // A line Codeg's log filters out anyway does not count against the
+        // instance's share of it.
+        let traced = match level {
+            LogLevel::Error => {
+                tracing::enabled!(target: "codeg_lib::extensions::ext", tracing::Level::ERROR)
+            }
+            LogLevel::Warn => {
+                tracing::enabled!(target: "codeg_lib::extensions::ext", tracing::Level::WARN)
+            }
+            LogLevel::Info => {
+                tracing::enabled!(target: "codeg_lib::extensions::ext", tracing::Level::INFO)
+            }
+            LogLevel::Debug => {
+                tracing::enabled!(target: "codeg_lib::extensions::ext", tracing::Level::DEBUG)
+            }
+            LogLevel::Trace => {
+                tracing::enabled!(target: "codeg_lib::extensions::ext", tracing::Level::TRACE)
+            }
+        };
+        let (write, held_back) = {
+            let mut rings = lock(&self.rings);
+            let ring = rings.entry(instance.clone()).or_default();
+            let verdict = if traced {
+                ring.trace.admit(Instant::now())
+            } else {
+                (false, 0)
+            };
+            // Taken under the lock, so lines enter each ring in `seq` order.
+            let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
+            ring.bytes += message.len();
+            ring.lines.push_back(ExtensionLogLine {
+                seq,
+                at: now_millis(),
+                level,
+                source,
+                message: message.to_string(),
+            });
+            while ring.lines.len() > LOG_RING_LINES || ring.bytes > LOG_RING_BYTES {
+                let Some(dropped) = ring.lines.pop_front() else {
+                    break;
+                };
+                ring.bytes = ring.bytes.saturating_sub(dropped.message.len());
+                ring.evicted_through = dropped.seq;
+            }
+            verdict
+        };
+        self.appended.notify_waiters();
+        if held_back > 0 {
+            tracing::warn!(
+                target: "codeg_lib::extensions::ext",
+                ext_id = %instance,
+                "{held_back} lines from {instance} not logged (more than {TRACE_LINES_PER_SECOND} per second; the extension's own log has them)"
+            );
+        }
+        if !write {
+            return;
+        }
         match level {
             LogLevel::Error => tracing::error!(
                 target: "codeg_lib::extensions::ext",
@@ -1357,28 +1588,6 @@ impl LogSink for ExtensionLogs {
                 "{message}"
             ),
         }
-        {
-            let mut rings = lock(&self.rings);
-            let ring = rings.entry(instance.clone()).or_default();
-            // Taken under the lock, so lines enter each ring in `seq` order.
-            let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
-            ring.bytes += message.len();
-            ring.lines.push_back(ExtensionLogLine {
-                seq,
-                at: now_millis(),
-                level,
-                source,
-                message: message.into_owned(),
-            });
-            while ring.lines.len() > LOG_RING_LINES || ring.bytes > LOG_RING_BYTES {
-                let Some(dropped) = ring.lines.pop_front() else {
-                    break;
-                };
-                ring.bytes = ring.bytes.saturating_sub(dropped.message.len());
-                ring.evicted_through = dropped.seq;
-            }
-        }
-        self.appended.notify_waiters();
     }
 }
 
@@ -1536,8 +1745,12 @@ fn installed<T>(what: &str, listener: std::io::Result<T>) -> Option<T> {
 
 /// Fires `trigger` on `SIGTERM` and `SIGINT` (Unix), and on Ctrl+C, Ctrl+Break,
 /// console close, logoff and system shutdown (Windows,
-/// `tokio::signal::windows`). Runs until the trigger fires. The root crate's
-/// tokio has the `signal` feature (plan deltas D54).
+/// `tokio::signal::windows`). The root crate's tokio has the `signal` feature
+/// (plan deltas D54). Once the trigger fired (by a signal or otherwise) it
+/// keeps listening: the shutdown may take several seconds, and another
+/// signal meanwhile ends the process at once ([`exit_on_second_signal`]),
+/// after `kill_now` (synchronous: the extension host's `kill_now`, so no
+/// extension process or MCP server outlives the server).
 ///
 /// The listeners are installed before this returns (it must run inside a
 /// Tokio runtime), so a signal that arrives right after is not missed. One
@@ -1545,7 +1758,10 @@ fn installed<T>(what: &str, listener: std::io::Result<T>) -> Option<T> {
 ///
 /// The integrator starts it in `bin/codeg_server.rs` and turns the standalone
 /// stdin watchdog into `trigger.trigger(ExitCause::StdinClosed)`.
-pub fn listen_for_exit_signals(trigger: ExitTrigger) -> JoinHandle<()> {
+pub fn listen_for_exit_signals(
+    trigger: ExitTrigger,
+    kill_now: impl FnOnce() + Send + 'static,
+) -> JoinHandle<()> {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
@@ -1553,15 +1769,23 @@ pub fn listen_for_exit_signals(trigger: ExitTrigger) -> JoinHandle<()> {
         let mut interrupt = installed("SIGINT", signal(SignalKind::interrupt()));
         tokio::spawn(async move {
             let cause = tokio::select! {
-                () = next_signal!(terminate) => ExitCause::Terminate,
-                () = next_signal!(interrupt) => ExitCause::Interrupt,
-                _ = trigger.fired() => return,
+                () = next_signal!(terminate) => Some(ExitCause::Terminate),
+                () = next_signal!(interrupt) => Some(ExitCause::Interrupt),
+                _ = trigger.fired() => None,
             };
-            tracing::info!(
-                target: "codeg_lib::extensions::runtime",
-                "[server] {cause:?} received; shutting down"
-            );
-            trigger.trigger(cause);
+            if let Some(cause) = cause {
+                tracing::info!(
+                    target: "codeg_lib::extensions::runtime",
+                    "[server] {cause:?} received; shutting down"
+                );
+                trigger.trigger(cause);
+            }
+            // 128 + the signal's number, as a shell reports it.
+            let code = tokio::select! {
+                () = next_signal!(terminate) => 128 + 15,
+                () = next_signal!(interrupt) => 128 + 2,
+            };
+            exit_on_second_signal(code, kill_now);
         })
     }
     #[cfg(windows)]
@@ -1574,20 +1798,43 @@ pub fn listen_for_exit_signals(trigger: ExitTrigger) -> JoinHandle<()> {
         let mut shutdown = installed("system shutdown", windows::ctrl_shutdown());
         tokio::spawn(async move {
             let cause = tokio::select! {
-                () = next_signal!(ctrl_c) => ExitCause::Interrupt,
-                () = next_signal!(ctrl_break) => ExitCause::Interrupt,
-                () = next_signal!(close) => ExitCause::ConsoleClosed,
-                () = next_signal!(logoff) => ExitCause::ConsoleClosed,
-                () = next_signal!(shutdown) => ExitCause::ConsoleClosed,
-                _ = trigger.fired() => return,
+                () = next_signal!(ctrl_c) => Some(ExitCause::Interrupt),
+                () = next_signal!(ctrl_break) => Some(ExitCause::Interrupt),
+                () = next_signal!(close) => Some(ExitCause::ConsoleClosed),
+                () = next_signal!(logoff) => Some(ExitCause::ConsoleClosed),
+                () = next_signal!(shutdown) => Some(ExitCause::ConsoleClosed),
+                _ = trigger.fired() => None,
             };
-            tracing::info!(
-                target: "codeg_lib::extensions::runtime",
-                "[server] {cause:?} received; shutting down"
-            );
-            trigger.trigger(cause);
+            if let Some(cause) = cause {
+                tracing::info!(
+                    target: "codeg_lib::extensions::runtime",
+                    "[server] {cause:?} received; shutting down"
+                );
+                trigger.trigger(cause);
+            }
+            tokio::select! {
+                () = next_signal!(ctrl_c) => {}
+                () = next_signal!(ctrl_break) => {}
+                () = next_signal!(close) => {}
+                () = next_signal!(logoff) => {}
+                () = next_signal!(shutdown) => {}
+            }
+            // STATUS_CONTROL_C_EXIT, what a process ended by Ctrl+C reports.
+            exit_on_second_signal(0xC000_013A_u32 as i32, kill_now);
         })
     }
+}
+
+/// Ends the process now with `code`, after `kill_now`: a signal came while
+/// the shutdown [`listen_for_exit_signals`] started was still running (the
+/// user pressed Ctrl+C again).
+fn exit_on_second_signal(code: i32, kill_now: impl FnOnce()) -> ! {
+    tracing::warn!(
+        target: "codeg_lib::extensions::runtime",
+        "[server] another signal received during the shutdown; killing what is left and exiting now"
+    );
+    kill_now();
+    std::process::exit(code)
 }
 
 /// What the server's shutdown did.
@@ -1601,6 +1848,33 @@ pub struct ServerShutdownReport {
     pub agents_disconnected: usize,
     /// Terminals killed.
     pub terminals_killed: usize,
+}
+
+/// The most an exit path waits for
+/// [`ExtensionHost::shutdown`](crate::extensions::ExtensionHost::shutdown).
+/// Its own budget covers the extension
+/// processes, but before it starts it waits for whatever holds the host's
+/// transition (the startup sequence, an install or update in flight), which
+/// has no bound of its own; quitting must not hang on it.
+pub const EXIT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The extension host's shutdown on an exit path (the desktop's and the
+/// server's), given up after [`EXIT_SHUTDOWN_TIMEOUT`] with a log line; the
+/// extension processes and MCP servers still running are then killed at
+/// once (`ExtensionHost::kill_now`): a Unix process group outlives Codeg.
+pub async fn shut_down_extensions_on_exit(host: &crate::extensions::ExtensionHost) {
+    if tokio::time::timeout(EXIT_SHUTDOWN_TIMEOUT, host.shutdown())
+        .await
+        .is_err()
+    {
+        let killed = host.kill_now();
+        tracing::warn!(
+            target: "codeg_lib::extensions::runtime",
+            killed,
+            "[extensions] shutting the extensions down took more than {} s; killed what was left and exiting",
+            EXIT_SHUTDOWN_TIMEOUT.as_secs()
+        );
+    }
 }
 
 /// The server's one shutdown path (plan §5, deltas D54), once the
@@ -1628,7 +1902,7 @@ pub async fn shut_down_server(state: &Arc<AppState>) -> ServerShutdownReport {
     // `join!` polls in order: the host's shutdown (its first step, refusing
     // new starts, is synchronous) starts before the agents' disconnect.
     let ((), agents_disconnected) = tokio::join!(
-        state.extensions.shutdown(),
+        shut_down_extensions_on_exit(&state.extensions),
         state.connection_manager.disconnect_all(),
     );
     let terminals_killed = match terminals.await {
@@ -1981,6 +2255,53 @@ mod tests {
         assert_eq!(node.version, semver::Version::new(22, 11, 0));
     }
 
+    // The version probe runs once per node file; a node changed in place
+    // (another size here, so mtime granularity does not matter) is asked
+    // again.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn runtime_process_find_node_caches_the_version_probe() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("node");
+        let runs = dir.path().join("runs");
+        let script = |version: &str| {
+            format!(
+                "#!/bin/sh\necho run >> '{}'\necho {version}\n",
+                runs.display()
+            )
+        };
+        crate::process::write_test_script(&path, &script("v22.11.0"));
+        let count = || {
+            std::fs::read_to_string(&runs)
+                .map(|text| text.lines().count())
+                .unwrap_or(0)
+        };
+
+        for _ in 0..3 {
+            let node = check_node(&range(">=20"), Some(path.clone()))
+                .await
+                .expect("a node");
+            assert_eq!(node.version, semver::Version::new(22, 11, 0));
+        }
+        assert_eq!(count(), 1, "probed once");
+        // The cached version is still checked against each requirement.
+        let error = check_node(&range(">=23"), Some(path.clone()))
+            .await
+            .expect_err("too old");
+        assert!(
+            matches!(&error, ProcessError::NodeUnavailable { found: Some(found), .. } if found == "22.11.0"),
+            "{error:?}"
+        );
+        assert_eq!(count(), 1);
+
+        crate::process::write_test_script(&path, &script("v24.10.10"));
+        let node = check_node(&range(">=20"), Some(path.clone()))
+            .await
+            .expect("the new node");
+        assert_eq!(node.version, semver::Version::new(24, 10, 10));
+        assert_eq!(count(), 2);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn runtime_process_find_node_too_old_is_node_unavailable_with_found_version() {
@@ -2219,6 +2540,7 @@ mod tests {
             ("PATH", "/usr/bin"),
             ("HOME", "/home/me"),
             ("HTTPS_PROXY", "http://proxy:3128"),
+            (NODE_ENV_PROXY_VAR, "1"),
             (EXTENSION_ID_ENV, "dev:acme.board"),
             (
                 EXTENSION_DATA_DIR_ENV,
@@ -2231,6 +2553,38 @@ mod tests {
         assert_eq!(env, expected);
         assert!(!env.contains_key("CODEG_TOKEN"));
         assert!(!env.contains_key("FOO"));
+    }
+
+    #[test]
+    fn runtime_process_env_keeps_codegs_own_node_proxy_switch() {
+        let spec = activation_spec(
+            "acme.board",
+            codeg_extension::testing::minimal_manifest("acme.board"),
+        );
+        let env = extension_env_from(&spec, |name| {
+            (name == NODE_ENV_PROXY_VAR).then(|| "0".to_owned())
+        });
+        assert_eq!(env.get(NODE_ENV_PROXY_VAR).map(String::as_str), Some("0"));
+    }
+
+    #[test]
+    fn runtime_process_env_leaves_node_off_a_socks_proxy() {
+        let spec = activation_spec(
+            "acme.board",
+            codeg_extension::testing::minimal_manifest("acme.board"),
+        );
+        let with = |proxy: &'static str| {
+            extension_env_from(&spec, move |name| {
+                (name == "HTTPS_PROXY" || name == "HTTP_PROXY").then(|| proxy.to_owned())
+            })
+        };
+        assert!(!with("socks5h://127.0.0.1:1080").contains_key(NODE_ENV_PROXY_VAR));
+        assert_eq!(
+            with("HTTP://127.0.0.1:7890")
+                .get(NODE_ENV_PROXY_VAR)
+                .map(String::as_str),
+            Some("1")
+        );
     }
 
     #[test]
@@ -2277,6 +2631,39 @@ mod tests {
             .expect("an exit");
         assert_eq!(gate.in_flight(&a1), 0);
         assert!(processes.running().is_empty());
+    }
+
+    #[tokio::test]
+    async fn runtime_process_close_and_kill_all_ends_what_runs_and_starts_nothing() {
+        let gate = Arc::new(RevocationGate::new());
+        let logs = ExtensionLogs::new();
+        let processes = supervisor(&gate, &logs);
+        let a1 = activation("acme.board", "a1");
+        published(&gate, &a1);
+        let attachment = processes.spawn(&a1, &sleeper()).expect("spawn");
+
+        assert_eq!(processes.close_and_kill_all(), 1);
+        tokio::time::timeout(PATIENCE, attachment.exited)
+            .await
+            .expect("the exit is reported")
+            .expect("an exit");
+        let error = processes
+            .spawn(&a1, &sleeper())
+            .expect_err("closed: nothing starts");
+        assert!(matches!(error, ProcessError::Spawn(_)), "{error:?}");
+        assert!(processes.running().is_empty());
+        assert_eq!(gate.in_flight(&a1), 0);
+    }
+
+    #[test]
+    fn runtime_process_lock_within_gives_up_on_a_stuck_holder() {
+        let mutex = Mutex::new(false);
+        let held = mutex.lock().expect("lock");
+        let began = Instant::now();
+        assert!(lock_within(&mutex, Duration::from_millis(50)).is_none());
+        assert!(began.elapsed() >= Duration::from_millis(50));
+        drop(held);
+        assert!(lock_within(&mutex, Duration::from_millis(50)).is_some());
     }
 
     #[tokio::test]
@@ -2467,6 +2854,51 @@ mod tests {
     }
 
     #[test]
+    fn runtime_logs_codeg_log_share_is_rate_limited_with_a_summary() {
+        let mut budget = TraceBudget::default();
+        let start = Instant::now();
+        let burst = TRACE_LINES_BURST as usize;
+        for _ in 0..burst {
+            assert_eq!(budget.admit(start), (true, 0));
+        }
+        // Past the burst, lines are held back and counted…
+        for _ in 0..7 {
+            assert_eq!(budget.admit(start), (false, 0));
+        }
+        // …and the next line let through reports them, once.
+        let later = start + Duration::from_secs(1);
+        assert_eq!(budget.admit(later), (true, 7));
+        assert_eq!(budget.admit(later), (true, 0));
+        // The bucket refills at its rate and never past the burst.
+        let much_later = start + Duration::from_secs(3600);
+        for _ in 0..burst {
+            assert!(budget.admit(much_later).0);
+        }
+        assert_eq!(budget.admit(much_later), (false, 0));
+    }
+
+    #[test]
+    fn runtime_logs_ring_keeps_lines_held_back_from_codeg_log() {
+        // A flood well past the share of Codeg's log: the ring still has
+        // every line.
+        let logs = ExtensionLogs::new();
+        let board = instance("acme.board");
+        let flood = TRACE_LINES_BURST as usize * 5;
+        assert!(flood <= LOG_RING_LINES);
+        for n in 0..flood {
+            logs.append(
+                &board,
+                LogLevel::Error,
+                LogSource::Stderr,
+                &format!("line {n}"),
+            );
+        }
+        let page = logs.read(&board, 0);
+        assert_eq!(page.lines.len(), flood);
+        assert_eq!(page.lines[flood - 1].message, format!("line {}", flood - 1));
+    }
+
+    #[test]
     fn runtime_logs_ring_caps_bytes_at_256_kb() {
         let logs = ExtensionLogs::new();
         let board = instance("acme.board");
@@ -2592,7 +3024,7 @@ mod tests {
     async fn runtime_exit_signal_sigterm_fires_the_trigger() {
         let trigger = ExitTrigger::new();
         // Installed before it returns: the signal below cannot come early.
-        let listener = listen_for_exit_signals(trigger.clone());
+        let listener = listen_for_exit_signals(trigger.clone(), || {});
         let status = std::process::Command::new("kill")
             .arg("-TERM")
             .arg(std::process::id().to_string())
@@ -2603,10 +3035,11 @@ mod tests {
             .await
             .expect("the trigger fires");
         assert_eq!(cause, ExitCause::Terminate);
-        tokio::time::timeout(PATIENCE, listener)
-            .await
-            .expect("the listener ends")
-            .expect("the listener task");
+        // It keeps listening through the shutdown: a second signal would end
+        // the process (not sent here: it would end the test run).
+        tokio::task::yield_now().await;
+        assert!(!listener.is_finished());
+        listener.abort();
     }
 
     #[tokio::test]
@@ -2641,12 +3074,9 @@ mod tests {
             )
             .expect("a terminal");
 
-        let report = tokio::time::timeout(
-            PATIENCE,
-            shut_down_server(&state),
-        )
-        .await
-        .expect("the shutdown path ends");
+        let report = tokio::time::timeout(PATIENCE, shut_down_server(&state))
+            .await
+            .expect("the shutdown path ends");
 
         // The extension host went first (nothing ran: nothing to revoke),
         // then every agent connection and every terminal.

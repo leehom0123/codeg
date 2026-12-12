@@ -103,8 +103,8 @@ use self::frame::{FrameDeps, FrameRegistry};
 use self::gateway::{Gateway, GatewayDeps};
 use self::git_credentials::ForgeGitCredentials;
 use self::hooks::{
-    AutoAnswerLookup, HandlerLookup, HookChain, HookChainDeps, StartFailedLookup, StartingLookup,
-    SwitchCameBackLookup, SwitchFailedLookup, SwitchingLookup,
+    AutoAnswerLookup, Boot, BootPlan, HandlerLookup, HookChain, HookChainDeps, PlannedStart,
+    StartFailedLookup, StartingLookup, SwitchCameBackLookup, SwitchFailedLookup, SwitchingLookup,
 };
 use self::late::{LateDevLinkReload, LateDispatcher};
 use self::mcp_relay::{McpRelay, McpRelayDeps};
@@ -172,6 +172,14 @@ pub struct HostServices {
     /// (`en` until then), for readers that cannot await. A leaf lock, held
     /// only to copy or replace the value.
     locale: Mutex<String>,
+    /// The language the interface last said it shows
+    /// ([`HostServices::set_shown_locale`]): what "follow the system" comes
+    /// to, which only the interface knows. `None` until one says. A leaf
+    /// lock.
+    shown_locale: Mutex<Option<String>>,
+    /// Held across [`HostServices::interface_locale`]'s read and its store
+    /// into `locale`, so an older read never replaces a newer one.
+    locale_read: tokio::sync::Mutex<()>,
 }
 
 impl HostServices {
@@ -202,7 +210,29 @@ impl HostServices {
             data_dir,
             layout,
             locale: Mutex::new("en".to_owned()),
+            shown_locale: Mutex::new(None),
+            locale_read: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// Records the language the interface shows (an entry of
+    /// `codeg_extension::text::APP_LOCALES`; anything else is ignored), for
+    /// the "follow the system" setting, which the backend cannot resolve on
+    /// its own. With several clients (the server), the last one to say wins.
+    /// Whether it differs from what was recorded before.
+    pub fn set_shown_locale(&self, locale: &str) -> bool {
+        if !codeg_extension::text::APP_LOCALES.contains(&locale) {
+            return false;
+        }
+        let mut shown = self
+            .shown_locale
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if shown.as_deref() == Some(locale) {
+            return false;
+        }
+        *shown = Some(locale.to_owned());
+        true
     }
 
     /// The interface language as last read by
@@ -221,9 +251,11 @@ impl HostServices {
     /// message files name it: `en`, `zh-CN`, …; plan deltas D42), read from
     /// the stored language settings; `en` when they cannot be read. In
     /// "follow the system" mode the backend has no system language of its
-    /// own and answers `en`. Also keeps the answer for
-    /// [`HostServices::cached_interface_locale`].
+    /// own: the language the interface last said it shows
+    /// ([`HostServices::set_shown_locale`]), `en` before it said. Also keeps
+    /// the answer for [`HostServices::cached_interface_locale`].
     pub async fn interface_locale(&self) -> String {
+        let _serial = self.locale_read.lock().await;
         let locale = self.read_interface_locale().await;
         *self.locale.lock().unwrap_or_else(PoisonError::into_inner) = locale.clone();
         locale
@@ -244,7 +276,12 @@ impl HostServices {
             }
         };
         if settings.mode != LanguageMode::Manual {
-            return "en".to_owned();
+            return self
+                .shown_locale
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+                .unwrap_or_else(|| "en".to_owned());
         }
         // The message files' names (`codeg_extension::text::APP_LOCALES`),
         // not the settings values (`zh_cn`): plan deltas D42.
@@ -316,12 +353,13 @@ pub struct ExtensionHost {
     agent_catalog: Arc<ActiveAgentCatalog>,
     git_credentials: Arc<ForgeGitCredentials>,
     lifecycle_state: Mutex<LifecycleState>,
-    /// `true` while Codeg's own start of the enabled extensions may still be
-    /// ahead or running (from construction with the switch on, and during
-    /// every run's startup sequence): the hook chain waits for it (plan
-    /// §7.1). Cleared when that sequence ended, either way, when the switch
-    /// is off at `start`, and at shutdown.
-    booting: watch::Sender<bool>,
+    /// [`Boot::Running`] while Codeg's own start of the enabled extensions
+    /// may still be ahead or running (from construction with the switch on,
+    /// and during every run's startup sequence), with what it starts once
+    /// known: the hook chain waits for those (plan §7.1). [`Boot::Done`]
+    /// when that sequence ended, either way, when the switch is off at
+    /// `start`, and at shutdown.
+    booting: watch::Sender<Boot>,
     /// Serializes `start`, the switch watcher's reactions and `shutdown`
     /// (held across their awaits on purpose: two of them interleaving could
     /// start what the other is stopping).
@@ -449,7 +487,11 @@ impl ExtensionHost {
         };
         // With the switch on, the extensions start right after construction
         // (`start`): until then nobody knows who will take part.
-        let (booting, booting_now) = watch::channel(switch.is_on());
+        let (booting, booting_now) = watch::channel(if switch.is_on() {
+            Boot::Running(None)
+        } else {
+            Boot::Done
+        });
         let hooks = HookChain::new(HookChainDeps {
             switch: switch.clone(),
             gate: Arc::clone(&gate),
@@ -654,11 +696,11 @@ impl ExtensionHost {
         self.spawn_switch_watcher();
         let _transition = self.transition.lock().await;
         if self.is_shutting_down() {
-            self.booting.send_replace(false);
+            self.booting.send_replace(Boot::Done);
             return Err(HostError::ShuttingDown);
         }
         if !self.is_enabled() {
-            self.booting.send_replace(false);
+            self.booting.send_replace(Boot::Done);
             tracing::info!(
                 target: "codeg_lib::extensions",
                 "[extensions] Experimental: Extensions is off; nothing to start"
@@ -685,7 +727,7 @@ impl ExtensionHost {
             (state.watcher.take(), state.watcher_task.take(), state.ran)
         };
         // Nothing starts any more: no chain waits for it.
-        self.booting.send_replace(false);
+        self.booting.send_replace(Boot::Done);
         // First thing on every exit path, synchronously: nothing new starts.
         self.coordinator.begin_shutdown();
         if let Some(token) = &watcher {
@@ -744,6 +786,15 @@ impl ExtensionHost {
         &self.services
     }
 
+    /// Reads the interface language again (after a change of the language
+    /// settings, or of the language the interface shows) and tells every
+    /// running process that was told another one (`locale/changed`). The
+    /// model tool descriptions read the new one from here on.
+    pub async fn refresh_interface_locale(&self) {
+        self.services.interface_locale().await;
+        self.transport.announce_locale();
+    }
+
     /// The extensions root and its files.
     pub fn layout(&self) -> &ExtensionsLayout {
         &self.services.layout
@@ -765,6 +816,14 @@ impl ExtensionHost {
     }
 
     /// The lifecycle coordinator (also the activation source).
+    /// Kills every extension process and extension MCP server now, without
+    /// the orderly stop: what an exit path does when
+    /// [`ExtensionHost::shutdown`] did not finish in time (Unix process
+    /// groups would otherwise outlive Codeg). Returns how many were killed.
+    pub fn kill_now(&self) -> usize {
+        self.coordinator.kill_now() + self.mcp_relay.kill_all()
+    }
+
     pub fn coordinator(&self) -> &Arc<Coordinator> {
         &self.coordinator
     }
@@ -878,7 +937,7 @@ impl ExtensionHost {
         {
             let mut state = self.state();
             if state.shutting_down {
-                self.booting.send_replace(false);
+                self.booting.send_replace(Boot::Done);
                 return Err(HostError::ShuttingDown);
             }
             if state.run.is_some() {
@@ -894,8 +953,9 @@ impl ExtensionHost {
         }
         // Until the startup sequence below ended, either way (also when this
         // future is dropped): hook chains wait for it (plan §7.1).
-        self.booting.send_replace(true);
+        self.booting.send_replace(Boot::Running(None));
         let _booted = BootEnd(&self.booting);
+        self.publish_boot_plan().await;
         // The interface language for what is built where nothing may await
         // (model tool descriptions), before anything is activated.
         self.services.interface_locale().await;
@@ -921,6 +981,63 @@ impl ExtensionHost {
         }
     }
 
+    /// Tells the hook chain which extensions this run's startup is about to
+    /// start ([`BootPlan`]), so that a hook none of them may take part in
+    /// does not wait for the startup (plan §7.1). Read from the records
+    /// before the startup's own read: its recovery only tidies directories
+    /// and its replayed stop intents only stop, so what it starts is among
+    /// these. One enabled, installed or updated meanwhile notes its switch,
+    /// which the chain waits for anyway (E2Efix5). Records that cannot be
+    /// read leave the plan unknown: every hook waits, as before. Only while
+    /// the startup is still on (a shutdown may have ended it).
+    async fn publish_boot_plan(&self) {
+        let records = match self.installer.records().await {
+            Ok(records) => records,
+            Err(error) => {
+                tracing::debug!(
+                    target: "codeg_lib::extensions",
+                    "[extensions] the records could not be read ahead of the startup: {error}"
+                );
+                return;
+            }
+        };
+        let plan: BootPlan = records
+            .extensions
+            .iter()
+            // A pending disable or uninstall is carried out by the startup
+            // before anything starts: those never take part.
+            .filter(|(_, record)| {
+                record.enabled
+                    && !matches!(
+                        record.stop_intent,
+                        Some(
+                            codeg_extension::install::StopIntent::Disable { .. }
+                                | codeg_extension::install::StopIntent::Uninstall { .. }
+                        )
+                    )
+            })
+            .map(|(id, record)| {
+                (
+                    codeg_extension::InstanceId::installed(id.clone()),
+                    PlannedStart {
+                        granted: record.grants.capabilities.clone(),
+                        // The grant set lists the revision's declarations.
+                        joins_sessions: !record.grants.mcp.is_empty()
+                            || !record.grants.tools.is_empty(),
+                    },
+                )
+            })
+            .collect();
+        let plan = Arc::new(plan);
+        self.booting.send_if_modified(|boot| match boot {
+            Boot::Running(known) => {
+                *known = Some(plan);
+                true
+            }
+            Boot::Done => false,
+        });
+    }
+
     /// Revokes every activation with `reason` within [`SHUTDOWN_BUDGET`] and
     /// ends the background tasks of the current run. Called with
     /// `transition` held. A no-op when nothing runs.
@@ -930,7 +1047,7 @@ impl ExtensionHost {
             (state.run.take(), std::mem::take(&mut state.tasks))
         };
         // The switch is off or Codeg is closing: nothing starts.
-        self.booting.send_replace(false);
+        self.booting.send_replace(Boot::Done);
         let Some(run) = run else {
             return;
         };
@@ -1002,11 +1119,11 @@ impl ExtensionHost {
 
 /// Clears the host's `booting` flag when dropped: the run's startup
 /// sequence ended (or its future was dropped).
-struct BootEnd<'a>(&'a watch::Sender<bool>);
+struct BootEnd<'a>(&'a watch::Sender<Boot>);
 
 impl Drop for BootEnd<'_> {
     fn drop(&mut self) {
-        self.0.send_replace(false);
+        self.0.send_replace(Boot::Done);
     }
 }
 
@@ -1067,7 +1184,7 @@ fn build_installer(
 /// experimental switch: the hook stays installed for the process once a run
 /// started, so with "Experimental: Extensions" switched off later the
 /// scheduler's looks ask no registry about self-installed extensions. (The
-/// official installs are still asked about with SRN, and guarded, as before.)
+/// official installs are still asked about with SRN, as before.)
 struct SwitchedExtensionUpdates {
     inner: Arc<dyn crate::harness::updates::ExtensionUpdates>,
     switch: ExtensionsSwitch,

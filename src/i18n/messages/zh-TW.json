@@ -6739,6 +6739,7 @@
     "detailInfo": "詳情",
     "detailBranch": "分支",
     "detailSource": "來源",
+    "detailExtSourceBy": "由擴充 {extension} 建立",
     "detailMergeCommit": "合併提交",
     "detailChanges": "變更",
     "detailScheduled": "預計開始",
@@ -7890,7 +7891,8 @@
         "mcp": "MCP",
         "prompt": "提示詞",
         "assistant": "助手",
-        "plugin": "外掛"
+        "plugin": "外掛",
+        "extension": "擴充"
       },
       "kind": {
         "skill": "技能",
@@ -13805,12 +13807,19 @@
         "description": "它的頁面在 {seconds} 秒內沒有開啟與 Codeg 的連線。不使用這個連線的面板可以忽略此提示。",
         "proxyHint": "如果 Codeg 前面有認證代理（例如 Cloudflare Access），代理可能擋下了面板的檔案。請讓代理對 {path} 的 GET 請求免登入放行：每個請求都帶著自己的短期存取權杖，回應也是沙箱化的。",
         "dismiss": "關閉提示"
+      },
+      "openUrl": {
+        "title": "開啟這個連結？",
+        "description": "{name} 想在 Codeg 之外開啟這個位址：",
+        "always": "總是允許開啟 {origin}",
+        "open": "開啟",
+        "cancel": "取消",
+        "rememberFailed": "沒能記住這個網站，下次還會詢問"
       }
     },
     "U1": {
       "common": {
         "cancel": "取消",
-        "close": "關閉",
         "done": "完成",
         "loading": "正在讀取…"
       },
@@ -13846,22 +13855,21 @@
       },
       "row": {
         "version": "v{version}",
-        "dev": "dev",
-        "approved": "已核准",
         "updateTo": "可更新到 {version}",
-        "updateAvailable": "有更新"
+        "updateAvailable": "有更新",
+        "devLink": "本機開發"
       },
       "rowActions": {
         "confirmDev": "去確認",
-        "repair": "去修復",
+        "repair": "去設定",
         "restart": "重新啟動",
         "reinstall": "重新安裝",
         "update": "更新"
       },
       "source": {
         "official": "官方擴充中心",
-        "approved": "維護者已核准此修訂",
-        "notApproved": "未獲核准",
+        "approved": "已通過官方審核",
+        "notApproved": "官方已撤回核准",
         "notReviewed": "未經官方審核",
         "npm": "來自 npm",
         "github": "來自 GitHub",
@@ -13871,31 +13879,36 @@
         "dev": "本機開發",
         "other": "來自 {kind}"
       },
+      "srnStatus": {
+        "label": "官方狀態",
+        "notChecked": "尚未檢查",
+        "ok": "正常",
+        "itemUnavailable": "官方已下架",
+        "revisionWithdrawn": "官方已撤回此修訂",
+        "approvalWithdrawn": "官方已撤回核准",
+        "consentMismatch": "權限與官方登記的不一致",
+        "advisory": "官方建議停用此修訂（公告 {id}）",
+        "shownOnly": "僅作提示：Codeg 不會因此停用它"
+      },
       "status": {
         "pendingCleanup": "正在清理…",
         "switching": "正在切換…",
         "switchingTo": "正在更新到 {version}…",
         "stopping": "正在停止…",
-        "suspended": {
-          "itemUnavailable": "官方已下架",
-          "revisionWithdrawn": "官方已撤回此修訂",
-          "approvalWithdrawn": "官方已撤回核准",
-          "advisory": "官方已暫停此修訂（公告 {id}）",
-          "other": "官方已暫停此修訂"
-        },
-        "tampered": "檔案被改動，請重新安裝",
         "needsNewerCodeg": "需要 Codeg {required}",
         "unsupportedPlatform": "不支援這個平台",
         "pausedForDevLink": "已暫停 · 本機開發連結中",
         "disabled": "已停用",
-        "settingsNeedRepair": "設定需要修復",
+        "settingsNeedRepair": "填寫設定後即可使用",
         "needsNode": "需要 Node.js {required}",
         "needsNodeFound": "需要 Node.js {required}（找到的是 {found}）",
         "errored": "出錯：{message}",
-        "unknown": "未知狀態"
+        "unknown": "未知狀態",
+        "on": "已啟用"
       },
       "runtime": {
         "notRunning": "未執行",
+        "idle": "待命，用到時啟動",
         "starting": "正在啟動…",
         "running": "執行中",
         "restarting": "正在重新啟動（第 {attempt} 次）",
@@ -13984,10 +13997,6 @@
         "none": "權限沒變，程式碼更新了。"
       },
       "actions": {
-        "enabled": "已啟用",
-        "disabled": "已停用",
-        "settings": "設定",
-        "logs": "日誌",
         "more": "更多",
         "restart": "重新啟動",
         "checkUpdates": "檢查更新",
@@ -14001,34 +14010,26 @@
         "enableFailed": "啟用擴充失敗",
         "disableFailed": "停用擴充失敗",
         "restartFailed": "重新啟動擴充失敗",
-        "replaceMismatch": "這個來源裡是 {found}，不是 {expected}，沒有做任何變更。"
+        "replaceMismatch": "這個來源裡是 {found}，不是 {expected}，沒有做任何變更。",
+        "disable": "停用",
+        "enable": "啟用",
+        "manage": "管理",
+        "reinstall": "重新安裝…"
       },
       "detail": {
         "back": "擴充",
         "loadFailed": "讀取這個擴充失敗。",
         "source": "來源",
-        "from": "來自",
-        "srnItem": "條目 {ref} · 修訂號 {revision}",
         "integrity": {
-          "label": "狀態",
-          "intact": "與安裝時一致",
-          "tampered": "檔案被改動，請重新安裝",
-          "notChecked": "未檢查：本機開發的資料夾隨時在變",
           "treeHash": "樹雜湊 {hash}"
         },
         "updates": {
-          "label": "更新",
           "checking": "正在檢查…",
           "failed": "檢查失敗：{message}",
           "never": "還沒檢查過",
-          "upToDate": "已是最新版本",
-          "available": "有更新",
-          "availableVersion": "可更新到 {version}",
           "pinned": "寫的是確切版本，不提示更新",
           "notChecked": "這種來源不檢查更新",
-          "unknown": "未知結果",
-          "checkedAt": "{time}檢查過",
-          "checkNow": "立即檢查"
+          "checkedAt": "{time}檢查過"
         },
         "grants": "它能做什麼",
         "grantsHint": "安裝時你同意過的範圍",
@@ -14052,14 +14053,24 @@
           "terminalTheme": "終端機配色「{title}」",
           "quickMessage": "快捷訊息「{title}」",
           "automation": "自動化範本「{title}」",
-          "settings": "設定 {count} 項"
+          "settings": "設定 {count} 項",
+          "darkOnly": "僅深色模式",
+          "lightOnly": "僅淺色模式",
+          "hint": "它在介面上加了什麼"
         },
-        "more": "其他",
-        "settingsLabel": "設定",
-        "settingsSummary": "{count} 項{secrets, plural, =0 {} other {，其中 # 個金鑰}}",
-        "noSettings": "沒有設定項",
         "data": "資料",
-        "installedAt": "安裝於"
+        "installedAt": "安裝於",
+        "review": "審核",
+        "allowedSites": {
+          "label": "已允許的網站",
+          "hint": "它的面板開啟這些網站的連結時不再詢問。",
+          "remove": "不再允許 {origin}",
+          "removeFailed": "沒能移除這個網站"
+        },
+        "channel": "管道",
+        "reviewed": "官方已審核",
+        "noReadme": "這個擴充沒有附說明。",
+        "info": "版本與來源"
       },
       "install": {
         "title": "安裝擴充",
@@ -14118,7 +14129,7 @@
           "title": "來源",
           "from": "現在",
           "to": "換成",
-          "keeps": "資料目錄、設定和設定裡的金鑰都保留。保留的設定先依新版本的 schema 校驗，通不過又無法遷移時，擴充停在「設定需要修復」。"
+          "keeps": "資料目錄、設定和設定裡的金鑰都保留。保留的設定先依新版本的 schema 校驗，通不過又無法遷移時，擴充會等你重新填寫設定後再啟用。"
         },
         "versionChange": "版本 {from} → {to}",
         "agreeAgain": "需要你重新同意：權限或程式碼有變化。不同意就保持現在的版本。",
@@ -14141,7 +14152,8 @@
         },
         "installed": "已安裝 {title}",
         "updated": "{title} 已更新到 {version}",
-        "settingsNeedRepair": "{title} 的設定需要修復，修好後才會啟用"
+        "settingsNeedRepair": "已安裝 {title}，填寫設定後即可使用",
+        "updatedNeedsSettings": "{title} 已更新到 {version}，補全設定後即可繼續使用"
       },
       "uninstall": {
         "title": "解除安裝 {title}？",
@@ -14153,13 +14165,13 @@
         "done": "已解除安裝 {title}"
       },
       "settings": {
-        "title": "{title} · 設定",
         "autoAnswer": "自動回應權限",
         "autoAnswerHint": "允許這個擴充替你回應智慧體的權限請求（鉤子和 permissions/respond 都算）。關掉後它的決定一律不生效，請求照常交給你。由 Codeg 提供。",
-        "autoAnswerFailed": "變更自動回應權限失敗"
+        "autoAnswerFailed": "變更自動回應權限失敗",
+        "noOtherSettings": "沒有其他設定項。",
+        "fromCodeg": "由 Codeg 提供"
       },
       "logs": {
-        "title": "日誌 · {title}",
         "runtimeWithPid": "{runtime} · pid {pid}",
         "filter": "篩選",
         "all": "全部",
@@ -14244,7 +14256,6 @@
         "pausedNote": "已安裝的那份暫停到解除連結為止。",
         "failed": "沒有載入資料夾。",
         "consentRequired": "權限變了，確認後才會再執行",
-        "watching": "監看中",
         "unlinked": "已解除連結",
         "unlinkedResumes": "已解除連結。如果裝過這個擴充，已安裝的那份恢復執行。",
         "unlinkFailed": "解除連結失敗"
@@ -14265,7 +14276,72 @@
         "switchOff": "在 設定 › 一般 裡開啟「實驗性：擴充」後才能安裝擴充。",
         "catalogOff": "這個 Codeg 上只關閉了官方擴充中心。索引、npm、GitHub、連結或本機目錄裡的擴充仍可安裝。",
         "searchLabel": "在這個索引裡搜尋",
-        "searchPlaceholder": "搜尋這個索引裡的擴充"
+        "searchPlaceholder": "搜尋這個索引裡的擴充",
+        "manage": "管理"
+      },
+      "channel": {
+        "official": "Codeg 官方擴充中心",
+        "npm": "npm",
+        "github": "GitHub",
+        "directory": "本機資料夾",
+        "archive": "下載連結",
+        "index": "擴充索引「{name}」",
+        "dev": "開發資料夾（連結）"
+      },
+      "badge": {
+        "needsConsent": "待確認",
+        "on": "已啟用",
+        "running": "執行中",
+        "idle": "待命",
+        "starting": "啟動中",
+        "restarting": "重新啟動中",
+        "stopping": "停止中",
+        "errored": "出錯",
+        "needsNode": "需要 Node.js",
+        "unknown": "未知",
+        "disabled": "已停用",
+        "needsSettings": "待設定",
+        "needsNewerCodeg": "需更新 Codeg",
+        "unsupported": "不支援",
+        "paused": "已暫停",
+        "cleaning": "清理中",
+        "updating": "更新中"
+      },
+      "version": {
+        "title": "版本",
+        "devHint": "資料夾裡的版本，改動儲存後自動重新載入",
+        "devNoCheck": "不檢查更新",
+        "updating": "正在更新",
+        "available": "有更新",
+        "latest": "已是最新",
+        "pinned": "固定版本",
+        "current": "目前",
+        "next": "新版本",
+        "newer": "較新的版本",
+        "installedOn": "{date}安裝",
+        "updateHint": "更新前會先列出權限有沒有變化。",
+        "updateTo": "更新到 v{version}…",
+        "update": "更新…",
+        "revision": "第 {revision} 次發布"
+      },
+      "strip": {
+        "resident": "常駐程序",
+        "onDemand": "按需啟動",
+        "pid": "pid {pid}",
+        "watching": "資料夾改動後自動重新載入",
+        "idleHint": "用到時啟動，閒置後自動結束",
+        "noCode": "不執行程式碼",
+        "disabledHint": "面板、側欄入口、工具和鉤子都已撤下；設定和資料保留",
+        "disabledNoCodeHint": "它加入的內容已撤下，重新啟用即可恢復",
+        "needsSettings": "還差設定才能用",
+        "needsSettingsHint": "填好必填設定並儲存後自動啟動",
+        "fill": "去填寫"
+      },
+      "tabs": {
+        "about": "說明",
+        "settings": "設定",
+        "grants": "權限與貢獻",
+        "logs": "日誌"
       }
     },
     "U3": {
@@ -14300,8 +14376,8 @@
       "retry": "重試",
       "noSettings": "這個擴充沒有設定項。",
       "repair": {
-        "title": "設定需要修復",
-        "hint": "改好下面的欄位並儲存。設定符合要求後擴充會重新啟用。"
+        "title": "完成設定",
+        "hint": "填好下面的欄位並儲存，設定完整後擴充就會啟用。"
       },
       "issueAt": "{key}：{message}",
       "changed": "開啟表單後設定有變化。表單已換成目前的設定，請核對後再儲存。",
@@ -14313,7 +14389,8 @@
       "actions": {
         "save": "儲存",
         "reset": "還原預設",
-        "cancel": "取消"
+        "cancel": "取消",
+        "close": "關閉"
       },
       "range": {
         "between": "{min}–{max}",
@@ -14385,7 +14462,9 @@
         "noComposer": "沒有可填寫的輸入框",
         "copied": "已複製",
         "copyFailed": "複製失敗",
-        "unsupportedUrl": "無法開啟這個連結"
+        "unsupportedUrl": "無法開啟這個連結",
+        "launchTooLarge": "面板的啟動資料太大（最多 4 KB）",
+        "launchFailed": "無法在這裡開啟那個面板"
       },
       "confirm": {
         "confirm": "確認",
@@ -14400,7 +14479,13 @@
         "sectionDescription": "終端機裡文字和背景使用的顏色。擴充可以加入配色。",
         "label": "終端機配色",
         "follow": "跟隨介面主題"
-      }
+      },
+      "darkOnly": "僅深色",
+      "lightOnly": "僅淺色",
+      "darkOnlyHint": "「{title}」只有深色樣式，淺色模式下使用 Codeg 預設配色。",
+      "lightOnlyHint": "「{title}」只有淺色樣式，深色模式下使用 Codeg 預設配色。",
+      "switchToDark": "切換到深色模式",
+      "switchToLight": "切換到淺色模式"
     },
     "X3": {
       "sentBy": "由擴充 {name} 傳送",

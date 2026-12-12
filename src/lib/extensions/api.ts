@@ -136,6 +136,12 @@ export async function getContributions(): Promise<ContributionSnapshot> {
   return getTransport().call<ContributionSnapshot>("extensions_contributions")
 }
 
+/** The language this window shows (`zh-CN`): what extensions are told when
+ *  the language follows the system, which only the interface can resolve. */
+export async function setExtensionsShownLocale(locale: string): Promise<void> {
+  await getTransport().call<null>("extensions_set_shown_locale", { locale })
+}
+
 /** 2. The buffered deltas after `after` in `generation`; `complete: false`
  *  means refetch the snapshot. */
 export async function getContributionDeltas(
@@ -343,19 +349,21 @@ export async function checkExtensionUpdates(
 /**
  * 19. Log lines after `after` (`0` = the oldest kept). With `waitMs` (at
  * most {@link MAX_LOG_WAIT_MS}) the backend holds the answer until a line
- * arrives: "follow" is this in a loop.
+ * arrives: "follow" is this in a loop. `signal` cancels the read (in a
+ * browser, the request is aborted and its connection freed).
  */
 export async function getExtensionLogs(
   instance: InstanceId,
   after: number,
-  waitMs?: number | null
+  waitMs?: number | null,
+  signal?: AbortSignal
 ): Promise<LogsResponse> {
   const wait =
     waitMs == null ? null : Math.max(0, Math.min(waitMs, MAX_LOG_WAIT_MS))
   return getTransport().call<LogsResponse>(
     "extensions_logs",
     { instance, after, waitMs: wait },
-    wait == null ? undefined : { timeoutMs: wait + 15_000 }
+    { timeoutMs: wait == null ? undefined : wait + 15_000, signal }
   )
 }
 
@@ -415,6 +423,30 @@ export async function setAutoAnswerPermissions(
   await getTransport().call<null>("extensions_set_auto_answer_permissions", {
     instance,
     enabled,
+  })
+}
+
+/** The web sites `instance`'s iframe panels may open with `ui/openUrl`
+ *  without asking (sorted). */
+export async function getOpenUrlOrigins(
+  instance: InstanceId
+): Promise<string[]> {
+  return getTransport().call<string[]>("extensions_open_url_origins", {
+    instance,
+  })
+}
+
+/** Always allow (`allowed`) one web site (`https://host[:port]`) for
+ *  `ui/openUrl`, or stop allowing it; answers the new list. */
+export async function setOpenUrlOrigin(
+  instance: InstanceId,
+  origin: string,
+  allowed: boolean
+): Promise<string[]> {
+  return getTransport().call<string[]>("extensions_set_open_url_origin", {
+    instance,
+    origin,
+    allowed,
   })
 }
 

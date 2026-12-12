@@ -25,8 +25,8 @@ import type {
   LogLevel,
   LogsResponse,
 } from "@/lib/extensions/types.gen"
-import { ExtensionLogsDialog } from "./logs-dialog"
-import { m, Providers } from "./test-fixtures"
+import { ExtensionLogsPanel } from "./logs-panel"
+import { fill, m, Providers } from "./test-fixtures"
 
 let backend: MockTransport
 
@@ -69,16 +69,14 @@ afterEach(() => {
 })
 
 function renderLogs() {
-  const onClose = vi.fn()
-  const view = render(
+  return render(
     <Providers>
-      <ExtensionLogsDialog instance="acme.guard" onClose={onClose} />
+      <ExtensionLogsPanel instance="acme.guard" />
     </Providers>
   )
-  return { onClose, ...view }
 }
 
-describe("harness logs dialog", () => {
+describe("harness logs panel", () => {
   it("shows the log lines and filters warnings and errors", async () => {
     backend.answerOnce(
       "extensions_logs",
@@ -96,6 +94,15 @@ describe("harness logs dialog", () => {
     expect(await screen.findByText(/activated/)).toBeInTheDocument()
     expect(screen.getByText(/storage\/set took 812 ms/)).toBeInTheDocument()
     expect(screen.getByText(/hook failed/)).toBeInTheDocument()
+    // What the process is doing heads the panel.
+    expect(
+      screen.getByText(
+        fill(m.logs.runtimeWithPid, {
+          runtime: m.runtime.running,
+          pid: "48211",
+        })
+      )
+    ).toBeInTheDocument()
 
     await user.click(screen.getByRole("radio", { name: m.logs.warnings }))
     expect(screen.queryByText(/activated/)).toBeNull()
@@ -110,7 +117,7 @@ describe("harness logs dialog", () => {
     expect(screen.getByText(/activated/)).toBeInTheDocument()
   })
 
-  it("follows new lines with a waiting read and stops when closed", async () => {
+  it("follows new lines with a waiting read and stops when the tab closes", async () => {
     backend.answerOnce("extensions_logs", answer([line(1, "info", "first")]))
     const second = backend.defer("extensions_logs")
     const third = backend.defer("extensions_logs")
@@ -147,6 +154,56 @@ describe("harness logs dialog", () => {
       await Promise.resolve()
     })
     expect(calls()).toHaveLength(3)
+  })
+
+  it("cancels the read in flight when the tab closes", async () => {
+    backend.answerOnce("extensions_logs", answer([line(1, "info", "first")]))
+    const waiting = backend.defer("extensions_logs")
+    const { unmount } = renderLogs()
+
+    await waitFor(() => expect(waiting.called).toBe(true))
+    const signal = waiting.call?.options?.signal
+    expect(signal?.aborted).toBe(false)
+    // In a browser this aborts the request and frees its connection.
+    unmount()
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it("keeps following after a failed read, trying again after a pause", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      backend.answerOnce("extensions_logs", answer([line(1, "info", "first")]))
+      const failed = backend.defer("extensions_logs")
+      const retried = backend.defer("extensions_logs")
+      // The read after it stays open for the rest of the test.
+      backend.defer("extensions_logs")
+      const { unmount } = renderLogs()
+      await waitFor(() => expect(failed.called).toBe(true))
+
+      await act(async () => {
+        failed.reject("backend restarting")
+      })
+      expect(await screen.findByText("backend restarting")).toBeInTheDocument()
+      expect(retried.called).toBe(false)
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000)
+      })
+      await waitFor(() => expect(retried.called).toBe(true))
+      expect(retried.call?.args).toMatchObject({
+        after: 2,
+        waitMs: MAX_LOG_WAIT_MS,
+      })
+      await act(async () => {
+        retried.resolve(answer([line(2, "info", "second")]))
+      })
+      expect(await screen.findByText(/second/)).toBeInTheDocument()
+      // Answered again: the failure is no longer shown.
+      expect(screen.queryByText("backend restarting")).toBeNull()
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("says when lines were dropped", async () => {

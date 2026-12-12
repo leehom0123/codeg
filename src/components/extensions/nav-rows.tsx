@@ -47,7 +47,11 @@ import { cn } from "@/lib/utils"
 import { selectNavEntries, useExtensionsStore } from "@/stores/extensions-store"
 
 import { ExtensionIcon } from "./extension-icon"
-import { useEnabledExtensions, useExtensionName } from "./use-extension-ui"
+import {
+  nameHint,
+  useEnabledExtensions,
+  useExtensionName,
+} from "./use-extension-ui"
 
 /** One row, ready to render. */
 export interface ExtensionNavRow {
@@ -56,8 +60,8 @@ export interface ExtensionNavRow {
   instance: InstanceId
   /** The panel title in the current language. */
   title: string
-  /** The extension name in the current language; `null` when it equals the
-   *  title (then it is not shown). */
+  /** The extension name in the current language; `null` when the title
+   *  already says it (`nameHint`; then it is not shown). */
   hint: string | null
   /** For `<ExtensionIcon>`. */
   extension: ExtensionContributions
@@ -70,13 +74,15 @@ const NO_ROWS: readonly ExtensionNavRow[] = []
 
 /** The rows, in order. Empty while the switch is off. */
 export function useExtensionNavRows(): readonly ExtensionNavRow[] {
-  // One store read, gated on the switch (see `useEnabledExtensions`).
+  // Gated on the switch (see `useEnabledExtensions`); the badges as they
+  // are now come from `navBadges`, which only badge pushes move.
   const extensions = useEnabledExtensions()
+  const navBadges = useExtensionsStore((state) => state.navBadges)
   const text = useExtensionText()
   const nameOf = useExtensionName()
   return useMemo(() => {
     if (!extensions) return NO_ROWS
-    const entries = selectNavEntries(extensions)
+    const entries = selectNavEntries(extensions, navBadges)
     if (entries.length === 0) return NO_ROWS
     return entries.map(({ extension, view, badge }): ExtensionNavRow => {
       const title = text(view.panel.title).trim() || view.panel.id
@@ -85,7 +91,7 @@ export function useExtensionNavRows(): readonly ExtensionNavRow[] {
         key: view.key,
         instance: extension.instance,
         title,
-        hint: name === title ? null : name,
+        hint: nameHint(name, title),
         extension,
         icon: view.panel.icon ?? null,
         badge:
@@ -94,7 +100,7 @@ export function useExtensionNavRows(): readonly ExtensionNavRow[] {
             : null,
       }
     })
-  }, [extensions, text, nameOf])
+  }, [extensions, navBadges, text, nameOf])
 }
 
 /**
@@ -188,13 +194,14 @@ export interface ExtensionNavBadgeProps {
   className?: string
 }
 
-/** The sidebar's count chip, without its tint. */
-const BADGE_CLASS =
+/** The sidebar's count chip, without its tint (the page header actions'
+ *  badge uses it too). */
+export const NAV_BADGE_CLASS =
   "inline-flex h-[0.9375rem] min-w-[0.9375rem] shrink-0 items-center justify-center rounded-full px-1 font-mono text-[0.625rem] font-medium leading-none"
 
 /** `attention`: the To-dos count's primary tint; `error`: the Automations
  *  failures' red. */
-const BADGE_TONE_CLASS: Record<NavBadgeTone, string> = {
+export const NAV_BADGE_TONE_CLASS: Record<NavBadgeTone, string> = {
   attention: "bg-primary/10 text-primary",
   error: "bg-destructive/15 text-destructive",
 }
@@ -222,7 +229,7 @@ function NavBadgeChip({ count, tone, className }: ExtensionNavBadgeProps) {
     <span
       title={label}
       data-tone={tone}
-      className={cn(BADGE_CLASS, BADGE_TONE_CLASS[tone], className)}
+      className={cn(NAV_BADGE_CLASS, NAV_BADGE_TONE_CLASS[tone], className)}
     >
       <span aria-hidden="true">{count}</span>
       <span className="sr-only">{label}</span>

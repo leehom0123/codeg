@@ -19,14 +19,15 @@ use codeg_extension::contrib::{
 use codeg_extension::error::ExtErrorCode;
 use codeg_extension::events::ExtensionEvent;
 use codeg_extension::frame::{
-    FrameBootstrap, FrameContext, FrameReadyParams, FrameRequestParams, FrameResizeParams,
-    FrameRevokedParams, FrameWindowMessage,
+    window_method, FrameActionParams, FrameBootstrap, FrameContext, FrameReadyParams,
+    FrameRequestParams, FrameResizeParams, FrameRevokedParams, FrameWindowMessage, OpenUrlParams,
+    OpenUrlResult, SetPageActionParams,
 };
 use codeg_extension::hooks::{HookPayload, PromptBeforeOutput};
 use codeg_extension::protocol::{
     CancelParams, CommandInvokeParams, ContribRequestParams, HookOutput, InitializeParams,
-    InitializeResult, Message, PanelRequestParams, SettingsMigrateParams, SettingsMigrateResult,
-    ToolCallParams,
+    InitializeResult, LocaleChangedParams, Message, PanelRequestParams, SettingsMigrateParams,
+    SettingsMigrateResult, ToolCallParams,
 };
 use codeg_extension::runtime::RunMode;
 use serde::de::DeserializeOwned;
@@ -100,6 +101,7 @@ const ALL_SAMPLES: &[&str] = &[
     "contrib-open-panel.json",
     "contrib-snapshot.json",
     "contrib-notify.json",
+    "frame-action.json",
     "frame-bootstrap.json",
     "frame-context.json",
     "frame-hello.json",
@@ -110,6 +112,9 @@ const ALL_SAMPLES: &[&str] = &[
     "frame-request.json",
     "frame-resize.json",
     "frame-revoked.json",
+    "frame-window-call-result.json",
+    "frame-window-call-set-page-action.json",
+    "frame-window-call.json",
     "protocol-cancel.json",
     "protocol-command-invoke.json",
     "protocol-contrib-request.json",
@@ -124,6 +129,7 @@ const ALL_SAMPLES: &[&str] = &[
     "protocol-initialize-result.json",
     "protocol-initialize.json",
     "protocol-initialized.json",
+    "protocol-locale-changed.json",
     "protocol-log.json",
     "protocol-nav-badge.json",
     "protocol-panel-post.json",
@@ -228,6 +234,11 @@ fn samples_protocol_host_to_extension() {
         "protocol-settings-changed.json",
         &params("protocol-settings-changed.json", "settings/changed"),
     );
+    let locale: LocaleChangedParams = round_trip(
+        "protocol-locale-changed.json",
+        &params("protocol-locale-changed.json", "locale/changed"),
+    );
+    assert_eq!(locale.locale, "zh-CN");
     let _: CommandInvokeParams = round_trip(
         "protocol-command-invoke.json",
         &params("protocol-command-invoke.json", "command/invoke"),
@@ -305,14 +316,57 @@ fn samples_frame_bridge() {
         "frame-ready.json",
         &params("frame-ready.json", "frame/ready"),
     );
+    assert_eq!(ready.api, codeg_extension::api::ApiVersion::CURRENT);
     for method in &ready.methods {
+        // The window methods are answered by the window, not the gateway.
+        if window_method(method).is_some() {
+            continue;
+        }
         let spec = codeg_extension::api::method_spec(method).expect("a host method");
         assert!(spec.allows_surface(CallSurface::Frame), "{method}");
     }
-    let _: FrameContext = round_trip(
+    assert!(ready.methods.iter().any(|method| method == "ui/openUrl"));
+    assert!(ready
+        .methods
+        .iter()
+        .any(|method| method == "ui/setPageAction"));
+    assert_eq!(ready.context.theme.zoom, Some(110));
+    let font = ready.context.theme.font.as_ref().expect("a font");
+    assert_eq!(font.family, "Inter Variable");
+    assert!(font.data.starts_with("data:font/woff2;base64,"));
+    let context: FrameContext = round_trip(
         "frame-context.json",
         &params("frame-context.json", "frame/context"),
     );
+    assert!(context.launch.is_some());
+    let open: OpenUrlParams = round_trip(
+        "frame-window-call.json",
+        &params("frame-window-call.json", "ui/openUrl"),
+    );
+    assert!(open.url.starts_with("https://"));
+    assert!(codeg_extension::api::method_spec("ui/openUrl").is_none());
+    let opened: OpenUrlResult = round_trip(
+        "frame-window-call-result.json",
+        &result("frame-window-call-result.json"),
+    );
+    assert!(opened.opened);
+    // API 1.3: page header actions.
+    let set: SetPageActionParams = round_trip(
+        "frame-window-call-set-page-action.json",
+        &params("frame-window-call-set-page-action.json", "ui/setPageAction"),
+    );
+    assert_eq!(set.badge, Some(Some(3)));
+    assert_eq!(set.disabled, None);
+    assert_eq!(set.busy, Some(true));
+    assert_eq!(
+        window_method("ui/setPageAction").map(|spec| spec.since),
+        Some(3)
+    );
+    let action: FrameActionParams = round_trip(
+        "frame-action.json",
+        &params("frame-action.json", "frame/action"),
+    );
+    assert_eq!(action.id, "refresh");
     let _: FrameRequestParams = round_trip(
         "frame-request.json",
         &params("frame-request.json", "frame/request"),

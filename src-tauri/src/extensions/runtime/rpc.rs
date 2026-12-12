@@ -42,7 +42,9 @@
 //!   calls hold one of a separate, larger set of slots, and running out of
 //!   those means the extension stopped reading its stdin while still
 //!   calling: the connection is closed. `$/cancelRequest` and the lifecycle
-//!   frames need no slot, so they are never refused.
+//!   frames need no slot, so they are never refused; neither does
+//!   `locale/changed`, of which at most one waits (a later change replaces
+//!   its language).
 //! - **Revocation**: the gate cancels every in-flight item of the activation.
 //!   Requests not yet started are dropped and settled `unavailable`; for one
 //!   already started a `$/cancelRequest` is queued on the same FIFO, so it
@@ -52,8 +54,14 @@
 //!   yet written happen under one lock; from then on callers' requests and
 //!   notifications are refused, and only the transport's own `shutdown`,
 //!   `exit`, `$/cancelRequest` and answers are written.
-//! - **In a hook**: while a `hook/run` request this connection wrote is
-//!   unanswered, inbound calls carry `CallContext::in_hook = true` (plan §6.3).
+//! - **In a hook** (plan §6.3): an inbound call carries
+//!   `CallContext::in_hook = true` when it is made while handling a hook. A
+//!   process that announced `hookScopedCalls` in its `initialize` answer
+//!   (SDK ≥ 1.4) tags such calls with the `hook/run`'s id (`hookRun`), and
+//!   only a call naming a `hook/run` this connection wrote and is still
+//!   unanswered counts: a call from an event handler running meanwhile does
+//!   not. For any other process every inbound call counts while any
+//!   `hook/run` written to it is unanswered.
 //! - **Timeouts and cancellation** of host → extension requests: on either,
 //!   `$/cancelRequest` is queued and the caller gets `timeout` or
 //!   `unavailable`. The caller's token is the request's own token from the
@@ -88,7 +96,7 @@
 //! `CallContext::cancel`. An idle connection therefore registers nothing.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -100,7 +108,7 @@ use codeg_extension::ids::ActivationRef;
 use codeg_extension::protocol::{
     encode_line_with_limit, CancelParams, FrameError, JsonRpcVersion, LineDecoder, Message,
     Notification, Request, RequestId, Response, CANCEL_REQUEST, EXIT, HOOK_RUN, INITIALIZE,
-    INITIALIZED, SETTINGS_MIGRATE, SHUTDOWN,
+    INITIALIZED, LOCALE_CHANGED, SETTINGS_MIGRATE, SHUTDOWN,
 };
 use codeg_extension::runtime::{
     CallCompleter, CallContext, CallSurface, InboundDispatcher, PendingCall, RequestOptions,
@@ -210,13 +218,14 @@ pub struct RpcDeps {
 
 /// One frame on its way to stdin.
 struct Frame {
-    /// The encoded line, `\n` included (empty for [`FrameKind::Finish`]).
+    /// The encoded line, `\n` included (empty for [`FrameKind::Finish`] and
+    /// [`FrameKind::Locale`]).
     bytes: Vec<u8>,
     kind: FrameKind,
     /// The queue slot the frame holds until the writer takes it: an outbound
     /// slot for what callers queue, a response slot for an answer to the
-    /// extension; `None` for `$/cancelRequest` and the lifecycle frames,
-    /// which must never be refused.
+    /// extension; `None` for `$/cancelRequest`, the lifecycle frames and
+    /// the `locale/changed` marker, which must never be refused.
     slot: Option<OwnedSemaphorePermit>,
 }
 
@@ -238,6 +247,10 @@ enum FrameKind {
     /// `initialized`: once written, the handshake is complete and calls
     /// from the extension are let through.
     Initialized,
+    /// Where `locale/changed` goes: the writer sends the language waiting in
+    /// [`Shared::pending_locale`] when it reaches the marker, so a process
+    /// that stops reading holds at most one language change, the latest.
+    Locale,
     /// Everything queued before has been written: close stdin, then the
     /// connection (draining).
     Finish { reason: String },
@@ -320,7 +333,8 @@ struct Shared {
     /// The single FIFO the writer drains. Unbounded as a channel, bounded by
     /// the slots: callers' frames by `outbound_slots`, answers by
     /// `response_slots`, `$/cancelRequest` by the pending requests (one
-    /// each), the lifecycle frames by the handshake and draining (a few).
+    /// each), the lifecycle frames by the handshake and draining (a few),
+    /// the `locale/changed` marker by [`Shared::pending_locale`] (one).
     frames: mpsc::UnboundedSender<Frame>,
     /// Bounds the frames callers queue (`max_queued_outbound`).
     outbound_slots: Arc<Semaphore>,
@@ -331,12 +345,19 @@ struct Shared {
     inbound_slots: Arc<Semaphore>,
     /// Inbound calls served or waiting for a slot.
     inbound_count: AtomicUsize,
+    /// The process tags calls made while handling a hook (`hookScopedCalls`
+    /// in its `initialize` answer); set before `initialized`, so before any
+    /// inbound call is let through.
+    hook_scoped_calls: AtomicBool,
     next_id: AtomicI64,
     state: Mutex<State>,
     /// Fired once the connection is closed.
     closed: CancellationToken,
     /// Fired once the writer has written `initialized`.
     ready: CancellationToken,
+    /// The language for the queued [`FrameKind::Locale`] marker; `Some`
+    /// exactly while one is queued. A later change replaces it in place.
+    pending_locale: Mutex<Option<String>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -454,7 +475,10 @@ impl Shared {
 
     /// Whether a notification for `method` is written only while the
     /// activation is current: every one but the lifecycle notifications, and
-    /// none on a migration run.
+    /// none on a migration run. (`locale/changed` is queued ungated by
+    /// [`RpcConnection::tell_locale`]: it tells the process nothing about the
+    /// user's work, and goes out right after the handshake, before a starting
+    /// activation is published.)
     fn is_gated_notification(&self, method: &str) -> bool {
         self.mode == RunMode::Normal
             && method != INITIALIZED
@@ -534,6 +558,7 @@ impl Shared {
             id: id.clone(),
             method: method.to_owned(),
             params: params_member(params),
+            hook_run: None,
         });
         let bytes = self.encode(&message)?;
         let gated = self.is_gated(method);
@@ -655,11 +680,28 @@ impl Shared {
     }
 
     /// Whether a `hook/run` this connection wrote is unanswered.
-    fn in_hook(&self) -> bool {
+    fn hook_outstanding(&self) -> bool {
         self.lock()
             .pending
             .values()
             .any(|entry| entry.written && entry.method == HOOK_RUN)
+    }
+
+    /// Whether an inbound call tagged `hook_run` (its `hookRun` member) is
+    /// made while handling a hook: for a process that tags its calls, when
+    /// the tag names a `hook/run` this connection wrote and is unanswered;
+    /// for any other, when any such `hook/run` is.
+    fn in_hook(&self, hook_run: Option<&RequestId>) -> bool {
+        if !self.hook_scoped_calls.load(Ordering::Acquire) {
+            return self.hook_outstanding();
+        }
+        let Some(id) = hook_run else {
+            return false;
+        };
+        self.lock()
+            .pending
+            .get(id)
+            .is_some_and(|entry| entry.written && entry.method == HOOK_RUN)
     }
 
     fn close(&self, reason: &str) {
@@ -1021,7 +1063,11 @@ impl Shared {
 
     fn on_request(self: &Arc<Self>, request: Request) {
         let Request {
-            id, method, params, ..
+            id,
+            method,
+            params,
+            hook_run,
+            ..
         } = request;
         let limit = self
             .limits
@@ -1039,9 +1085,10 @@ impl Shared {
             );
             return;
         }
-        // The context is fixed when the call arrives: whether a hook is
+        // The context is fixed when the call arrives: whether the hook/run
+        // it names (or, for a process that does not tag, any) is
         // outstanding now, never what the params claim.
-        let in_hook = self.in_hook();
+        let in_hook = self.in_hook(hook_run.as_ref());
         let cancel = CancellationToken::new();
         let registered = {
             let mut state = self.lock();
@@ -1215,7 +1262,8 @@ impl Shared {
                 activation: self.activation.clone(),
                 surface: CallSurface::Process,
                 frame: None,
-                in_hook: self.in_hook(),
+                // Notifications carry no tag; every one is allowed in a hook.
+                in_hook: self.in_hook(None),
                 mode: self.mode,
                 cancel: CancellationToken::new(),
             },
@@ -1266,11 +1314,36 @@ async fn write_frames(
                 None => break,
             },
         };
-        let Frame { bytes, kind, slot } = frame;
+        let Frame {
+            mut bytes,
+            kind,
+            slot,
+        } = frame;
         // The frame left the queue: its slot is free again.
         drop(slot);
         let completes_handshake = matches!(kind, FrameKind::Initialized);
         match kind {
+            FrameKind::Locale => {
+                let Some(locale) = lock(&shared.pending_locale).take() else {
+                    continue;
+                };
+                let message = Message::Notification(Notification {
+                    jsonrpc: JsonRpcVersion,
+                    method: LOCALE_CHANGED.to_owned(),
+                    params: params_member(serde_json::json!({ "locale": locale })),
+                });
+                match shared.encode(&message) {
+                    Ok(encoded) => bytes = encoded,
+                    Err(error) => {
+                        tracing::debug!(
+                            target: "codeg_lib::extensions::runtime",
+                            instance = %shared.activation.instance,
+                            "[extensions] locale/changed not sent: {error}"
+                        );
+                        continue;
+                    }
+                }
+            }
             FrameKind::Finish { reason } => {
                 finish = Some(reason);
                 break;
@@ -1413,6 +1486,11 @@ pub struct RpcConnection {
     /// The activation's notification delivery lane (also held by this
     /// connection's notification worker while it delivers).
     lane: Arc<DeliveryLane>,
+    /// The interface language the process was last told
+    /// (`initialize.locale`, then each `locale/changed`); empty before the
+    /// handshake. Held while a `locale/changed` is queued, so two changes
+    /// reach the process in the order they were recorded.
+    told_locale: Mutex<String>,
 }
 
 impl std::fmt::Debug for RpcConnection {
@@ -1474,10 +1552,12 @@ impl RpcConnection {
             response_slots: Arc::new(Semaphore::new(response_backlog(&limits))),
             inbound_slots: Arc::new(Semaphore::new(limits.max_in_flight_inbound.max(1))),
             inbound_count: AtomicUsize::new(0),
+            hook_scoped_calls: AtomicBool::new(false),
             next_id: AtomicI64::new(1),
             state: Mutex::new(State::default()),
             closed: CancellationToken::new(),
             ready: CancellationToken::new(),
+            pending_locale: Mutex::new(None),
         });
         runtime.spawn(write_frames(Arc::clone(&shared), frame_rx, stdin));
         runtime.spawn(read_frames(Arc::clone(&shared), stdout, notes));
@@ -1491,7 +1571,78 @@ impl RpcConnection {
             mode,
             shared,
             lane,
+            told_locale: Mutex::new(String::new()),
         }))
+    }
+
+    /// Records that the process is told `locale` by its `initialize`.
+    pub(super) fn set_told_locale(&self, locale: &str) {
+        let mut told = self
+            .told_locale
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        locale.clone_into(&mut told);
+    }
+
+    /// Sends `locale/changed` when the current language (`current()`, read
+    /// under this connection's lock, so two callers never queue an older
+    /// language after a newer one) is not the one the process was last
+    /// told; nothing for a settings migration run, which only migrates.
+    /// Whether the change was queued. It takes no queue slot, so a full
+    /// queue never loses it, and at most one waits per connection: a change
+    /// made before the writer reaches the waiting one replaces its language.
+    /// A closing connection is not told.
+    pub(super) fn tell_locale(&self, current: impl FnOnce() -> String) -> bool {
+        if self.mode != RunMode::Normal {
+            return false;
+        }
+        let mut told = lock(&self.told_locale);
+        let locale = current();
+        if *told == locale {
+            return false;
+        }
+        let mut pending = lock(&self.shared.pending_locale);
+        let queued = if pending.is_some() {
+            // Replacing the waiting language is refused like a new frame
+            // once draining, and decided under the same lock as the drain.
+            let state = self.shared.lock();
+            if state.closed {
+                drop(state);
+                Err(self.shared.closed_error())
+            } else if state.draining {
+                drop(state);
+                Err(self.shared.stopping_error())
+            } else {
+                *pending = Some(locale.clone());
+                Ok(())
+            }
+        } else {
+            self.shared
+                .push(
+                    Frame {
+                        bytes: Vec::new(),
+                        kind: FrameKind::Locale,
+                        slot: None,
+                    },
+                    true,
+                )
+                // The writer waits for this lock, so it reads the language.
+                .map(|()| *pending = Some(locale.clone()))
+        };
+        match queued {
+            Ok(()) => {
+                *told = locale;
+                true
+            }
+            Err(error) => {
+                tracing::debug!(
+                    target: "codeg_lib::extensions::runtime",
+                    "[extensions] {}: locale/changed not sent: {error}",
+                    self.activation
+                );
+                false
+            }
+        }
     }
 
     /// The process's mode.
@@ -1500,9 +1651,17 @@ impl RpcConnection {
     }
 
     /// Whether a `hook/run` request is outstanding (inbound calls are "in a
-    /// hook" then).
+    /// hook" then, or, when the process tags its calls, those naming it).
     pub fn in_hook(&self) -> bool {
-        self.shared.in_hook()
+        self.shared.hook_outstanding()
+    }
+
+    /// Records the process's `initialize` answer's `hookScopedCalls`: from
+    /// now on only calls tagged with an unanswered `hook/run` are "in a
+    /// hook". The handshake sets it before `initialized`, while the
+    /// process's calls are still held.
+    pub(super) fn set_hook_scoped_calls(&self, on: bool) {
+        self.shared.hook_scoped_calls.store(on, Ordering::Release);
     }
 
     /// How many host → extension requests are unanswered.
@@ -1740,7 +1899,7 @@ mod tests {
     use codeg_extension::gate::{ExpectedActivation, InFlightKind, RevocationGate};
     use codeg_extension::ids::{ActivationRef, InstanceId};
     use codeg_extension::protocol::{
-        CANCEL_REQUEST, EXIT, HOOK_RUN, INITIALIZE, INITIALIZED, SHUTDOWN,
+        CANCEL_REQUEST, EXIT, HOOK_RUN, INITIALIZE, INITIALIZED, LOCALE_CHANGED, SHUTDOWN,
     };
     use codeg_extension::runtime::{
         CallContext, CallSurface, InboundDispatcher, RequestOptions, RunMode, RuntimeHandle,
@@ -2322,6 +2481,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn runtime_rpc_tell_locale_is_queued_while_the_queue_is_full() {
+        let limits = RpcLimits {
+            max_queued_outbound: 1,
+            ..RpcLimits::default()
+        };
+        let mut s = setup(RunMode::Normal, true, 16, limits).await;
+        // A full queue: the writer is stuck on the first frame, the second
+        // waits.
+        s.connection
+            .notify("event/deliver", json!({ "payload": "x".repeat(256) }))
+            .expect("first");
+        until(|| s.connection.shared.outbound_slots.available_permits() == 1).await;
+        s.connection
+            .notify("event/deliver", json!({ "n": 2 }))
+            .expect("second waits in the queue");
+        assert!(s
+            .connection
+            .notify("settings/changed", json!({ "values": {} }))
+            .is_err());
+
+        // A language change still goes out, once; changes made while it
+        // waits replace it, so only the latest is sent.
+        assert!(s.connection.tell_locale(|| "ja".to_owned()));
+        assert!(!s.connection.tell_locale(|| "ja".to_owned()));
+        for locale in ["ko", "ja", "ko", "de"] {
+            assert!(s.connection.tell_locale(|| locale.to_owned()));
+        }
+        assert_eq!(s.ext.next().await["method"], "event/deliver");
+        assert_eq!(s.ext.next().await["method"], "event/deliver");
+        let changed = s.ext.next().await;
+        assert_eq!(changed["method"], LOCALE_CHANGED);
+        assert_eq!(changed["params"], json!({ "locale": "de" }));
+        // Written: the next change is queued anew.
+        assert!(s.connection.tell_locale(|| "fr".to_owned()));
+        let changed = s.ext.next().await;
+        assert_eq!(changed["params"], json!({ "locale": "fr" }));
+        s.connection
+            .notify("event/deliver", json!({ "n": 3 }))
+            .expect("third");
+        assert_eq!(s.ext.next().await["method"], "event/deliver");
+
+        // Draining: a language change waiting from before still goes, a
+        // later one neither replaces it nor is queued.
+        s.connection
+            .notify("event/deliver", json!({ "payload": "y".repeat(256) }))
+            .expect("fourth");
+        until(|| s.connection.shared.outbound_slots.available_permits() == 1).await;
+        assert!(s.connection.tell_locale(|| "it".to_owned()));
+        assert!(s.connection.begin_drain("the extension is stopping"));
+        assert!(!s.connection.tell_locale(|| "pt".to_owned()));
+        assert_eq!(s.ext.next().await["method"], "event/deliver");
+        let changed = s.ext.next().await;
+        assert_eq!(changed["params"], json!({ "locale": "it" }));
+        assert!(!s.connection.tell_locale(|| "pt".to_owned()));
+
+        s.connection.close("test over");
+        assert!(!s.connection.tell_locale(|| "es".to_owned()));
+    }
+
+    /// A process that does not tag its calls (no `hookScopedCalls`): every
+    /// call is in a hook while one is outstanding.
+    #[tokio::test]
     async fn runtime_rpc_in_hook_while_hook_run_is_outstanding() {
         let mut s = normal().await;
         s.dispatcher
@@ -2354,6 +2575,75 @@ mod tests {
         assert_eq!(calls.len(), 2);
         assert!(calls[0].context.in_hook);
         assert!(!calls[1].context.in_hook);
+    }
+
+    /// A process that tags its calls (`hookScopedCalls`): only a call naming
+    /// a `hook/run` still waiting for its answer is in a hook.
+    #[tokio::test]
+    async fn runtime_rpc_hook_scoped_calls_are_in_a_hook_only_when_tagged() {
+        let mut s = normal().await;
+        s.connection.set_hook_scoped_calls(true);
+        s.dispatcher
+            .reply("conversations/list", json!({ "items": [] }));
+        let hook_pending = s
+            .connection
+            .reserve_call(HOOK_RUN, json!({}))
+            .expect("queued");
+        let hook = s.ext.next().await;
+        let panel_pending = s
+            .connection
+            .reserve_call("panel/request", json!({}))
+            .expect("queued");
+        let panel = s.ext.next().await;
+        assert!(s.connection.in_hook());
+
+        let tags = [
+            // The hook's handler.
+            hook["id"].clone(),
+            // An event handler running meanwhile.
+            Value::Null,
+            // Another request to the process, not a hook.
+            panel["id"].clone(),
+            // No request of this connection.
+            json!(987_654),
+        ];
+        for (index, tag) in tags.iter().enumerate() {
+            let mut call = json!({
+                "jsonrpc": "2.0",
+                "id": index,
+                "method": "conversations/list"
+            });
+            if !tag.is_null() {
+                call["hookRun"] = tag.clone();
+            }
+            s.ext.send(call).await;
+            let answer = s.ext.next().await;
+            assert_eq!(answer["id"], index);
+            assert_eq!(answer["result"], json!({ "items": [] }));
+        }
+
+        s.ext.answer(&hook["id"], json!({})).await;
+        assert_eq!(hook_pending.await, Ok(json!({})));
+        // Its hook answered: work the handler left running is no longer in it.
+        s.ext
+            .send(json!({
+                "jsonrpc": "2.0",
+                "id": "late",
+                "method": "conversations/list",
+                "hookRun": hook["id"]
+            }))
+            .await;
+        assert_eq!(s.ext.next().await["id"], "late");
+        s.ext.answer(&panel["id"], json!({})).await;
+        assert_eq!(panel_pending.await, Ok(json!({})));
+
+        let in_hook: Vec<bool> = s
+            .dispatcher
+            .calls()
+            .iter()
+            .map(|call| call.context.in_hook)
+            .collect();
+        assert_eq!(in_hook, [true, false, false, false, false]);
     }
 
     #[tokio::test]

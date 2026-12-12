@@ -57,6 +57,7 @@ vi.mock("./session-collaborators", () => ({
 vi.mock("@/contexts/aux-panel-context", () => ({
   useAuxPanelContext: vi.fn(),
   useOptionalAuxPanelContext: () => null,
+  useOptionalAuxPanelTabs: () => null,
 }))
 vi.mock("@/contexts/tab-context", () => ({ useTabStore: vi.fn() }))
 vi.mock("@/stores/conversation-runtime-store", () => ({

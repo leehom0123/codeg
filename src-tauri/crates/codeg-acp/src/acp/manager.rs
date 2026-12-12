@@ -1813,10 +1813,10 @@ impl ConnectionManager {
         source: PromptSource,
     ) -> Result<PromptSendOutcome, AcpError> {
         // Extensions' `prompt.before` (plan §7.3): before the prompt lock and
-        // before anything is queued. Skipped outright while extensions are
-        // off — no input built, no lock, no await.
+        // before anything is queued. Skipped outright while no extension
+        // takes part in it — no input built, no lock, no await.
         let mut admission = None;
-        if prompt_admission::enabled() && source.is_admitted() && !blocks.is_empty() {
+        if prompt_admission::admits_prompts() && source.is_admitted() && !blocks.is_empty() {
             match prompt_admission::admit_prompt(
                 self,
                 PromptAdmissionRequest {
@@ -2354,15 +2354,15 @@ impl ConnectionManager {
 
         // Extensions' `prompt.before` (plan §7.3): before the prompt lock and
         // before every state change below — the rewind, linking or creating
-        // the row, `InProgress`, the display copy. Skipped outright while
-        // extensions are off: no input built, no lock, no await.
+        // the row, `InProgress`, the display copy. Skipped outright while no
+        // extension takes part in it: no input built, no lock, no await.
         let mut reservation: Option<prompt_admission::HandleReservation> = None;
         let mut admission = match prepared {
             Some(prepared) => {
                 reservation = prepared.reservation;
                 Some(prepared.admission)
             }
-            None if prompt_admission::enabled() && source.is_admitted() => {
+            None if prompt_admission::admits_prompts() && source.is_admitted() => {
                 match prompt_admission::admit_prompt(
                     self,
                     PromptAdmissionRequest {
@@ -3892,6 +3892,7 @@ impl ConnectionManager {
         {
             let mut s = state_arc.write().await;
             s.admission_cancels = s.admission_cancels.wrapping_add(1);
+            s.admission_stopped.notify_waiters();
         }
         cmd_tx
             .send(command)
@@ -4163,7 +4164,7 @@ impl ConnectionManager {
 
         // Resolve the fork point BEFORE the cancellation shield below: this is
         // a read-only parse, so a caller that disappears here has changed
-        // nothing. A historical Codex point must not silently select a later tail.
+        // nothing. A historical Codex or Antigravity point must not silently select a later tail.
         let fork_point = match fork_from_turn_id {
             None => None,
             Some(turn_id) => {
@@ -4181,6 +4182,12 @@ impl ConnectionManager {
                             &turn_id,
                             agent_type,
                         )?;
+                        let agent_info = state_arc.read().await.agent_info.clone();
+                        crate::acp::fork::check_fork_point_support(
+                            agent_type,
+                            agent_info.as_ref().map(|(_, version)| version.as_str()),
+                            point.as_ref(),
+                        )?;
                         if point.is_none() {
                             tracing::info!(target: "codeg_lib::acp::manager", 
                                 connection_id = %conn_id,
@@ -4192,14 +4199,14 @@ impl ConnectionManager {
                         point
                     }
                     Err(e) => {
-                        // A historical Codex point refuses rather than tail-forks;
+                        // A historical Codex or Antigravity point refuses rather than tail-forks;
                         // say why it could not be located, not just that it wasn't.
                         let point =
                             crate::acp::fork::requested_fork_point(&[], &turn_id, agent_type)
                                 .map_err(|_| {
                                     AcpError::protocol(format!(
                                         "Cannot read the conversation to locate the selected \
-                                         Codex fork point {turn_id}: {e}"
+                                         {agent_type} fork point {turn_id}: {e}"
                                     ))
                                 })?;
                         tracing::warn!(target: "codeg_lib::acp::manager", 
@@ -5675,6 +5682,11 @@ impl ConnectionManager {
         }
         let mut text = trimmed.to_string();
         let mut blocks = blocks.filter(|b| !b.is_empty());
+        // Whether the note goes through the extensions' `prompt.before`
+        // (below), taken before the connection is looked up and held until
+        // the note is kept or not: a note admitted while its connection goes
+        // away is then not kept (`prompt_admission::forget_connection`).
+        let note_submission = prompt_admission::note_submission();
         let (state, cmd_tx, emitter) = {
             let connections = self.connections.lock().await;
             let conn = connections
@@ -5704,8 +5716,8 @@ impl ConnectionManager {
 
         // Extensions' `prompt.before` (plan §7.3): a steer or a pulled note is
         // admitted like a prompt — before the steer's precheck, before a note
-        // is queued, before anything is written. Skipped outright while
-        // extensions are off: no input built, no lock, no await.
+        // is queued, before anything is written. Skipped outright while no
+        // extension takes part in it: no input built, no lock, no await.
         let mut admission = None;
         // The turn the note was sent at, read before the chain runs (a read,
         // not a state change): a chain can take seconds, and a note must not
@@ -5714,7 +5726,7 @@ impl ConnectionManager {
         let mut admitted_turn = None;
         let mut admission_ran_idle = false;
         let mut expect_turns_completed = expect_turns_completed;
-        if prompt_admission::enabled() && source.is_admitted() {
+        if note_submission.is_some() && source.is_admitted() {
             let (in_flight, turns_completed) = {
                 let s = state.read().await;
                 (s.turn_in_flight, s.turns_completed)
@@ -7463,7 +7475,9 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
         let blocks = vec![PromptInputBlock::Text { text: task }];
         let source = PromptSource::delegation();
         let mut prepared = None;
-        if prompt_admission::enabled() {
+        // Without a `prompt.before` participant nothing is admitted here, and
+        // the folder is not looked up for it.
+        if prompt_admission::admits_prompts() {
             let known_folder = {
                 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
                 crate::db::entities::folder::Entity::find()

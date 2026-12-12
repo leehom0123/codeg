@@ -21,8 +21,9 @@
  *
  * Caching: one answer per (conversation, tool call, phase, instance,
  * activation, renderer, settings tick), module-wide, so re-rendering a row
- * (or the same call in another view) asks nothing again; every row showing
- * a call re-renders when one of its answers comes in. The running phase is
+ * (or the same call in another view) asks nothing again; a row showing a
+ * call re-renders when one of its own answers comes in (rows listen by
+ * answer key, not to every answer). The running phase is
  * asked once, when the row first shows running; its answer is dropped once
  * the call completes (a new phase, a new question). A new activation of
  * the extension (reload, update) is a new key.
@@ -33,12 +34,17 @@
  * read again (`extensions_settings_get`), and only an extension whose
  * settings (their target generation, values, set secret keys and revision,
  * which secret writes move too) differ from the last read moves its tick,
- * which asks its rows again. While no
- * row uses a renderer nothing is watched, and the answers are dropped: a
- * row shown again later asks afresh.
+ * which asks its rows again (only those: a row keys its answers on its own
+ * extensions' ticks). While no row uses an extension's renderers its
+ * settings are not watched, but its answers are kept (up to the cache's
+ * cap): the next row using it reads its settings again and asks again only
+ * if they differ from the last read, so a folded reply, a turn scrolled
+ * back into view or a conversation switched back to shows its calls as
+ * they were.
  */
 
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -303,8 +309,52 @@ function subscribeTicks(listener: () => void): () => void {
   }
 }
 
-function getTicks(): ReadonlyMap<InstanceId, number> {
-  return ticks
+function getNoTicks(): string {
+  return ""
+}
+
+function subscribeNothing(): () => void {
+  return () => {}
+}
+
+/** The ticks of `instancesKey`'s instances (one per line), in that order,
+ *  as text: what a row or list keys its answers on, so a bump of another
+ *  extension's tick changes nothing for it. */
+function ticksOf(instancesKey: string): string {
+  if (!instancesKey) return ""
+  return instancesKey
+    .split("\n")
+    .map((instance) => ticks.get(instance) ?? 0)
+    .join("\n")
+}
+
+/** Each instance's tick, from {@link ticksOf}'s text for `instancesKey`. */
+function tickByInstance(
+  instancesKey: string,
+  ownTicks: string
+): ReadonlyMap<InstanceId, string> {
+  if (!instancesKey) return new Map()
+  const values = ownTicks.split("\n")
+  return new Map(
+    instancesKey
+      .split("\n")
+      .map((instance, index): [InstanceId, string] => [
+        instance,
+        values[index] || "0",
+      ])
+  )
+}
+
+/** A row's or list's own ticks ({@link ticksOf}), re-rendering only when
+ *  one of them moves; no instances, no subscription. */
+function useOwnTicks(instancesKey: string): string {
+  const getOwnTicks = useCallback(() => ticksOf(instancesKey), [instancesKey])
+  const watching = instancesKey !== ""
+  return useSyncExternalStore(
+    watching ? subscribeTicks : subscribeNothing,
+    getOwnTicks,
+    getNoTicks
+  )
 }
 
 function bumpTick(instance: InstanceId): void {
@@ -370,9 +420,11 @@ function onSettingsCue(instance: InstanceId | null | undefined): void {
 }
 
 /** Watches the settings of `instances` for one row; the returned function
- *  ends it. The first row subscribes, the last one unsubscribes and drops
- *  every answer; an instance no row uses any more has its answers retired
- *  (nothing watches its settings meanwhile). */
+ *  ends it. The first row subscribes, the last one unsubscribes. Answers and
+ *  the settings last read outlive the rows (a folded reply, a turn scrolled
+ *  out of the list, another conversation): the next row of an instance no
+ *  row used meanwhile reads its settings again, and only a difference moves
+ *  its tick (asks again). */
 function holdSettingsWatch(instances: readonly InstanceId[]): () => void {
   watchHolders += 1
   if (watchHolders === 1) {
@@ -403,7 +455,8 @@ function holdSettingsWatch(instances: readonly InstanceId[]): () => void {
   for (const instance of instances) {
     const rows = watched.get(instance) ?? 0
     watched.set(instance, rows + 1)
-    if (rows === 0 && !prints.has(instance)) refreshPrint(instance, false)
+    // Unwatched until now: compared with the last read, if there was one.
+    if (rows === 0) refreshPrint(instance, prints.has(instance))
   }
   let released = false
   return () => {
@@ -416,12 +469,9 @@ function holdSettingsWatch(instances: readonly InstanceId[]): () => void {
         continue
       }
       // Unwatched from here on: its settings may change unseen, so its
-      // answers so far are not to be used again (a new tick) and its next
-      // row reads them afresh.
+      // next row reads them again (see above). Its read count stays, so a
+      // read still out is not taken for the next one.
       watched.delete(instance)
-      prints.delete(instance)
-      printReads.delete(instance)
-      bumpTick(instance)
     }
     watchHolders -= 1
     if (watchHolders === 0) {
@@ -429,10 +479,6 @@ function holdSettingsWatch(instances: readonly InstanceId[]): () => void {
       stopWatching?.()
       stopWatching = null
       watched.clear()
-      prints.clear()
-      printReads.clear()
-      asked.clear()
-      settled.clear()
     }
   }
 }
@@ -443,27 +489,50 @@ function holdSettingsWatch(instances: readonly InstanceId[]): () => void {
 
 const asked = new Map<string, Promise<ToolRenderResult>>()
 const settled = new Map<string, ToolRenderResult>()
-/** Moves when an answer comes in: the rows waiting re-render. */
-let answersVersion = 0
-const answerListeners = new Set<() => void>()
+/** The running phase's answer keys of each call (`<conversation>\0<call>`),
+ *  so a call that completed drops them without a scan of every answer. */
+const runningByCall = new Map<string, Set<string>>()
+/** The rows waiting for each answer: only they re-render when it comes. */
+const answerListeners = new Map<string, Set<() => void>>()
 
-function subscribeAnswers(listener: () => void): () => void {
-  answerListeners.add(listener)
+/** Listens for the answers of `keys`; the returned function stops. */
+function subscribeAnswers(
+  keys: readonly string[],
+  listener: () => void
+): () => void {
+  for (const key of keys) {
+    let listeners = answerListeners.get(key)
+    if (!listeners) {
+      listeners = new Set()
+      answerListeners.set(key, listeners)
+    }
+    listeners.add(listener)
+  }
   return () => {
-    answerListeners.delete(listener)
+    for (const key of keys) {
+      const listeners = answerListeners.get(key)
+      if (!listeners) continue
+      listeners.delete(listener)
+      if (listeners.size === 0) answerListeners.delete(key)
+    }
   }
 }
 
-function getAnswersVersion(): number {
-  return answersVersion
+/** Which of `keys` have their answer in, as text: moves when one comes. */
+function settledPrint(keys: readonly string[]): string {
+  let print = ""
+  for (const key of keys) print += settled.has(key) ? "1" : "0"
+  return print
 }
 
-function subscribeNothing(): () => void {
-  return () => {}
-}
-
-function getNothing(): number {
-  return 0
+/** Re-renders a component as the answers of `keys` come in. */
+function useAnswersOf(keys: readonly string[]): void {
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeAnswers(keys, listener),
+    [keys]
+  )
+  const print = useCallback(() => settledPrint(keys), [keys])
+  useSyncExternalStore(subscribe, print, print)
 }
 
 function answerKey(
@@ -498,26 +567,59 @@ function holdAnswers(keys: readonly string[]): () => void {
   }
 }
 
+/** The call a running phase's answer key is for (its first two fields),
+ *  or `null` for a completed phase's. */
+function runningCallOf(key: string): string | null {
+  const first = key.indexOf("\u0000")
+  const second = key.indexOf("\u0000", first + 1)
+  const third = key.indexOf("\u0000", second + 1)
+  if (first < 0 || second < 0 || third < 0) return null
+  return key.slice(second + 1, third) === "running"
+    ? key.slice(0, second)
+    : null
+}
+
+/** Drops one answer. */
+function forget(key: string): void {
+  asked.delete(key)
+  settled.delete(key)
+  const call = runningCallOf(key)
+  if (call === null) return
+  const keys = runningByCall.get(call)
+  keys?.delete(key)
+  if (keys?.size === 0) runningByCall.delete(call)
+}
+
 /** Keeps `answer`; past the cap, the oldest answers no row uses go. */
 function remember(key: string, answer: Promise<ToolRenderResult>): void {
   asked.set(key, answer)
+  const call = runningCallOf(key)
+  if (call !== null) {
+    let keys = runningByCall.get(call)
+    if (!keys) {
+      keys = new Set()
+      runningByCall.set(call, keys)
+    }
+    keys.add(key)
+  }
   if (asked.size <= MAX_CACHED_ANSWERS) return
-  for (const candidate of [...asked.keys()]) {
+  // Oldest first; deleting while iterating a Map is safe.
+  for (const candidate of asked.keys()) {
     if (asked.size <= MAX_CACHED_ANSWERS) break
     if (candidate === key || inUse.has(candidate)) continue
-    asked.delete(candidate)
-    settled.delete(candidate)
+    forget(candidate)
   }
 }
 
 /** Drops a running call's answers once it completed. */
 function forgetRunning(conversationId: number, toolCallId: string): void {
-  const prefix = `${conversationId}\u0000${toolCallId}\u0000running\u0000`
-  for (const key of [...asked.keys()]) {
-    if (key.startsWith(prefix)) {
-      asked.delete(key)
-      settled.delete(key)
-    }
+  const call = `${conversationId}\u0000${toolCallId}`
+  const keys = runningByCall.get(call)
+  if (!keys) return
+  runningByCall.delete(call)
+  for (const key of keys) {
+    asked.delete(key)
+    settled.delete(key)
   }
 }
 
@@ -600,27 +702,45 @@ function toolRenderInput(
   }
 }
 
-/** At most this many `toolRender` questions are out at once: a long
- *  reply's calls queue instead of flooding the extension. */
-const MAX_QUESTIONS_IN_FLIGHT = 4
-let questionsInFlight = 0
-const questionsWaiting: (() => void)[] = []
+/** At most this many `toolRender` questions are out at once per
+ *  extension: a long reply's calls queue instead of flooding it, and a slow
+ *  extension holds up only its own. */
+const MAX_QUESTIONS_IN_FLIGHT = 2
 
-/** A question's turn; the returned function hands it on. */
-async function questionTurn(): Promise<() => void> {
-  if (questionsInFlight < MAX_QUESTIONS_IN_FLIGHT) {
-    questionsInFlight += 1
+interface QuestionGate {
+  inFlight: number
+  waiting: (() => void)[]
+}
+
+const questionGates = new Map<InstanceId, QuestionGate>()
+
+/** A question's turn at `instance`; the returned function hands it on. */
+async function questionTurn(instance: InstanceId): Promise<() => void> {
+  let gate = questionGates.get(instance)
+  if (!gate) {
+    gate = { inFlight: 0, waiting: [] }
+    questionGates.set(instance, gate)
+  }
+  const own = gate
+  if (own.inFlight < MAX_QUESTIONS_IN_FLIGHT) {
+    own.inFlight += 1
   } else {
     // Handed over by a finishing question, which keeps the count as it is.
-    await new Promise<void>((resolve) => questionsWaiting.push(resolve))
+    await new Promise<void>((resolve) => own.waiting.push(resolve))
   }
   let done = false
   return () => {
     if (done) return
     done = true
-    const next = questionsWaiting.shift()
-    if (next) next()
-    else questionsInFlight -= 1
+    const next = own.waiting.shift()
+    if (next) {
+      next()
+      return
+    }
+    own.inFlight -= 1
+    if (own.inFlight === 0 && questionGates.get(instance) === own) {
+      questionGates.delete(instance)
+    }
   }
 }
 
@@ -632,7 +752,7 @@ async function sendQuestion(
   renderer: MatchedRenderer,
   input: () => ToolRenderInput
 ): Promise<ToolRenderResult | null> {
-  const finished = await questionTurn()
+  const finished = await questionTurn(renderer.instance)
   try {
     if (!inUse.has(key)) return null
     const outcome = await contribRequest({
@@ -682,12 +802,11 @@ function ask(
     if (asked.get(key) !== answer) return
     // Not sent: not kept either, whoever asks later sends it afresh.
     if (result === null) {
-      asked.delete(key)
+      forget(key)
       return
     }
     settled.set(key, result)
-    answersVersion += 1
-    for (const listener of [...answerListeners]) listener()
+    for (const listener of [...(answerListeners.get(key) ?? [])]) listener()
   })
   return answer
 }
@@ -744,29 +863,29 @@ export function useExtensionToolRenderAnswer(
         : NO_RENDERERS,
     [extensions, phase, conversationId, toolCallId, name, kind]
   )
-  const watching = renderers.length > 0
-  const currentTicks = useSyncExternalStore(subscribeTicks, getTicks, getTicks)
-  // Re-rendered when an answer comes in (only a row that asks anything).
-  useSyncExternalStore(
-    watching ? subscribeAnswers : subscribeNothing,
-    watching ? getAnswersVersion : getNothing,
-    getNothing
-  )
-  const keys = useMemo(
+  const instancesKey = useMemo(
     () =>
-      phase
-        ? renderers.map((renderer) =>
-            answerKey(
-              conversationId,
-              toolCallId,
-              phase,
-              renderer,
-              String(currentTicks.get(renderer.instance) ?? 0)
-            )
-          )
-        : [],
-    [renderers, phase, conversationId, toolCallId, currentTicks]
+      [...new Set(renderers.map((renderer) => renderer.instance))].join("\n"),
+    [renderers]
   )
+  // Only a row that asks anything follows the settings ticks, and only its
+  // own extensions' ones.
+  const ownTicks = useOwnTicks(instancesKey)
+  const keys = useMemo(() => {
+    if (!phase) return []
+    const tickOf = tickByInstance(instancesKey, ownTicks)
+    return renderers.map((renderer) =>
+      answerKey(
+        conversationId,
+        toolCallId,
+        phase,
+        renderer,
+        tickOf.get(renderer.instance) ?? "0"
+      )
+    )
+  }, [renderers, phase, conversationId, toolCallId, instancesKey, ownTicks])
+  // Re-rendered when one of its own answers comes in.
+  useAnswersOf(keys)
   const requestKey = keys.length > 0 ? keys.join("\u0001") : null
 
   // The latest fields, read when a question is sent: what the row shows
@@ -776,11 +895,6 @@ export function useExtensionToolRenderAnswer(
     callRef.current = call
   })
 
-  const instancesKey = useMemo(
-    () =>
-      [...new Set(renderers.map((renderer) => renderer.instance))].join("\n"),
-    [renderers]
-  )
   useEffect(() => {
     if (!instancesKey) return
     return holdSettingsWatch(instancesKey.split("\n"))
@@ -838,10 +952,25 @@ export function useExtensionOmittedToolCalls(
   calls: readonly ExtensionToolCallInfo[]
 ): ReadonlySet<string> {
   const extensions = useEnabledExtensions()
-  const currentTicks = useSyncExternalStore(subscribeTicks, getTicks, getTicks)
+  const list = useMemo(
+    () =>
+      extensions
+        ? selectExtensionList(extensions).filter(
+            (extension) => (mountsOf(extension)?.toolRenderers?.length ?? 0) > 0
+          )
+        : [],
+    [extensions]
+  )
+  // Only while some extension has renderers are the settings ticks
+  // followed, and only those extensions' ones.
+  const listInstances = useMemo(
+    () => list.map((extension) => extension.instance).join("\n"),
+    [list]
+  )
+  const ownTicks = useOwnTicks(listInstances)
   const entries = useMemo((): readonly ListEntry[] => {
-    if (!extensions || calls.length === 0) return []
-    const list = selectExtensionList(extensions)
+    if (list.length === 0 || calls.length === 0) return []
+    const tickOf = tickByInstance(listInstances, ownTicks)
     const out: ListEntry[] = []
     for (const call of calls) {
       const phase = toolRenderPhase(call.status)
@@ -858,26 +987,29 @@ export function useExtensionOmittedToolCalls(
             call.toolCallId,
             phase,
             renderer,
-            String(currentTicks.get(renderer.instance) ?? 0)
+            tickOf.get(renderer.instance) ?? "0"
           )
         ),
       })
     }
     return out
-  }, [extensions, calls, currentTicks])
-  const watching = entries.length > 0
-  // Re-rendered as answers come in.
-  useSyncExternalStore(
-    watching ? subscribeAnswers : subscribeNothing,
-    watching ? getAnswersVersion : getNothing,
-    getNothing
-  )
+  }, [list, calls, listInstances, ownTicks])
 
   // What the effects below depend on, as text: a new `calls` array with the
   // same questions (the list re-rendering as a reply streams) is no change.
   const signature = entries
     .map((entry) => entry.keys.join("\u0001"))
     .join("\u0002")
+  // Re-rendered as the list's own answers come in (subscribed again only
+  // when its questions change).
+  const answerKeys = useMemo(
+    () =>
+      signature
+        ? signature.split("\u0002").flatMap((entry) => entry.split("\u0001"))
+        : [],
+    [signature]
+  )
+  useAnswersOf(answerKeys)
   const instancesKey = [
     ...new Set(
       entries.flatMap((entry) =>
@@ -1013,10 +1145,10 @@ export function ExtensionToolReplacement({
 export function resetToolRenderCache(): void {
   asked.clear()
   settled.clear()
+  runningByCall.clear()
   prints.clear()
   printReads.clear()
   inUse.clear()
-  questionsInFlight = 0
-  questionsWaiting.length = 0
+  questionGates.clear()
   ticks = new Map()
 }

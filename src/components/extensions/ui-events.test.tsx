@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
 }))
 vi.mock("@/contexts/aux-panel-context", () => ({
   useOptionalAuxPanelContext: () => ({ openTab: h.openTab }),
+  useOptionalAuxPanelTabs: () => ({ openTab: h.openTab }),
 }))
 vi.mock("@/contexts/workbench-route-context", () => ({
   useOptionalWorkbenchRoute: () => ({
@@ -41,6 +42,7 @@ vi.mock("@/lib/desktop-notification-prefs", () => ({
 vi.mock("@/lib/link-open", () => ({ openInSystemBrowser: h.openUrl }))
 vi.mock("@/lib/api", () => ({
   personalAgentConversationTarget: vi.fn(),
+  workTaskGet: vi.fn(),
 }))
 
 import fragment from "@/i18n/extensions/U3.json"

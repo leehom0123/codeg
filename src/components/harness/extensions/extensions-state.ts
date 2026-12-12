@@ -123,6 +123,25 @@ export const EXTENSIONS_SELECTED = defineHarnessSlot<InstanceId | null>(
   () => null
 )
 
+/** The detail's tabs. */
+export type ExtensionDetailTab = "about" | "settings" | "grants" | "logs"
+
+/** The tab the open detail shows, kept for that extension: another
+ *  extension's detail opens on its own first tab. */
+export const EXTENSION_DETAIL_TAB = defineHarnessSlot<{
+  instance: InstanceId
+  tab: ExtensionDetailTab
+} | null>("extensions", () => null)
+
+/** Show `tab` of `instance`'s detail. */
+export function showExtensionTab(
+  slots: HarnessSlotStore,
+  instance: InstanceId,
+  tab: ExtensionDetailTab
+): void {
+  slots.set(EXTENSION_DETAIL_TAB, { instance, tab })
+}
+
 /** The section's search box. */
 export const EXTENSIONS_QUERY = defineHarnessSlot<string>(
   "extensions",
@@ -294,6 +313,49 @@ export function reloadExtensionsView(
     }
     void reloadExtensionDetail(slots, open)
   })
+}
+
+/** How long an `extensions://installs-changed` waits for the rest of its
+ *  burst (an extension restarting after crashes sends one each time). */
+export const INSTALLS_CHANGED_COALESCE_MS = 250
+
+/** What {@link coalesceInstallsChanged} hands back. */
+export interface InstallsChangedCoalescer {
+  /** One event, for `instance` (`null`: for all). */
+  cue: (instance: InstanceId | null) => void
+  /** Drop the reload still to come (unmounting). */
+  cancel: () => void
+}
+
+/**
+ * One reload per burst of `extensions://installs-changed`: the first event
+ * schedules `reload` {@link INSTALLS_CHANGED_COALESCE_MS} later (the events
+ * meanwhile join it), for the instance every event of the burst named, or
+ * `null` (all) when they named several or none.
+ */
+export function coalesceInstallsChanged(
+  reload: (instance: InstanceId | null) => void
+): InstallsChangedCoalescer {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  /** `undefined`: no event yet in this burst. */
+  let target: InstanceId | null | undefined
+  return {
+    cue: (instance) => {
+      target = target === undefined || target === instance ? instance : null
+      if (timer !== null) return
+      timer = setTimeout(() => {
+        timer = null
+        const named = target ?? null
+        target = undefined
+        reload(named)
+      }, INSTALLS_CHANGED_COALESCE_MS)
+    },
+    cancel: () => {
+      if (timer !== null) clearTimeout(timer)
+      timer = null
+      target = undefined
+    },
+  }
 }
 
 /** Read the extension sources again. */
@@ -640,8 +702,6 @@ export type ExtensionsDialog =
       item: ExtensionListItem
       dataBytes: number | null
     }
-  | { kind: "settings"; id: number; item: ExtensionListItem }
-  | { kind: "logs"; id: number; instance: InstanceId }
   | { kind: "sources"; id: number }
   | {
       kind: "devLink"
@@ -686,20 +746,6 @@ export function openUninstallDialog(
     item,
     dataBytes,
   })
-}
-
-export function openSettingsDialog(
-  slots: HarnessSlotStore,
-  item: ExtensionListItem
-): void {
-  slots.set(EXTENSIONS_DIALOG, { kind: "settings", id: newDialog(), item })
-}
-
-export function openLogsDialog(
-  slots: HarnessSlotStore,
-  instance: InstanceId
-): void {
-  slots.set(EXTENSIONS_DIALOG, { kind: "logs", id: newDialog(), instance })
 }
 
 export function openSourcesDialog(slots: HarnessSlotStore): void {

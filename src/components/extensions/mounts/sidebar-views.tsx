@@ -26,10 +26,14 @@ import { MessagesSquare, Puzzle } from "lucide-react"
 import { useTranslations } from "next-intl"
 
 import { ExtensionIcon } from "@/components/extensions/extension-icon"
-import { useExtensionPanelContext } from "@/components/extensions/panel-context"
+import {
+  ExtensionPanelShownProvider,
+  useExtensionPanelContext,
+} from "@/components/extensions/panel-context"
 import { ExtensionPanelHost } from "@/components/extensions/panel-host"
 import {
   useEnabledExtensions,
+  nameHint,
   useExtensionName,
   useExtensionUiEnabled,
 } from "@/components/extensions/use-extension-ui"
@@ -268,7 +272,7 @@ function SidebarViewItems({
         </DropdownMenuRadioItem>
         {entries.map((entry) => {
           const title = text(entry.view.title).trim() || entry.view.id
-          const name = nameOf(entry.extension)
+          const name = nameHint(nameOf(entry.extension), title)
           return (
             <DropdownMenuRadioItem
               key={entry.key}
@@ -287,7 +291,7 @@ function SidebarViewItems({
                   what is left, cut short before the title is. */}
               <span
                 className={
-                  name !== title
+                  name !== null
                     ? "max-w-[70%] min-w-0 shrink-0 truncate"
                     : "min-w-0 truncate"
                 }
@@ -295,7 +299,7 @@ function SidebarViewItems({
               >
                 {title}
               </span>
-              {name !== title ? (
+              {name !== null ? (
                 <span
                   className="min-w-0 flex-1 truncate ps-3 text-end text-xs text-muted-foreground"
                   title={name}
@@ -324,7 +328,9 @@ export function ExtensionSidebarView({ panelKey }: ExtensionSidebarViewProps) {
   return <SidebarViewBody panelKey={panelKey} />
 }
 
-// The window context hooks only run while a view shows.
+// The window context hooks only run while a view shows. A view that shows
+// is on screen: the aux tabs' rule (`workspace` panels act while the aux
+// tab of their key is the active one) is not the sidebar's.
 function SidebarViewBody({ panelKey }: ExtensionSidebarViewProps) {
   const context = useExtensionPanelContext()
   return (
@@ -332,12 +338,14 @@ function SidebarViewBody({ panelKey }: ExtensionSidebarViewProps) {
       data-extension-sidebar-view-body={panelKey}
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
-      <ExtensionPanelHost
-        panelKey={panelKey}
-        placement="workspace"
-        context={context}
-        className="min-h-0 min-w-0 flex-1"
-      />
+      <ExtensionPanelShownProvider shown>
+        <ExtensionPanelHost
+          panelKey={panelKey}
+          placement="workspace"
+          context={context}
+          className="min-h-0 min-w-0 flex-1"
+        />
+      </ExtensionPanelShownProvider>
     </div>
   )
 }

@@ -115,6 +115,14 @@ pub struct InitializeResult {
     /// Initial value of the navigation badge.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nav_badges: Vec<NavBadgeUpdate>,
+    /// API 1.4: the process tags every host API call made while one of its
+    /// hook handlers runs with that `hook/run`'s id (the request's `hookRun`
+    /// member). Codeg then applies the hook rule to a call only while the
+    /// `hook/run` it names is unanswered. Absent or `false` (an older SDK):
+    /// every call is held to the rule while any `hook/run` sent to the
+    /// process is unanswered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hook_scoped_calls: bool,
 }
 
 /// What a process has handlers for. Each list holds ids its manifest
@@ -175,11 +183,17 @@ pub struct PanelRequestParams {
     pub context: Option<PanelContext>,
 }
 
-/// Where a panel is shown when it makes a request.
+/// Where a panel is shown when it makes a request: the window's folder and
+/// conversation. A declarative panel also reads it from its state at
+/// `/codeg/context` (both keys always there, `null` when absent), which
+/// Codeg replaces with a new object each time the folder or conversation
+/// changes while the panel is on screen, so a `watch` on it runs when the
+/// panel appears and on each switch.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelContext {
-    /// The workspace folder the window shows, if any.
+    /// The workspace folder the window shows, if any. In chat mode (a
+    /// conversation without a workspace folder) there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_id: Option<String>,
     /// The conversation the window shows, if any.
@@ -202,6 +216,17 @@ pub struct ToolCallParams {
     /// The calling agent's conversation, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation_id: Option<String>,
+}
+
+/// Params of `locale/changed`: Codeg's interface language changed since the
+/// process was told it (`initialize.locale`, or an earlier `locale/changed`).
+/// Sent only in `normal` mode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocaleChangedParams {
+    /// The interface language now, spelled as `initialize.locale` is
+    /// (`zh-CN`).
+    pub locale: String,
 }
 
 /// Params of `settings/migrate`: turn settings written under an older
@@ -457,6 +482,16 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&minimal).expect("serialize"),
             json!({ "handlers": {} })
+        );
+        assert!(!minimal.hook_scoped_calls);
+
+        let scoped: InitializeResult =
+            serde_json::from_value(json!({ "handlers": {}, "hookScopedCalls": true }))
+                .expect("deserialize");
+        assert!(scoped.hook_scoped_calls);
+        assert_eq!(
+            serde_json::to_value(&scoped).expect("serialize")["hookScopedCalls"],
+            json!(true)
         );
     }
 

@@ -417,4 +417,44 @@ describe("ExtensionTimelineItems", () => {
     expect(backend.calls).toHaveLength(0)
     expect(backend.listenerCount(TIMELINE_CHANGED_EVENT)).toBe(0)
   })
+
+  it("shows a placeholder for a disabled extension's item while no enabled extension declares timeline items", async () => {
+    // The extension that left the item is off, and the one that is on
+    // declares no timeline item kinds: the item is still read and shown as
+    // a placeholder until its extension is back.
+    show([extension("acme.plain", "Plain", {})])
+    backend.answer("extensions_timeline_items", [item()])
+    const { container } = renderItems()
+
+    expect(
+      await screen.findByText(
+        "This item comes from the extension acme.board, which is not enabled now."
+      )
+    ).toBeTruthy()
+    expect(shownIds(container)).toEqual(["a"])
+    expect(backend.callsTo("extensions_timeline_items")).toHaveLength(1)
+  })
+
+  it("reads once for a burst of timeline-changed events", async () => {
+    show([board])
+    backend.answer("extensions_timeline_items", [item({ id: "a" })])
+    const { container } = renderItems()
+    await waitFor(() => expect(shownIds(container)).toEqual(["a"]))
+    expect(backend.callsTo("extensions_timeline_items")).toHaveLength(1)
+
+    act(() => {
+      for (let i = 0; i < 5; i += 1) {
+        backend.emit(TIMELINE_CHANGED_EVENT, { conversationId: "12" })
+      }
+    })
+    // Not at once: the burst's read waits for the rest of it.
+    expect(backend.callsTo("extensions_timeline_items")).toHaveLength(1)
+    await waitFor(() =>
+      expect(backend.callsTo("extensions_timeline_items")).toHaveLength(2)
+    )
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    })
+    expect(backend.callsTo("extensions_timeline_items")).toHaveLength(2)
+  })
 })

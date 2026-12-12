@@ -20,6 +20,20 @@
  * - When the extension's activation moves on, or the panel goes away, the
  *   port gets `frame/revoked` and is closed; late answers are dropped; the
  *   registration is closed on unmount.
+ * - Window calls (API 1.2: `ui/openUrl`, `ui/open`, `ui/launchPanel`;
+ *   1.3: `ui/setPageAction`; `./window-calls`): answered in this window for
+ *   every frame and listed in `frame/ready`; never sent to the backend. A
+ *   launch of this panel in this placement (`./launch`), when this is where
+ *   launches open it (`launchTarget`), reaches the frame as
+ *   `FrameContext.launch`: in `frame/ready` when it connects after the
+ *   launch, else in a `frame/context`.
+ * - Page header actions (API 1.3, `./page-actions`): the frame shown as the
+ *   extension page (`placement` page and `launchTarget`) is the page's
+ *   connected frame from its `frame/ready` until it is rebuilt, revoked or
+ *   closed; the window's chrome sends it `frame/action` and shows the state
+ *   it sets.
+ * - The iframe may write to the clipboard (`allow="clipboard-write"`), on
+ *   the user's gesture as the browser rules.
  * - Mount calls (plan §8.5: a file viewer's `fileViewer/read` and
  *   `fileViewer/write`, a timeline item's `timelineItem/read`): when the
  *   mount point that renders the panel provides answers for them
@@ -58,11 +72,26 @@ import {
   FrameBridge,
   isFrameHello,
   PANEL_MAX_HEIGHT,
+  withWindowMethods,
+  type FrameWindowCallHandler,
 } from "@/components/extensions/frame/bridge"
 import {
   buildFrameContext,
   useFrameTheme,
+  withFrameLaunch,
 } from "@/components/extensions/frame/frame-context"
+import {
+  takeFrameLaunch,
+  usePendingFrameLaunch,
+} from "@/components/extensions/frame/launch"
+import {
+  connectPageFrame,
+  disconnectPageFrame,
+} from "@/components/extensions/frame/page-actions"
+import {
+  useFrameWindowCalls,
+  type FramePageActions,
+} from "@/components/extensions/frame/window-calls"
 import {
   resolveFrameResourceBase,
   SERVER_FRAME_RESOURCE_PATH,
@@ -79,7 +108,11 @@ import { toErrorMessage } from "@/lib/app-error"
 import { callFrame, closeFrame, openFrame } from "@/lib/extensions/api"
 import { EXT_ERROR_CODES, extErrorOf } from "@/lib/extensions/errors"
 import { resolveLocalizedText } from "@/lib/extensions/text"
-import type { FrameDocument, PanelContext } from "@/lib/extensions/types.gen"
+import type {
+  FrameDocument,
+  FrameLaunch,
+  PanelContext,
+} from "@/lib/extensions/types.gen"
 import { getActiveRemoteConnectionId, isDesktop } from "@/lib/transport"
 import { cn } from "@/lib/utils"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
@@ -89,6 +122,10 @@ export type ExtensionFramePanelProps = ExtensionPanelRenderProps
 
 /** The iframe's sandbox: scripts and forms, nothing else. */
 const FRAME_SANDBOX = "allow-scripts allow-forms"
+
+/** The iframe's permissions policy: writing to the clipboard (on the user's
+ *  gesture, as the browser rules). */
+const FRAME_ALLOW = "clipboard-write"
 
 /**
  * How long the panel's document has to post its hello before the panel says
@@ -163,6 +200,7 @@ function FramePanel({
   extension,
   placement,
   context,
+  launchTarget = false,
   className,
 }: ExtensionFramePanelProps) {
   const t = useTranslations("extensions.FR")
@@ -193,6 +231,33 @@ function FramePanel({
   // when a call comes in, so a newer handler is the one used.
   const mountCalls = useMountFrameCalls()
   const mountCallsRef = useRef<MountFrameCallHandler | null>(mountCalls)
+  // The window calls (`ui/openUrl`, …), named after the extension.
+  const extensionName =
+    resolveLocalizedText(extension.title, locale).trim() || instance
+  // The extension page's frame (not the same panel shown elsewhere as a
+  // page, such as a file viewer) has the page's header actions.
+  const pageFrame = placement === "page" && launchTarget
+  const declaredActions = view.panel.actions
+  const pageActions = useMemo<FramePageActions | null>(
+    () =>
+      pageFrame
+        ? {
+            panelKey,
+            actionIds: (declaredActions ?? []).map((action) => action.id),
+          }
+        : null,
+    [pageFrame, panelKey, declaredActions]
+  )
+  const windowCalls = useFrameWindowCalls(instance, extensionName, pageActions)
+  // The frame this panel connected as the page's (`./page-actions`), if any.
+  const pageFrameIdRef = useRef<string | null>(null)
+  const windowCallsRef = useRef(windowCalls)
+  // A launch waiting for this panel here (only where launches open it); the
+  // one its frame has (`ready` or a push), sent with every later context of
+  // the same frame.
+  const launchPlacement = launchTarget ? placement : null
+  const pendingLaunch = usePendingFrameLaunch(panelKey, launchPlacement)
+  const launchRef = useRef<FrameLaunch | null>(null)
 
   const folderName = folder?.name ?? null
   const folderPath = folder?.path ?? null
@@ -274,11 +339,30 @@ function FramePanel({
     mountCallsRef.current = mountCalls
   }, [mountCalls])
 
+  useEffect(() => {
+    windowCallsRef.current = windowCalls
+  })
+
   // Context changes go over the port; the iframe is never rebuilt for them.
   useEffect(() => {
     frameContextRef.current = frameContext
-    bridgeRef.current?.pushContext(frameContext)
+    bridgeRef.current?.pushContext(
+      withFrameLaunch(frameContext, launchRef.current)
+    )
   }, [frameContext])
+
+  // A launch while the frame is connected: one `frame/context` with it.
+  // Before it connects, the hello takes it into `frame/ready`.
+  useEffect(() => {
+    const bridge = bridgeRef.current
+    if (!pendingLaunch || !launchPlacement || !bridge || bridge.revoked) {
+      return
+    }
+    const launch = takeFrameLaunch(panelKey, launchPlacement)
+    if (!launch) return
+    launchRef.current = launch
+    bridge.pushContext(withFrameLaunch(frameContextRef.current, launch))
+  }, [pendingLaunch, panelKey, launchPlacement])
 
   // Fetch the document and register the frame; close the registration when
   // the panel goes away (or a newer attempt replaces this one).
@@ -348,17 +432,26 @@ function FramePanel({
       window.clearTimeout(stallTimer)
       setStalledDocument((current) => (current === doc ? null : current))
       const servesMountCalls = mountCallsRef.current !== null
-      bridge = new FrameBridge({
+      launchRef.current = launchPlacement
+        ? takeFrameLaunch(panelKey, launchPlacement)
+        : null
+      const windowCall: FrameWindowCallHandler = (
+        method,
+        params,
+        live,
+        frameId
+      ) => windowCallsRef.current.handle(method, params, live, frameId)
+      const connected = new FrameBridge({
         port,
         ready: {
           api: FRAME_API_VERSION,
           instance: doc.instance,
           panel: doc.panel,
           frameId: doc.frameId,
-          methods: servesMountCalls
-            ? withMountMethods(doc.methods)
-            : doc.methods,
-          context: frameContextRef.current,
+          methods: withWindowMethods(
+            servesMountCalls ? withMountMethods(doc.methods) : doc.methods
+          ),
+          context: withFrameLaunch(frameContextRef.current, launchRef.current),
         },
         panelContext: () => panelContextRef.current,
         call: callFrame,
@@ -377,9 +470,17 @@ function FramePanel({
                   })
             }
           : undefined,
+        windowCalls: windowCall,
       })
-      bridgeRef.current = bridge
-      bridge.start()
+      bridge = connected
+      bridgeRef.current = connected
+      connected.start()
+      if (pageFrame) {
+        connectPageFrame(panelKey, doc.frameId, (id) =>
+          connected.sendAction(id)
+        )
+        pageFrameIdRef.current = doc.frameId
+      }
     }
     window.addEventListener("message", onMessage)
     return () => {
@@ -391,14 +492,29 @@ function FramePanel({
             ?.activation ?? null
         bridge.revoke(current === doc.activation ? "closed" : "deactivated")
         if (bridgeRef.current === bridge) bridgeRef.current = null
+        // The frame's launch, its open question and its page actions' state
+        // go with it.
+        launchRef.current = null
+        windowCallsRef.current.dismiss()
+        disconnectPageFrame(panelKey, doc.frameId)
+        if (pageFrameIdRef.current === doc.frameId) {
+          pageFrameIdRef.current = null
+        }
       }
     }
-  }, [frameDocument, watchStart])
+  }, [frameDocument, watchStart, panelKey, launchPlacement, pageFrame])
 
   // The extension was disabled, updated or reloaded: the port is done.
   useEffect(() => {
-    if (revoked) bridgeRef.current?.revoke("deactivated")
-  }, [revoked])
+    if (!revoked) return
+    bridgeRef.current?.revoke("deactivated")
+    windowCallsRef.current.dismiss()
+    const pageFrameId = pageFrameIdRef.current
+    if (pageFrameId !== null) {
+      disconnectPageFrame(panelKey, pageFrameId)
+      pageFrameIdRef.current = null
+    }
+  }, [revoked, panelKey])
 
   const title = resolveLocalizedText(view.panel.title, locale)
 
@@ -413,6 +529,7 @@ function FramePanel({
           title={title}
           srcDoc={frameDocument.html}
           sandbox={FRAME_SANDBOX}
+          allow={FRAME_ALLOW}
           referrerPolicy="no-referrer"
           className="block w-full border-0 bg-transparent"
           style={{ height: height ?? "100%", minHeight: "100%" }}
@@ -483,6 +600,7 @@ function FramePanel({
         </PanelMessage>
       ) : null}
       {revoked ? <PanelMessage>{t("revoked")}</PanelMessage> : null}
+      {windowCalls.dialog}
     </div>
   )
 }

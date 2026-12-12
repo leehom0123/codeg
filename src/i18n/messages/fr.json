@@ -6739,6 +6739,7 @@
     "detailInfo": "Détails",
     "detailBranch": "Branche",
     "detailSource": "Source",
+    "detailExtSourceBy": "Créée par l'extension {extension}",
     "detailMergeCommit": "Commit de fusion",
     "detailChanges": "Modifications",
     "detailScheduled": "Démarrage prévu",
@@ -7890,7 +7891,8 @@
         "mcp": "MCP",
         "prompt": "Prompts",
         "assistant": "Assistants",
-        "plugin": "Plugins"
+        "plugin": "Plugins",
+        "extension": "Extensions"
       },
       "kind": {
         "skill": "Compétence",
@@ -13805,12 +13807,19 @@
         "description": "Sa page n'a pas ouvert sa connexion à Codeg en {seconds} secondes. Un panneau qui n'utilise pas cette connexion peut ignorer ce message.",
         "proxyHint": "Si Codeg est derrière un proxy d'authentification (comme Cloudflare Access), le proxy bloque peut-être les fichiers du panneau. Laissez passer sans la connexion du proxy les requêtes GET vers {path} : chacune porte son propre jeton d'accès de courte durée, et les réponses sont isolées dans un bac à sable.",
         "dismiss": "Masquer"
+      },
+      "openUrl": {
+        "title": "Ouvrir ce lien ?",
+        "description": "{name} veut ouvrir cette adresse en dehors de Codeg :",
+        "always": "Toujours autoriser l’ouverture de {origin}",
+        "open": "Ouvrir",
+        "cancel": "Annuler",
+        "rememberFailed": "Impossible de mémoriser ce site ; la question sera reposée la prochaine fois"
       }
     },
     "U1": {
       "common": {
         "cancel": "Annuler",
-        "close": "Fermer",
         "done": "Terminé",
         "loading": "Chargement…"
       },
@@ -13846,22 +13855,21 @@
       },
       "row": {
         "version": "v{version}",
-        "dev": "dev",
-        "approved": "Approuvée",
         "updateTo": "Mise à jour vers {version}",
-        "updateAvailable": "Mise à jour disponible"
+        "updateAvailable": "Mise à jour disponible",
+        "devLink": "Développement local"
       },
       "rowActions": {
         "confirmDev": "Examiner",
-        "repair": "Corriger les réglages",
+        "repair": "Configurer",
         "restart": "Redémarrer",
         "reinstall": "Réinstaller",
         "update": "Mettre à jour"
       },
       "source": {
         "official": "Centre officiel des extensions",
-        "approved": "Un mainteneur a approuvé cette révision",
-        "notApproved": "Non approuvée",
+        "approved": "Vérifiée et approuvée par Codeg",
+        "notApproved": "Codeg a retiré son approbation",
         "notReviewed": "Non vérifiée officiellement",
         "npm": "Depuis npm",
         "github": "Depuis GitHub",
@@ -13871,31 +13879,36 @@
         "dev": "Développement local",
         "other": "Depuis {kind}"
       },
+      "srnStatus": {
+        "label": "Centre officiel",
+        "notChecked": "Pas encore vérifié",
+        "ok": "Normal",
+        "itemUnavailable": "Retirée du centre officiel",
+        "revisionWithdrawn": "Le centre officiel a retiré cette révision",
+        "approvalWithdrawn": "Le centre officiel a retiré son approbation",
+        "consentMismatch": "Ses autorisations diffèrent de celles du centre officiel",
+        "advisory": "Le centre officiel recommande de la désactiver (avis {id})",
+        "shownOnly": "À titre d’information : Codeg ne l’arrête pas pour autant"
+      },
       "status": {
         "pendingCleanup": "Suppression…",
         "switching": "Changement en cours…",
         "switchingTo": "Mise à jour vers {version}…",
         "stopping": "Arrêt…",
-        "suspended": {
-          "itemUnavailable": "Retirée du centre officiel",
-          "revisionWithdrawn": "Le centre officiel a retiré cette révision",
-          "approvalWithdrawn": "Le centre officiel a retiré son approbation",
-          "advisory": "Suspendue par le centre officiel (avis {id})",
-          "other": "Suspendue par le centre officiel"
-        },
-        "tampered": "Fichiers modifiés, réinstallez-la",
         "needsNewerCodeg": "Nécessite Codeg {required}",
         "unsupportedPlatform": "Indisponible sur cette plateforme",
         "pausedForDevLink": "En pause · un lien de développement tourne à la place",
         "disabled": "Désactivée",
-        "settingsNeedRepair": "Les réglages sont à corriger",
+        "settingsNeedRepair": "Prête dès que ses réglages sont remplis",
         "needsNode": "Nécessite Node.js {required}",
         "needsNodeFound": "Nécessite Node.js {required} (trouvé : {found})",
         "errored": "Erreur : {message}",
-        "unknown": "État inconnu"
+        "unknown": "État inconnu",
+        "on": "Activée"
       },
       "runtime": {
         "notRunning": "Arrêtée",
+        "idle": "En attente, démarre au besoin",
         "starting": "Démarrage…",
         "running": "En cours d’exécution",
         "restarting": "Redémarrage (tentative {attempt})",
@@ -13984,10 +13997,6 @@
         "none": "Les autorisations sont les mêmes ; le code a changé."
       },
       "actions": {
-        "enabled": "Activée",
-        "disabled": "Désactivée",
-        "settings": "Réglages",
-        "logs": "Journaux",
         "more": "Plus",
         "restart": "Redémarrer",
         "checkUpdates": "Rechercher des mises à jour",
@@ -14001,34 +14010,26 @@
         "enableFailed": "Impossible d’activer l’extension",
         "disableFailed": "Impossible de désactiver l’extension",
         "restartFailed": "Impossible de redémarrer l’extension",
-        "replaceMismatch": "Cette source contient {found}, pas {expected}. Rien n’a été modifié."
+        "replaceMismatch": "Cette source contient {found}, pas {expected}. Rien n’a été modifié.",
+        "disable": "Désactiver",
+        "enable": "Activer",
+        "manage": "Gérer",
+        "reinstall": "Réinstaller…"
       },
       "detail": {
         "back": "Extensions",
         "loadFailed": "Impossible de lire cette extension.",
         "source": "Source",
-        "from": "Provenance",
-        "srnItem": "Élément {ref} · révision {revision}",
         "integrity": {
-          "label": "État",
-          "intact": "Identique à l’installation",
-          "tampered": "Fichiers modifiés, réinstallez-la",
-          "notChecked": "Non vérifié : un dossier de développement change pendant que vous travaillez",
           "treeHash": "Empreinte de l’arbre {hash}"
         },
         "updates": {
-          "label": "Mises à jour",
           "checking": "Vérification…",
           "failed": "La vérification a échoué : {message}",
           "never": "Pas encore vérifié",
-          "upToDate": "À jour",
-          "available": "Une mise à jour est disponible",
-          "availableVersion": "La version {version} est disponible",
           "pinned": "Fixée sur une version exacte : aucune mise à jour n’est proposée",
           "notChecked": "Cette source n’est pas vérifiée pour les mises à jour",
-          "unknown": "Résultat inconnu",
-          "checkedAt": "Vérifié {time}",
-          "checkNow": "Vérifier maintenant"
+          "checkedAt": "Vérifié {time}"
         },
         "grants": "Ce qu’elle peut faire",
         "grantsHint": "Ce que vous avez accepté à l’installation",
@@ -14052,14 +14053,24 @@
           "terminalTheme": "Couleurs de terminal « {title} »",
           "quickMessage": "Message rapide « {title} »",
           "automation": "Modèle d’automatisation « {title} »",
-          "settings": "{count, plural, one {# réglage} other {# réglages}}"
+          "settings": "{count, plural, one {# réglage} other {# réglages}}",
+          "darkOnly": "Mode sombre uniquement",
+          "lightOnly": "Mode clair uniquement",
+          "hint": "Ce qu’elle ajoute à Codeg"
         },
-        "more": "Plus",
-        "settingsLabel": "Réglages",
-        "settingsSummary": "{count, plural, one {# réglage} other {# réglages}}{secrets, plural, =0 {} one {, dont # secret} other {, dont # secrets}}",
-        "noSettings": "Aucun réglage",
         "data": "Données",
-        "installedAt": "Installée"
+        "installedAt": "Installée",
+        "review": "Vérification",
+        "allowedSites": {
+          "label": "Sites autorisés",
+          "hint": "Ses panneaux ouvrent les liens vers ces sites sans demander.",
+          "remove": "Ne plus autoriser {origin}",
+          "removeFailed": "Impossible de retirer le site"
+        },
+        "channel": "Canal",
+        "reviewed": "Vérifiée officiellement",
+        "noReadme": "Cette extension n’a pas de description.",
+        "info": "Version et origine"
       },
       "install": {
         "title": "Installer une extension",
@@ -14118,7 +14129,7 @@
           "title": "Source",
           "from": "Actuelle",
           "to": "Nouvelle",
-          "keeps": "Ses données, ses réglages et ses réglages secrets sont conservés. Les réglages conservés sont vérifiés par la nouvelle version ; s’ils ne passent pas et ne peuvent pas être migrés, l’extension attend qu’ils soient corrigés."
+          "keeps": "Ses données, ses réglages et ses réglages secrets sont conservés. Les réglages conservés sont vérifiés par la nouvelle version ; s’ils ne conviennent pas et ne peuvent pas être migrés, l’extension attend que vous les remplissiez à nouveau."
         },
         "versionChange": "Version {from} → {to}",
         "agreeAgain": "Vous devez accepter à nouveau : les autorisations ou le code ont changé. Sinon, la version actuelle reste.",
@@ -14141,7 +14152,8 @@
         },
         "installed": "{title} est installée",
         "updated": "{title} est mise à jour en {version}",
-        "settingsNeedRepair": "{title} attend que ses réglages soient corrigés"
+        "settingsNeedRepair": "{title} est installée. Remplissez ses réglages pour commencer à l’utiliser.",
+        "updatedNeedsSettings": "{title} est mise à jour en {version}. Vérifiez ses réglages pour continuer à l’utiliser."
       },
       "uninstall": {
         "title": "Désinstaller {title} ?",
@@ -14153,13 +14165,13 @@
         "done": "{title} est désinstallée"
       },
       "settings": {
-        "title": "{title} · Réglages",
         "autoAnswer": "Répondre automatiquement aux autorisations",
         "autoAnswerHint": "Permet à cette extension de répondre à votre place aux demandes d’autorisation des agents (son hook et permissions/respond comptent tous deux). Désactivé : ses réponses ne s’appliquent jamais et les demandes vous parviennent comme d’habitude. Fourni par Codeg.",
-        "autoAnswerFailed": "Impossible de modifier les réponses automatiques aux autorisations"
+        "autoAnswerFailed": "Impossible de modifier les réponses automatiques aux autorisations",
+        "noOtherSettings": "Elle n’a pas d’autres réglages.",
+        "fromCodeg": "Fourni par Codeg"
       },
       "logs": {
-        "title": "Journaux · {title}",
         "runtimeWithPid": "{runtime} · pid {pid}",
         "filter": "Afficher",
         "all": "Tout",
@@ -14244,7 +14256,6 @@
         "pausedNote": "La copie installée est en pause jusqu’à ce que vous déliiez le dossier.",
         "failed": "Le dossier n’a pas été chargé.",
         "consentRequired": "Ses autorisations ont changé : confirmez pour la relancer",
-        "watching": "Surveille les modifications",
         "unlinked": "Le dossier est délié",
         "unlinkedResumes": "Le dossier est délié. La copie installée de cette extension, s’il y en a une, fonctionne à nouveau.",
         "unlinkFailed": "Impossible de délier le dossier"
@@ -14265,7 +14276,72 @@
         "switchOff": "Activez « Expérimental : Extensions » dans Réglages › Général pour installer des extensions.",
         "catalogOff": "Sur ce Codeg, seul le centre officiel des extensions est fermé. Les extensions d’un index, de npm, de GitHub, d’un lien ou d’un dossier local peuvent toujours être installées.",
         "searchLabel": "Rechercher dans cet index",
-        "searchPlaceholder": "Rechercher des extensions dans cet index"
+        "searchPlaceholder": "Rechercher des extensions dans cet index",
+        "manage": "Gérer"
+      },
+      "channel": {
+        "official": "Centre officiel des extensions de Codeg",
+        "npm": "npm",
+        "github": "GitHub",
+        "directory": "Un dossier de cet ordinateur",
+        "archive": "Un lien de téléchargement",
+        "index": "Index d’extensions {name}",
+        "dev": "Un dossier de développement (lié)"
+      },
+      "badge": {
+        "needsConsent": "À confirmer",
+        "on": "Activée",
+        "running": "En cours",
+        "idle": "En attente",
+        "starting": "Démarrage",
+        "restarting": "Redémarrage",
+        "stopping": "Arrêt",
+        "errored": "Erreur",
+        "needsNode": "Node.js requis",
+        "unknown": "Inconnu",
+        "disabled": "Désactivée",
+        "needsSettings": "À configurer",
+        "needsNewerCodeg": "Mettre à jour Codeg",
+        "unsupported": "Non prise en charge",
+        "paused": "En pause",
+        "cleaning": "Nettoyage",
+        "updating": "Mise à jour"
+      },
+      "version": {
+        "title": "Version",
+        "devHint": "La version du dossier ; rechargée à chaque enregistrement",
+        "devNoCheck": "Pas de vérification des mises à jour",
+        "updating": "Mise à jour en cours",
+        "available": "Mise à jour disponible",
+        "latest": "À jour",
+        "pinned": "Version fixée",
+        "current": "Actuelle",
+        "next": "Nouvelle version",
+        "newer": "Plus récente",
+        "installedOn": "Installée le {date}",
+        "updateHint": "Avant la mise à jour, vous verrez si les autorisations changent.",
+        "updateTo": "Mettre à jour vers v{version}…",
+        "update": "Mettre à jour…",
+        "revision": "Publication {revision}"
+      },
+      "strip": {
+        "resident": "Processus résident",
+        "onDemand": "Démarre à la demande",
+        "pid": "pid {pid}",
+        "watching": "Se recharge quand le dossier change",
+        "idleHint": "Démarre quand il le faut et s’arrête après un moment d’inactivité",
+        "noCode": "N’exécute pas de code",
+        "disabledHint": "Ses panneaux, entrées de barre latérale, outils et hooks sont retirés ; réglages et données conservés",
+        "disabledNoCodeHint": "Ce qu’elle ajoute est retiré ; réactivez-la pour le retrouver",
+        "needsSettings": "Il manque des réglages pour fonctionner",
+        "needsSettingsHint": "Remplissez les réglages obligatoires et enregistrez ; elle démarrera seule",
+        "fill": "Remplir"
+      },
+      "tabs": {
+        "about": "À propos",
+        "settings": "Réglages",
+        "grants": "Autorisations et contributions",
+        "logs": "Journaux"
       }
     },
     "U3": {
@@ -14300,8 +14376,8 @@
       "retry": "Réessayer",
       "noSettings": "Cette extension n’a aucun paramètre.",
       "repair": {
-        "title": "Les paramètres doivent être corrigés",
-        "hint": "Corrigez les champs ci-dessous et enregistrez. L’extension est réactivée dès que ses paramètres conviennent."
+        "title": "Terminez les réglages",
+        "hint": "Remplissez les champs ci-dessous et enregistrez. L’extension démarre dès que ses réglages sont complets."
       },
       "issueAt": "{key} : {message}",
       "changed": "Les paramètres ont changé depuis l’ouverture du formulaire. Il affiche maintenant les paramètres actuels ; vérifiez-les et enregistrez de nouveau.",
@@ -14313,7 +14389,8 @@
       "actions": {
         "save": "Enregistrer",
         "reset": "Rétablir les valeurs par défaut",
-        "cancel": "Annuler"
+        "cancel": "Annuler",
+        "close": "Fermer"
       },
       "range": {
         "between": "{min}–{max}",
@@ -14385,7 +14462,9 @@
         "noComposer": "Aucune zone de message à remplir",
         "copied": "Copié",
         "copyFailed": "Impossible de copier",
-        "unsupportedUrl": "Impossible d’ouvrir ce lien"
+        "unsupportedUrl": "Impossible d’ouvrir ce lien",
+        "launchTooLarge": "Les données de lancement du panneau sont trop volumineuses (4 Ko au maximum)",
+        "launchFailed": "Ce panneau ne peut pas être ouvert ici"
       },
       "confirm": {
         "confirm": "Confirmer",
@@ -14400,7 +14479,13 @@
         "sectionDescription": "Les couleurs du texte et du fond du terminal. Les extensions peuvent ajouter des jeux de couleurs.",
         "label": "Jeu de couleurs du terminal",
         "follow": "Suivre le thème de l’interface"
-      }
+      },
+      "darkOnly": "Sombre uniquement",
+      "lightOnly": "Clair uniquement",
+      "darkOnlyHint": "{title} ne stylise que le mode sombre. En mode clair, les couleurs de Codeg sont utilisées.",
+      "lightOnlyHint": "{title} ne stylise que le mode clair. En mode sombre, les couleurs de Codeg sont utilisées.",
+      "switchToDark": "Passer en mode sombre",
+      "switchToLight": "Passer en mode clair"
     },
     "X3": {
       "sentBy": "Envoyé par l’extension {name}",

@@ -71,6 +71,10 @@ export interface ExtensionTimelineItemsProps {
 
 const NO_ITEMS: readonly TimelineItem[] = []
 
+/** How long after a timeline-changed event the items are read again: a
+ *  burst of events (an extension appending several) is one read. */
+const REREAD_DELAY_MS = 150
+
 const ExtensionSurfaceVisibleContext = createContext(true)
 
 /**
@@ -195,8 +199,9 @@ export function timelineItemFrameCalls(
 
 /**
  * The conversation's items, read while `enabled`: subscribed first, then
- * read; read again on a timeline-changed event for this conversation and on
- * a reconnect. A late answer of an earlier read is dropped.
+ * read; read again on a reconnect, and {@link REREAD_DELAY_MS} after a
+ * timeline-changed event for this conversation (the events meanwhile join
+ * that read). A late answer of an earlier read is dropped.
  */
 function useTimelineItems(
   conversationId: number,
@@ -213,6 +218,7 @@ function useTimelineItems(
     let disposed = false
     let request = 0
     let unlisten: (() => void) | undefined
+    let reread: ReturnType<typeof setTimeout> | null = null
 
     const read = () => {
       const sent = ++request
@@ -230,7 +236,11 @@ function useTimelineItems(
     void (async () => {
       try {
         const dispose = await onTimelineChanged((payload) => {
-          if (payload.conversationId === target) read()
+          if (payload.conversationId !== target || reread !== null) return
+          reread = setTimeout(() => {
+            reread = null
+            read()
+          }, REREAD_DELAY_MS)
         })
         if (disposed) {
           dispose()
@@ -245,6 +255,7 @@ function useTimelineItems(
     const offReconnect = onTransportReconnect(read)
     return () => {
       disposed = true
+      if (reread !== null) clearTimeout(reread)
       unlisten?.()
       offReconnect?.()
     }
@@ -406,12 +417,12 @@ function ItemCard({
   const text = useExtensionText()
   const windowContext = useExtensionPanelContext()
   const visible = useExtensionSurfaceVisible()
-  const context = useMemo<PanelContext>(
-    () => ({
-      folderId: windowContext.folderId ?? null,
-      conversationId: String(conversationId),
-    }),
-    [windowContext.folderId, conversationId]
+  // No context until the window's place is known (`useExtensionPanelContext`).
+  const known = windowContext !== null
+  const folderId = windowContext?.folderId ?? null
+  const context = useMemo<PanelContext | null>(
+    () => (known ? { folderId, conversationId: String(conversationId) } : null),
+    [known, folderId, conversationId]
   )
   const spec = declaration.spec
     ? (mountsOf(extension)?.timelineSpecs?.[declaration.id] ?? null)

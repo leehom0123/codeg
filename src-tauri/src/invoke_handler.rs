@@ -1047,6 +1047,7 @@ mod group_24 {
 mod extensions {
     command_group! {
         crate::commands::extensions::extensions_contributions,
+        crate::commands::extensions::extensions_set_shown_locale,
         crate::commands::extensions::extensions_contribution_deltas,
         crate::commands::extensions::extensions_panel_request,
         crate::commands::extensions::extensions_command_invoke,
@@ -1071,6 +1072,8 @@ mod extensions {
         crate::commands::extensions::extensions_settings_reset,
         crate::commands::extensions::extensions_settings_set_secret,
         crate::commands::extensions::extensions_set_auto_answer_permissions,
+        crate::commands::extensions::extensions_open_url_origins,
+        crate::commands::extensions::extensions_set_open_url_origin,
         crate::commands::extensions::extensions_sources_get,
         crate::commands::extensions::extensions_index_add,
         crate::commands::extensions::extensions_index_remove,

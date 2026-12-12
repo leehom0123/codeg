@@ -2598,6 +2598,10 @@ pub fn build_router_with_srn(
             post(handlers::extensions::extensions_contributions),
         )
         .route(
+            "/extensions_set_shown_locale",
+            post(handlers::extensions::extensions_set_shown_locale),
+        )
+        .route(
             "/extensions_contribution_deltas",
             post(handlers::extensions::extensions_contribution_deltas),
         )
@@ -2688,6 +2692,14 @@ pub fn build_router_with_srn(
         .route(
             "/extensions_set_auto_answer_permissions",
             post(handlers::extensions::extensions_set_auto_answer_permissions),
+        )
+        .route(
+            "/extensions_open_url_origins",
+            post(handlers::extensions::extensions_open_url_origins),
+        )
+        .route(
+            "/extensions_set_open_url_origin",
+            post(handlers::extensions::extensions_set_open_url_origin),
         )
         .route(
             "/extensions_sources_get",

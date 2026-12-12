@@ -77,6 +77,7 @@ mod m20261201_000001_personal_agent_handoff;
 mod m20261206_000001_personal_agent_turn_step;
 mod m20261207_000001_extensions;
 mod m20261208_000001_extension_timeline;
+mod m20261209_000001_work_task_extension_source;
 
 /// What some migrations froze of the app's code as it was when they were
 /// written, so what they convert never changes with it. Public so the root
@@ -170,6 +171,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261206_000001_personal_agent_turn_step::Migration),
             Box::new(m20261207_000001_extensions::Migration),
             Box::new(m20261208_000001_extension_timeline::Migration),
+            Box::new(m20261209_000001_work_task_extension_source::Migration),
         ]
     }
 }
@@ -290,6 +292,7 @@ mod tests {
             "m20261206_000001_personal_agent_turn_step",
             "m20261207_000001_extensions",
             "m20261208_000001_extension_timeline",
+            "m20261209_000001_work_task_extension_source",
         ];
         assert_eq!(names, released);
     }

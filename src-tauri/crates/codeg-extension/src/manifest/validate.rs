@@ -34,6 +34,7 @@
 //! | a panel has placements, without repeats | `noPlacements`, `duplicatePlacement` |
 //! | `nav` needs the `page` placement | `navWithoutPage` |
 //! | at most one panel has `nav` | `multipleNavPanels` |
+//! | a panel's `actions`: at most 3, ids unique in the panel, the `page` placement, an action without `command` only on a frame panel, `command` names one of `contributes.commands` | `tooManyPanelActions`, `duplicatePanelAction`, `panelActionsWithoutPage`, `panelActionWithoutCommand`, `unknownReference` |
 //! | a frame panel's entry is an `.html` file under `ui/`; a declarative entry is `.json` | `frameEntryInvalid`, `declarativeEntryNotJson` |
 //! | a hook's `timeoutMs` is 1–10000 | `hookTimeoutOutOfRange` |
 //! | at most 3 status bar items | `tooManyStatusBarItems` |
@@ -68,14 +69,15 @@ use crate::platform_key::PlatformKey;
 use crate::settings::{check_setting_value, setting_references, SettingsProblem};
 use crate::text::{locale_eq, LocalizedText, APP_LOCALES};
 use crate::tree_hash::{
-    digest_tree, resolve_link_target, ExecutableBits, TreeDigest, TreeEntry, TreeHashError,
+    check_package_path, digest_tree, resolve_link_target, ExecutableBits, TreeDigest, TreeEntry,
+    TreeHashError,
 };
 
 use super::{
     AgentContribution, AgentDistribution, AutomationTrigger, ContributionKind, HookOnError,
-    Manifest, McpAgents, PanelPlacement, PanelUi, RuntimeSpec, SettingField, SettingType,
-    CONTRIBUTION_KEYS, HOST_API_MAJOR, MANIFEST_FILE_NAME, MANIFEST_FORMAT, MAX_HOOK_TIMEOUT_MS,
-    MAX_STATUS_BAR_ITEMS,
+    Manifest, McpAgents, PanelContribution, PanelPlacement, PanelUi, RuntimeSpec, SettingField,
+    SettingType, CONTRIBUTION_KEYS, HOST_API_MAJOR, MANIFEST_FILE_NAME, MANIFEST_FORMAT,
+    MAX_HOOK_TIMEOUT_MS, MAX_PANEL_ACTIONS, MAX_STATUS_BAR_ITEMS,
 };
 
 /// Longest `ext~<ext_id>~<agent_id>`, the custom agent id rule of
@@ -475,6 +477,27 @@ pub enum ManifestProblem {
         /// The panels that declare it.
         panels: Vec<String>,
     },
+    /// A panel declares more page header actions than allowed.
+    #[error("{count} page actions; at most {max}")]
+    TooManyPanelActions {
+        /// How many are declared.
+        count: u32,
+        /// The maximum, 3.
+        max: u32,
+    },
+    /// Two actions of a panel share an id.
+    #[error("action id {id:?} is used twice in the panel")]
+    DuplicatePanelAction {
+        /// The repeated id.
+        id: String,
+    },
+    /// `actions` without the `page` placement.
+    #[error("`actions` needs the `page` placement")]
+    PanelActionsWithoutPage,
+    /// An action without `command` on a panel that is not a frame panel
+    /// (only an iframe gets `frame/action`).
+    #[error("an action without `command` needs a frame panel (`ui: \"frame\"`)")]
+    PanelActionWithoutCommand,
     /// A frame panel without an `.html` entry under `ui/`.
     #[error("a frame panel needs an `.html` entry under `ui/`")]
     FrameEntryInvalid,
@@ -944,6 +967,16 @@ pub struct LoadedPackage {
     pub manifest: Manifest,
     /// Its tree: hash, entries, totals.
     pub digest: TreeDigest,
+    /// Warnings (no errors).
+    pub warnings: Vec<ManifestIssue>,
+}
+
+/// A linked development folder that passed the checks of
+/// [`load_linked_folder`] (no tree, no digest).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadedFolder {
+    /// Its manifest.
+    pub manifest: Manifest,
     /// Warnings (no errors).
     pub warnings: Vec<ManifestIssue>,
 }
@@ -1723,6 +1756,7 @@ fn check_panels(manifest: &Manifest, report: &mut ValidationReport) {
         if panel.nav.is_some() && !panel.has_placement(PanelPlacement::Page) {
             report.error(format!("{base}/nav"), ManifestProblem::NavWithoutPage);
         }
+        check_panel_actions(manifest, panel, &base, report);
         match panel.ui {
             PanelUi::Frame => {
                 let ok = panel.entry.as_ref().is_some_and(|entry| {
@@ -1764,6 +1798,65 @@ fn check_panels(manifest: &Manifest, report: &mut ValidationReport) {
                 max: MAX_STATUS_BAR_ITEMS as u32,
             },
         );
+    }
+}
+
+/// A panel's page header actions (API 1.3).
+fn check_panel_actions(
+    manifest: &Manifest,
+    panel: &PanelContribution,
+    base: &str,
+    report: &mut ValidationReport,
+) {
+    if panel.actions.is_empty() {
+        return;
+    }
+    if panel.actions.len() > MAX_PANEL_ACTIONS {
+        report.error(
+            format!("{base}/actions"),
+            ManifestProblem::TooManyPanelActions {
+                count: u32::try_from(panel.actions.len()).unwrap_or(u32::MAX),
+                max: MAX_PANEL_ACTIONS as u32,
+            },
+        );
+    }
+    if !panel.has_placement(PanelPlacement::Page) {
+        report.error(
+            format!("{base}/actions"),
+            ManifestProblem::PanelActionsWithoutPage,
+        );
+    }
+    let commands: BTreeSet<&str> = manifest
+        .contributes
+        .commands
+        .iter()
+        .map(|command| command.id.as_str())
+        .collect();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for (index, action) in panel.actions.iter().enumerate() {
+        let at = format!("{base}/actions/{index}");
+        if !seen.insert(action.id.as_str()) {
+            report.error(
+                format!("{at}/id"),
+                ManifestProblem::DuplicatePanelAction {
+                    id: action.id.as_str().to_owned(),
+                },
+            );
+        }
+        match &action.command {
+            Some(command) if !commands.contains(command.as_str()) => report.error(
+                format!("{at}/command"),
+                ManifestProblem::UnknownReference {
+                    contribution: ContributionKind::Command,
+                    id: command.as_str().to_owned(),
+                },
+            ),
+            Some(_) => {}
+            None if panel.ui != PanelUi::Frame => {
+                report.error(at, ManifestProblem::PanelActionWithoutCommand)
+            }
+            None => {}
+        }
     }
 }
 
@@ -2210,6 +2303,13 @@ fn check_texts(manifest: &Manifest, report: &mut ValidationReport) {
             &format!("/contributes/panels/{index}/title"),
             &panel.title,
         );
+        for (action_index, action) in panel.actions.iter().enumerate() {
+            check_locales(
+                report,
+                &format!("/contributes/panels/{index}/actions/{action_index}/title"),
+                &action.title,
+            );
+        }
     }
     for (index, theme) in c.themes.iter().enumerate() {
         check_locales(
@@ -2815,7 +2915,7 @@ impl<'a> FileIndex<'a> {
     }
 }
 
-fn require_file(index: &FileIndex<'_>, report: &mut ValidationReport, pointer: &str, file: &str) {
+fn require_file(index: &Files<'_>, report: &mut ValidationReport, pointer: &str, file: &str) {
     match index.lookup(file) {
         FileLookup::File(_) => {}
         FileLookup::Directory => report.error(
@@ -2840,20 +2940,72 @@ pub fn validate_package(
     digest: &TreeDigest,
     rules: &PackageRules,
 ) -> ValidationReport {
+    let index = Files::Tree(FileIndex::new(digest));
+    let mut report = check_named_files(manifest, &index, rules);
+    if let Some(limits) = &rules.limits {
+        check_limits(manifest, digest, &index, limits, &mut report);
+    }
+    report
+}
+
+/// The package's files as [`require_file`] looks them up: from the package's
+/// tree, or straight from the disk (a linked development folder, see
+/// [`load_linked_folder`]).
+enum Files<'a> {
+    Tree(FileIndex<'a>),
+    Disk(&'a Path),
+}
+
+impl Files<'_> {
+    fn lookup(&self, path: &str) -> FileLookup {
+        match self {
+            Files::Tree(index) => index.lookup(path),
+            Files::Disk(root) => lookup_on_disk(root, path),
+        }
+    }
+}
+
+/// What is at the package path `path` under `root` on disk, links followed
+/// wherever they point (a linked folder runs as it is). A path that would
+/// leave `root` lexically (a valid manifest names none) is missing.
+fn lookup_on_disk(root: &Path, path: &str) -> FileLookup {
+    if path.is_empty() {
+        return FileLookup::Directory;
+    }
+    if check_package_path(path).is_err() {
+        return FileLookup::Missing;
+    }
+    let mut full = root.to_path_buf();
+    for segment in path.split('/') {
+        full.push(segment);
+    }
+    match fs::metadata(&full) {
+        Ok(meta) if meta.is_file() => FileLookup::File(meta.len()),
+        Ok(meta) if meta.is_dir() => FileLookup::Directory,
+        _ => FileLookup::Missing,
+    }
+}
+
+/// The files `manifest` names (icons, entry points, specs) exist in `index`
+/// as files, and a binary runtime has one for `rules.platform`.
+fn check_named_files(
+    manifest: &Manifest,
+    index: &Files<'_>,
+    rules: &PackageRules,
+) -> ValidationReport {
     let mut report = ValidationReport::default();
-    let index = FileIndex::new(digest);
 
     if let Some(file) = manifest.icon.as_ref().and_then(|icon| icon.file()) {
-        require_file(&index, &mut report, "/icon", file);
+        require_file(index, &mut report, "/icon", file);
     }
     match &manifest.runtime {
         Some(RuntimeSpec::Node { main, .. }) => {
-            require_file(&index, &mut report, "/runtime/main", main.as_str());
+            require_file(index, &mut report, "/runtime/main", main.as_str());
         }
         Some(RuntimeSpec::Binary { binary }) => {
             for (platform, path) in binary {
                 require_file(
-                    &index,
+                    index,
                     &mut report,
                     &format!("/runtime/binary/{platform}"),
                     path.as_str(),
@@ -2877,21 +3029,26 @@ pub fn validate_package(
     for (position, panel) in manifest.contributes.panels.iter().enumerate() {
         let base = format!("/contributes/panels/{position}");
         if let Some(entry) = &panel.entry {
-            require_file(
-                &index,
-                &mut report,
-                &format!("{base}/entry"),
-                entry.as_str(),
-            );
+            require_file(index, &mut report, &format!("{base}/entry"), entry.as_str());
         }
         if let Some(file) = panel.icon.as_ref().and_then(|icon| icon.file()) {
-            require_file(&index, &mut report, &format!("{base}/icon"), file);
+            require_file(index, &mut report, &format!("{base}/icon"), file);
+        }
+        for (action_index, action) in panel.actions.iter().enumerate() {
+            if let Some(file) = action.icon.file() {
+                require_file(
+                    index,
+                    &mut report,
+                    &format!("{base}/actions/{action_index}/icon"),
+                    file,
+                );
+            }
         }
     }
     for (position, server) in manifest.contributes.mcp.iter().enumerate() {
         if let Some(path) = server.command.file() {
             require_file(
-                &index,
+                index,
                 &mut report,
                 &format!("/contributes/mcp/{position}/command"),
                 path.as_str(),
@@ -2901,12 +3058,12 @@ pub fn validate_package(
     for (position, agent) in manifest.contributes.agents.iter().enumerate() {
         let base = format!("/contributes/agents/{position}");
         if let Some(file) = agent.icon.as_ref().and_then(|icon| icon.file()) {
-            require_file(&index, &mut report, &format!("{base}/icon"), file);
+            require_file(index, &mut report, &format!("{base}/icon"), file);
         }
         if let AgentDistribution::Bundled(bundled) = &agent.distribution {
             if let Some(node) = &bundled.node {
                 require_file(
-                    &index,
+                    index,
                     &mut report,
                     &format!("{base}/distribution/bundled/node"),
                     node.as_str(),
@@ -2914,7 +3071,7 @@ pub fn validate_package(
             }
             for (platform, path) in &bundled.binary {
                 require_file(
-                    &index,
+                    index,
                     &mut report,
                     &format!("{base}/distribution/bundled/binary/{platform}"),
                     path.as_str(),
@@ -2937,7 +3094,7 @@ pub fn validate_package(
     for (position, template) in manifest.contributes.automation_templates.iter().enumerate() {
         if let Some(file) = template.icon.as_ref().and_then(|icon| icon.file()) {
             require_file(
-                &index,
+                index,
                 &mut report,
                 &format!("/contributes/automationTemplates/{position}/icon"),
                 file,
@@ -2949,7 +3106,7 @@ pub fn validate_package(
     for (position, item) in c.timeline_items.iter().enumerate() {
         if let Some(spec) = &item.spec {
             require_file(
-                &index,
+                index,
                 &mut report,
                 &format!("/contributes/timelineItems/{position}/spec"),
                 spec.as_str(),
@@ -2994,71 +3151,78 @@ pub fn validate_package(
     for (base, icon) in icons {
         if let Some(file) = icon.and_then(|icon| icon.file()) {
             require_file(
-                &index,
+                index,
                 &mut report,
                 &format!("/contributes/{base}/icon"),
                 file,
             );
         }
     }
+    report
+}
 
-    if let Some(limits) = &rules.limits {
-        if digest.bytes > limits.package_bytes {
-            report.error(
-                "",
-                ManifestProblem::PackageTooLarge {
-                    bytes: digest.bytes,
-                    limit: limits.package_bytes,
-                },
-            );
-        }
-        if digest.files > limits.files {
-            report.error(
-                "",
-                ManifestProblem::TooManyFiles {
-                    files: digest.files,
-                    limit: limits.files,
-                },
-            );
-        }
-        if let Some(RuntimeSpec::Binary { binary }) = &manifest.runtime {
-            for (platform, path) in binary {
-                if let FileLookup::File(bytes) = index.lookup(path.as_str()) {
-                    if bytes > limits.runtime_bytes {
-                        report.error(
-                            format!("/runtime/binary/{platform}"),
-                            ManifestProblem::RuntimeTooLarge {
-                                platform: *platform,
-                                bytes,
-                                limit: limits.runtime_bytes,
-                            },
-                        );
-                    }
-                }
-            }
-        }
-        for (position, panel) in manifest.contributes.panels.iter().enumerate() {
-            if panel.ui != PanelUi::Declarative {
-                continue;
-            }
-            let Some(entry) = &panel.entry else {
-                continue;
-            };
-            if let FileLookup::File(bytes) = index.lookup(entry.as_str()) {
-                if bytes > limits.panel_spec_bytes {
+/// The official channel's size limits, from the tree's totals.
+fn check_limits(
+    manifest: &Manifest,
+    digest: &TreeDigest,
+    index: &Files<'_>,
+    limits: &ExtensionLimits,
+    report: &mut ValidationReport,
+) {
+    if digest.bytes > limits.package_bytes {
+        report.error(
+            "",
+            ManifestProblem::PackageTooLarge {
+                bytes: digest.bytes,
+                limit: limits.package_bytes,
+            },
+        );
+    }
+    if digest.files > limits.files {
+        report.error(
+            "",
+            ManifestProblem::TooManyFiles {
+                files: digest.files,
+                limit: limits.files,
+            },
+        );
+    }
+    if let Some(RuntimeSpec::Binary { binary }) = &manifest.runtime {
+        for (platform, path) in binary {
+            if let FileLookup::File(bytes) = index.lookup(path.as_str()) {
+                if bytes > limits.runtime_bytes {
                     report.error(
-                        format!("/contributes/panels/{position}/entry"),
-                        ManifestProblem::PanelSpecTooLarge {
-                            panel: panel.id.as_str().to_owned(),
+                        format!("/runtime/binary/{platform}"),
+                        ManifestProblem::RuntimeTooLarge {
+                            platform: *platform,
                             bytes,
-                            limit: limits.panel_spec_bytes,
+                            limit: limits.runtime_bytes,
                         },
                     );
                 }
             }
         }
     }
-    report
+    for (position, panel) in manifest.contributes.panels.iter().enumerate() {
+        if panel.ui != PanelUi::Declarative {
+            continue;
+        }
+        let Some(entry) = &panel.entry else {
+            continue;
+        };
+        if let FileLookup::File(bytes) = index.lookup(entry.as_str()) {
+            if bytes > limits.panel_spec_bytes {
+                report.error(
+                    format!("/contributes/panels/{position}/entry"),
+                    ManifestProblem::PanelSpecTooLarge {
+                        panel: panel.id.as_str().to_owned(),
+                        bytes,
+                        limit: limits.panel_spec_bytes,
+                    },
+                );
+            }
+        }
+    }
 }
 
 /// Reads, parses and checks the package in `root`: manifest rules, tree and
@@ -3073,20 +3237,7 @@ pub fn load_package(
     host: &HostCompat,
     rules: &PackageRules,
 ) -> Result<LoadedPackage, ManifestError> {
-    let manifest_path = root.join(MANIFEST_FILE_NAME);
-    let bytes = match fs::read(&manifest_path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Err(ManifestError::invalid("", ManifestProblem::ManifestMissing));
-        }
-        Err(source) => {
-            return Err(ManifestError::Io {
-                path: manifest_path,
-                source,
-            })
-        }
-    };
-    let manifest = parse_manifest(&bytes)?;
+    let manifest = read_package_manifest(root)?;
     let mut report = validate_manifest(&manifest, host);
     let digest = match digest_tree(root, executables) {
         Ok(digest) => digest,
@@ -3115,6 +3266,47 @@ pub fn load_package(
         digest,
         warnings,
     })
+}
+
+/// The manifest in the package root `root`, parsed (not yet validated).
+fn read_package_manifest(root: &Path) -> Result<Manifest, ManifestError> {
+    let manifest_path = root.join(MANIFEST_FILE_NAME);
+    let bytes = match fs::read(&manifest_path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(ManifestError::invalid("", ManifestProblem::ManifestMissing));
+        }
+        Err(source) => {
+            return Err(ManifestError::Io {
+                path: manifest_path,
+                source,
+            })
+        }
+    };
+    parse_manifest(&bytes)
+}
+
+/// [`load_package`] for a linked development folder: the manifest read,
+/// parsed and checked, and every file it names looked up on disk (links
+/// followed wherever they point), without walking or hashing the tree. A
+/// link runs the folder as it is and records no content hash, so nothing
+/// needs the digest; the walk would read all of the folder (`node_modules`,
+/// `.git`) on every reload, and refuse the links out of the folder that a
+/// workspace package manager puts in `node_modules`. `rules.limits` is not
+/// applied (it needs the tree's totals). Blocking file I/O.
+///
+/// `Err(Invalid)` carries every issue found (warnings too); `Ok` carries the
+/// warnings.
+pub fn load_linked_folder(
+    root: &Path,
+    host: &HostCompat,
+    rules: &PackageRules,
+) -> Result<LoadedFolder, ManifestError> {
+    let manifest = read_package_manifest(root)?;
+    let mut report = validate_manifest(&manifest, host);
+    report.extend(check_named_files(&manifest, &Files::Disk(root), rules));
+    let warnings = report.into_result()?;
+    Ok(LoadedFolder { manifest, warnings })
 }
 
 #[cfg(test)]
@@ -3433,6 +3625,103 @@ mod tests {
                 found.iter().any(|(p, pr)| p == path && *pr == problem),
                 "missing {path} {problem:?} in {found:?}"
             );
+        }
+    }
+
+    #[test]
+    fn validate_panel_action_rules() {
+        let action = |id: &str| json!({ "id": id, "title": { "en": "Go" }, "icon": "play" });
+        let manifest = with(
+            with(
+                base(),
+                "runtime",
+                json!({ "node": ">=20", "main": "dist/index.js" }),
+            ),
+            "contributes",
+            json!({
+                "commands": [{ "id": "sync", "title": { "en": "Sync" } }],
+                "panels": [
+                    {
+                        "id": "ok", "title": { "en": "Ok" }, "placements": ["page"],
+                        "ui": "frame", "entry": "ui/ok.html",
+                        "actions": [
+                            { "id": "refresh", "title": { "en": "Refresh", "xx": "?" }, "icon": "refresh-cw" },
+                            { "id": "sync", "title": { "en": "Sync" }, "icon": "media/sync.svg", "command": "sync" }
+                        ]
+                    },
+                    {
+                        "id": "many", "title": { "en": "Many" }, "placements": ["workspace"],
+                        "ui": "frame", "entry": "ui/many.html",
+                        "actions": [action("a"), action("b"), action("a"), action("d")]
+                    },
+                    {
+                        "id": "decl", "title": { "en": "Decl" }, "placements": ["page"],
+                        "ui": "declarative", "entry": "panels/decl.json",
+                        "actions": [
+                            action("frameOnly"),
+                            { "id": "run", "title": { "en": "Run" }, "icon": "play", "command": "nope" },
+                            { "id": "sync", "title": { "en": "Sync" }, "icon": "play", "command": "sync" }
+                        ]
+                    }
+                ]
+            }),
+        );
+        let found = errors_at(&manifest);
+        assert_eq!(
+            found,
+            [
+                (
+                    "/contributes/panels/1/actions".to_owned(),
+                    ManifestProblem::TooManyPanelActions { count: 4, max: 3 },
+                ),
+                (
+                    "/contributes/panels/1/actions".to_owned(),
+                    ManifestProblem::PanelActionsWithoutPage,
+                ),
+                (
+                    "/contributes/panels/1/actions/2/id".to_owned(),
+                    ManifestProblem::DuplicatePanelAction { id: "a".to_owned() },
+                ),
+                (
+                    "/contributes/panels/2/actions/0".to_owned(),
+                    ManifestProblem::PanelActionWithoutCommand,
+                ),
+                (
+                    "/contributes/panels/2/actions/1/command".to_owned(),
+                    ManifestProblem::UnknownReference {
+                        contribution: ContributionKind::Command,
+                        id: "nope".to_owned(),
+                    },
+                ),
+            ]
+        );
+        // The titles' locales are checked like every other text.
+        let report = validate_manifest(&parse_manifest_value(&manifest).expect("parse"), &host());
+        assert!(report.warnings().any(|issue| issue.path
+            == "/contributes/panels/0/actions/0/title/xx"
+            && issue.problem
+                == ManifestProblem::UnknownLocale {
+                    locale: "xx".to_owned()
+                }));
+
+        // The shape: an icon is required, nothing else is allowed, and a
+        // panel without actions writes back without the key.
+        let parsed = parse_manifest_value(&manifest).expect("parse");
+        let panels = &parsed.contributes.panels;
+        assert_eq!(
+            panels[0].actions[1].command.as_ref().map(|c| c.as_str()),
+            Some("sync")
+        );
+        let mut bare = serde_json::to_value(&panels[0]).expect("serialize");
+        bare.as_object_mut().expect("object").remove("actions");
+        let back: PanelContribution = serde_json::from_value(bare.clone()).expect("parse");
+        assert!(back.actions.is_empty());
+        assert_eq!(serde_json::to_value(&back).expect("serialize"), bare);
+        for wrong in [
+            json!({ "id": "a", "title": { "en": "A" } }),
+            json!({ "id": "a", "title": { "en": "A" }, "icon": "play", "badge": 1 }),
+        ] {
+            assert!(serde_json::from_value::<super::super::PanelAction>(wrong).is_err());
         }
     }
 
@@ -3879,6 +4168,63 @@ mod tests {
         assert_eq!(loaded.manifest.id.as_str(), "acme.board");
         assert_eq!(loaded.digest.files, 1);
         assert!(loaded.warnings.is_empty());
+    }
+
+    #[test]
+    fn validate_load_linked_folder_checks_named_files_without_the_tree() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let manifest = with(
+            base(),
+            "runtime",
+            json!({ "node": ">=20", "main": "dist/index.js" }),
+        );
+        fs::write(
+            root.join(MANIFEST_FILE_NAME),
+            serde_json::to_vec_pretty(&manifest).expect("json"),
+        )
+        .expect("write");
+        let rules = PackageRules::self_installed();
+        // The entry file is missing: refused like a package.
+        let missing = load_linked_folder(root, &host(), &rules).expect_err("no entry");
+        assert!(missing.report().is_some_and(|report| report
+            .issues
+            .iter()
+            .any(|issue| matches!(issue.problem, ManifestProblem::FileMissing { .. }))));
+        fs::create_dir_all(root.join("dist")).expect("dist");
+        fs::write(root.join("dist/index.js"), b"x").expect("entry");
+        let loaded = load_linked_folder(root, &host(), &rules).expect("valid folder");
+        assert_eq!(loaded.manifest.id.as_str(), "acme.board");
+        assert!(loaded.warnings.is_empty());
+    }
+
+    /// A workspace package manager links `node_modules` entries out of the
+    /// folder: the package walk refuses that, a linked folder does not.
+    #[cfg(unix)]
+    #[test]
+    fn validate_load_linked_folder_accepts_links_out_of_the_folder() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let outside = tempfile::tempdir().expect("outside");
+        fs::write(outside.path().join("lib.js"), b"y").expect("outside file");
+        let root = dir.path();
+        let manifest = with(
+            base(),
+            "runtime",
+            json!({ "node": ">=20", "main": "dist/index.js" }),
+        );
+        fs::write(
+            root.join(MANIFEST_FILE_NAME),
+            serde_json::to_vec_pretty(&manifest).expect("json"),
+        )
+        .expect("write");
+        fs::create_dir_all(root.join("dist")).expect("dist");
+        fs::write(root.join("dist/index.js"), b"x").expect("entry");
+        fs::create_dir_all(root.join("node_modules")).expect("node_modules");
+        std::os::unix::fs::symlink(outside.path(), root.join("node_modules/dep")).expect("link");
+        let rules = PackageRules::self_installed();
+        assert!(load_package(root, ExecutableBits::FromDisk, &host(), &rules).is_err());
+        let loaded = load_linked_folder(root, &host(), &rules).expect("the folder loads");
+        assert_eq!(loaded.manifest.id.as_str(), "acme.board");
     }
 
     /// `schema/samples/manifest-*.json` (shared with the SDK and SRN) are

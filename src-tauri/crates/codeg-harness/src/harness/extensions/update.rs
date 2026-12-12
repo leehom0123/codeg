@@ -7,8 +7,8 @@
 //! release → newer release; directory and archive URL not checked; index:
 //! the entry's newer version). Official installs are checked through SRN:
 //! the Harness update check (`harness/updates/{mod,model}.rs`, I0's in wave
-//! 1, D30) asks `/resolve` about them with the other categories, keeps the
-//! answer, and calls the guard; this module only reads that for the row.
+//! 1, D30) asks `/resolve` about them with the other categories and keeps
+//! the answer; `srn_status` reads it for the row.
 //!
 //! The frequency is the Harness one (`harness::updates`): the scheduler
 //! there calls [`check`] for the self-installed sources when it runs its own
@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use codeg_extension::cli_wire::UpdatePreviewResponse;
 use codeg_extension::ids::{ContentSha256, ExtensionId};
+use futures::stream::{self, StreamExt};
 // CCR(K0b-rt-1): `ExtensionUpdateStatus` is in `codeg_extension::install::view`.
 use codeg_extension::install::{
     now_ms, ExtensionUpdateStatus, GitRefResolution, InstallChannel, InstallRecord, InstallRecords,
@@ -33,9 +34,9 @@ use codeg_extension::install::{
 use crate::harness::types::Installed;
 use crate::harness::updates::ExtensionUpdates;
 
-use super::guard::{self, SrnAnswer};
 use super::install;
-use super::sources::index::version_spec as index_version_spec;
+use super::sources::index::{in_one_check_round, version_spec as index_version_spec};
+use super::srn_status::{self, SrnAnswer};
 use super::transition::hold;
 use super::{store, ExtensionInstaller, ExtensionsCtx, InstallError};
 
@@ -44,6 +45,9 @@ use super::{store, ExtensionInstaller, ExtensionsCtx, InstallError};
 const DAILY_MS: u64 = 24 * 60 * 60 * 1000;
 /// A failed check is tried again at the scheduler's look after this long.
 const RETRY_MS: u64 = 60 * 60 * 1000;
+/// How many sources are asked at once: one slow registry or host does not
+/// hold the others' checks back.
+const CHECKS_AT_ONCE: usize = 4;
 
 /// The last check of each installed extension (memory; the Harness update
 /// store keeps the official answers on disk).
@@ -51,10 +55,6 @@ const RETRY_MS: u64 = 60 * 60 * 1000;
 pub struct UpdateCache {
     /// By extension id: the last check and the install it was about.
     pub results: Mutex<BTreeMap<ExtensionId, CheckedUpdate>>,
-    /// The extension each official SRN item id was last reported for
-    /// (`guard::official_items`): a late answer about an item whose install
-    /// was replaced is still told apart.
-    pub official: Mutex<BTreeMap<String, ExtensionId>>,
 }
 
 /// One remembered check, with the install it was made about: the installed
@@ -87,11 +87,25 @@ impl CheckedUpdate {
     }
 }
 
-fn remember(ctx: &Arc<ExtensionsCtx>, checked: Vec<CheckedUpdate>) {
+/// Keeps `checked`; returns the ids whose row now says something else than
+/// the remembered check of the same install did (or that had none): what
+/// it found, or why it failed (the time of the check does not count).
+fn remember(ctx: &Arc<ExtensionsCtx>, checked: Vec<CheckedUpdate>) -> Vec<ExtensionId> {
     let mut results = hold(&ctx.updates.results);
+    let mut changed = Vec::new();
     for entry in checked {
+        let same = results.get(&entry.row.id).is_some_and(|last| {
+            last.content_sha256 == entry.content_sha256
+                && last.source == entry.source
+                && last.row.check == entry.row.check
+                && last.row.error == entry.row.error
+        });
+        if !same {
+            changed.push(entry.row.id.clone());
+        }
         results.insert(entry.row.id.clone(), entry);
     }
+    changed
 }
 
 /// The remembered check of `record`, when it was about the install `record`
@@ -143,6 +157,21 @@ async fn check_one(ctx: &Arc<ExtensionsCtx>, record: &InstallRecord) -> Extensio
     }
 }
 
+/// [`check_one`] of each of `records`, at most [`CHECKS_AT_ONCE`] at a
+/// time; the results in the order of `records`. One round: the installs
+/// from the same index share one fetch of it
+/// (`sources::index::in_one_check_round`).
+async fn check_all(ctx: &Arc<ExtensionsCtx>, records: Vec<InstallRecord>) -> Vec<CheckedUpdate> {
+    let checks = stream::iter(records)
+        .map(|record| async move {
+            let row = check_one(ctx, &record).await;
+            CheckedUpdate::of(&record, row)
+        })
+        .buffered(CHECKS_AT_ONCE)
+        .collect::<Vec<_>>();
+    in_one_check_round(checks).await
+}
+
 /// Checks one installed extension, or every one, now; remembers and
 /// returns the results (a failure is a row with `error`).
 pub async fn check(
@@ -159,10 +188,7 @@ pub async fn check(
             })?],
         None => records.extensions.values().cloned().collect(),
     };
-    let mut checked = Vec::with_capacity(selected.len());
-    for record in &selected {
-        checked.push(CheckedUpdate::of(record, check_one(ctx, record).await));
-    }
+    let checked = check_all(ctx, selected).await;
     let rows = checked.iter().map(|entry| entry.row.clone()).collect();
     remember(ctx, checked);
     Ok(rows)
@@ -208,11 +234,12 @@ pub(super) async fn check_self_installed(ctx: &Arc<ExtensionsCtx>) {
             .cloned()
             .collect()
     };
-    let mut checked = Vec::with_capacity(due.len());
-    for record in &due {
-        checked.push(CheckedUpdate::of(record, check_one(ctx, record).await));
+    let checked = check_all(ctx, due).await;
+    // Nobody asked and waits for these rows: the interface hears which
+    // changed, as it does of the official answers (`srn_status::announce`).
+    for id in remember(ctx, checked) {
+        srn_status::announce_row(ctx, &id);
     }
-    remember(ctx, checked);
 }
 
 /// The remembered results, without checking.
@@ -325,7 +352,7 @@ pub async fn preview_update(
 #[async_trait]
 impl ExtensionUpdates for ExtensionInstaller {
     async fn official_installs(&self) -> Vec<Installed> {
-        match guard::official_items(self.ctx()).await {
+        match srn_status::official_items(self.ctx()).await {
             Ok(items) => items,
             Err(error) => {
                 tracing::warn!(
@@ -338,10 +365,10 @@ impl ExtensionUpdates for ExtensionInstaller {
     }
 
     async fn apply_answers(&self, answers: Vec<SrnAnswer>) {
-        if let Err(error) = guard::enforce(self.ctx(), &answers).await {
-            tracing::warn!(
+        if let Err(error) = srn_status::announce(self.ctx(), &answers).await {
+            tracing::debug!(
                 target: "codeg_lib::harness::extensions::update",
-                "[extensions] the guard could not act on SRN's answers yet: {error}"
+                "[extensions] SRN's new answers not announced: {error}"
             );
         }
     }
@@ -755,6 +782,55 @@ mod tests {
             listed_update(&kit, "acme.board").await,
             Some(UpdateCheck::UpToDate)
         );
+    }
+
+    #[tokio::test]
+    async fn update_scheduled_check_announces_only_changed_rows() {
+        let kit = Kit::new().await;
+        let tag = npm_spec("@acme/board", NpmSelector::default());
+        let dir = package(&kit, "board", "acme.board", "1.2.0");
+        npm_install(&kit, &dir, &tag, "1.2.0").await;
+        let announced = |events: &mut _| {
+            crate::harness::test_support::drain(events)
+                .iter()
+                .filter(|(channel, payload)| {
+                    channel == codeg_extension::contrib::INSTALLS_CHANGED_EVENT
+                        && payload == &serde_json::json!({ "instance": "acme.board" })
+                })
+                .count()
+        };
+
+        // The first result is news.
+        let mut events = kit.events.subscribe();
+        check_self_installed(&kit.ctx).await;
+        assert_eq!(announced(&mut events), 1);
+
+        // Due again with the same answer: nothing to tell.
+        hold(&kit.ctx.updates.results)
+            .get_mut(&id("acme.board"))
+            .expect("remembered")
+            .row
+            .checked_at_ms = 0;
+        let mut events = kit.events.subscribe();
+        check_self_installed(&kit.ctx).await;
+        assert_eq!(announced(&mut events), 0);
+
+        // A newer version now: announced.
+        kit.sources.set_update(
+            &tag,
+            UpdateCheck::Available {
+                version: Some(PackageVersion::new(1, 3, 0)),
+                resolved: Box::new(npm_resolved("@acme/board", "1.3.0")),
+            },
+        );
+        hold(&kit.ctx.updates.results)
+            .get_mut(&id("acme.board"))
+            .expect("remembered")
+            .row
+            .checked_at_ms = 0;
+        let mut events = kit.events.subscribe();
+        check_self_installed(&kit.ctx).await;
+        assert_eq!(announced(&mut events), 1);
     }
 
     #[tokio::test]

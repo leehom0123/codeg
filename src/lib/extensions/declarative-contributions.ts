@@ -199,6 +199,9 @@ export interface ExtensionThemeChoice {
   extensionTitle: string
   /** The theme's `primary` per mode, checked, for the picker's swatch. */
   swatch: { light: string | null; dark: string | null }
+  /** Which modes it styles (any checked token); in the other, Codeg's own
+   *  colors stay. */
+  styles: { light: boolean; dark: boolean }
 }
 
 /** The interface themes extensions offer now; none while the switch is off. */
@@ -217,6 +220,10 @@ export function offeredThemes(
         swatch: {
           light: tokens.light.primary ?? null,
           dark: tokens.dark.primary ?? null,
+        },
+        styles: {
+          light: Object.keys(tokens.light).length > 0,
+          dark: Object.keys(tokens.dark).length > 0,
         },
       }
     }
@@ -426,8 +433,8 @@ const LOOKUP_ABSENT = "absent"
 
 /**
  * The chosen theme as of `state`, as a string (`pending`, `absent`, or the
- * entry's JSON), so a store selector over it only changes when the answer
- * does — not on every status-bar delta.
+ * entry's JSON), so what is derived from it only changes when the answer
+ * does.
  */
 export function lookupExtensionTheme(
   state: ExtensionsView,
@@ -543,8 +550,21 @@ export function useExtensionTheme(): ExtensionThemeState {
     }
   }, [])
   const switchedOff = switchOff || turnedOff
-  const lookup = useExtensionsStore((state) =>
-    lookupExtensionTheme(state, choice, switchedOff)
+  // The fields the lookup reads, each a stable reference across the live
+  // pushes (panels, status bar, badges): the lookup runs when one of them
+  // changes, not inside a selector on every store change.
+  const enabled = useExtensionsStore((state) => state.enabled)
+  const phase = useExtensionsStore((state) => state.phase)
+  const generation = useExtensionsStore((state) => state.generation)
+  const extensions = useExtensionsStore((state) => state.extensions)
+  const lookup = useMemo(
+    () =>
+      lookupExtensionTheme(
+        { enabled, phase, generation, extensions },
+        choice,
+        switchedOff
+      ),
+    [enabled, phase, generation, extensions, choice, switchedOff]
   )
   const resolution = useMemo(() => readExtensionThemeLookup(lookup), [lookup])
 
@@ -801,16 +821,24 @@ export function offeredQuickMessages(
   )
 }
 
+const NO_QUICK_MESSAGES: ExtensionQuickMessage[] = []
+
 /**
- * {@link offeredQuickMessages} for the composer. Selected as a string, so
- * the composer re-renders when the offered messages change, not on every
- * other store change (status-bar counts, panel state).
+ * {@link offeredQuickMessages} for the composer. The store's declarations
+ * are selected (a stable reference across the live pushes: status-bar
+ * counts, panel state), and the list is made only when they change.
  */
 export function useOfferedQuickMessages(
   locale: string
 ): ExtensionQuickMessage[] {
-  const json = useExtensionsStore((state) =>
-    JSON.stringify(offeredQuickMessages(state, locale))
+  const extensions = useExtensionsStore((state) =>
+    state.enabled ? state.extensions : null
   )
-  return useMemo(() => JSON.parse(json) as ExtensionQuickMessage[], [json])
+  return useMemo(
+    () =>
+      extensions
+        ? offeredQuickMessages({ enabled: true, extensions }, locale)
+        : NO_QUICK_MESSAGES,
+    [extensions, locale]
+  )
 }

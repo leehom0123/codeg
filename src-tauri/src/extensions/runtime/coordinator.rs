@@ -34,7 +34,9 @@
 //!   starting with the old settings is sent `settings/changed` once it is
 //!   recorded as running. Never starts anything.
 //! - **crashes**: restart up to three times (0.5 s, 2 s, 5 s) with the same
-//!   activation, then the instance is `errored` until a manual restart.
+//!   activation, then the instance is `errored` until a manual restart. A
+//!   process that ran for [`STABLE_RUN`] before it ended starts the count
+//!   over: only crashes in a row add up.
 //! - **idle reaping**: an on-demand process with nothing in flight for 5
 //!   minutes is stopped (the activation stays published). Resident ones are
 //!   never reaped.
@@ -97,6 +99,18 @@ use crate::web::event_bridge::{emit_event, EventEmitter};
 
 /// How often the idle reaper looks at the on-demand processes.
 const REAP_TICK: Duration = Duration::from_secs(30);
+
+/// In-flight items that do not keep an on-demand process from its idle
+/// reap: an MCP server or an agent of the extension runs in a process tree
+/// of its own (and needs nothing of the extension's process), held for a
+/// whole conversation. A reap leaves the activation published, so they go
+/// on running.
+const REAP_IGNORES: [InFlightKind; 2] = [InFlightKind::McpServer, InFlightKind::AgentProcess];
+
+/// How long a process must have run for its end to count as the first crash
+/// again rather than one more in a row: a resident extension that crashes
+/// now and then must not become `errored` on its fourth crash ever.
+const STABLE_RUN: Duration = Duration::from_secs(10 * 60);
 
 /// After a revocation killed what was left, how long it still waits for the
 /// killed processes' in-flight items to end.
@@ -398,8 +412,9 @@ struct Current {
     /// From the last handshake.
     handlers: Option<Handlers>,
     running: Option<Running>,
-    /// Crashes of this activation (restarts so far). Never reset: at most
-    /// three restarts per activation (plan §5), then `errored`.
+    /// Crashes of this activation in a row (restarts so far): at most three
+    /// restarts (plan §5), then `errored`. Starts over when a process ran
+    /// for [`STABLE_RUN`] before it ended.
     crashes: u32,
     /// Set once it crashed too often: no restart, no `ensure_running`.
     gave_up: Option<String>,
@@ -425,6 +440,8 @@ struct Current {
 /// The running process of a published activation.
 struct Running {
     serial: u64,
+    /// When it was recorded as running.
+    since: Instant,
     handle: Arc<dyn RuntimeHandle>,
     /// Its exit, as the supervisor records it.
     exit: watch::Receiver<Option<ProcessExit>>,
@@ -926,6 +943,16 @@ impl Coordinator {
         self.shutdown_report()
     }
 
+    /// The last resort of an exit path whose orderly shutdown ran out of
+    /// time: nothing starts any more, and every extension process (its whole
+    /// process group or Job) is killed now, without waiting for anything.
+    pub fn kill_now(&self) -> usize {
+        self.begin_shutdown();
+        // Closed first: a start past its checks cannot slip a process in
+        // after the kill pass.
+        self.deps.processes.close_and_kill_all()
+    }
+
     /// What every stop since [`Coordinator::begin_shutdown`] did together
     /// (all zero before). The server's shutdown path reports it, since
     /// `ExtensionHost::shutdown` returns nothing.
@@ -1360,6 +1387,7 @@ impl Coordinator {
                 if Arc::ptr_eq(&current.spec, &told) {
                     current.running = Some(Running {
                         serial,
+                        since: Instant::now(),
                         handle: Arc::clone(&handle),
                         exit: exit.clone(),
                     });
@@ -1561,6 +1589,7 @@ impl Coordinator {
             else {
                 return false;
             };
+            let mut ran_stably = false;
             if let Some(serial) = serial {
                 if !current
                     .running
@@ -1569,9 +1598,12 @@ impl Coordinator {
                 {
                     return false;
                 }
-                current.running = None;
+                ran_stably = current
+                    .running
+                    .take()
+                    .is_some_and(|running| running.since.elapsed() >= STABLE_RUN);
             }
-            exit_outcome(entry, closing, exit)
+            exit_outcome(entry, closing, ran_stably, exit)
         };
         if serial.is_some() {
             self.deps.observer.detached(activation);
@@ -1874,7 +1906,8 @@ impl Coordinator {
     }
 
     /// Stops every on-demand process with nothing in flight (but its own
-    /// item: `in_flight <= 1`) that was not used for 5 minutes.
+    /// item: `in_flight <= 1`, MCP servers and agents not counted,
+    /// [`REAP_IGNORES`]) that was not used for 5 minutes.
     async fn reap_idle(&self) {
         let now = Instant::now();
         let candidates: Vec<(ActivationRef, u64, Instant)> = {
@@ -1897,7 +1930,7 @@ impl Coordinator {
                 .collect()
         };
         for (activation, serial, last_used) in candidates {
-            if self.deps.gate.in_flight(&activation) > 1 {
+            if self.deps.gate.in_flight_except(&activation, &REAP_IGNORES) > 1 {
                 self.touch(&activation);
                 continue;
             }
@@ -1910,7 +1943,7 @@ impl Coordinator {
     async fn reap(&self, activation: &ActivationRef, serial: u64) {
         let turn = self.turn(&activation.instance);
         let _turn = turn.lock().await;
-        if self.deps.gate.in_flight(activation) > 1 {
+        if self.deps.gate.in_flight_except(activation, &REAP_IGNORES) > 1 {
             return;
         }
         let taken = {
@@ -1926,6 +1959,9 @@ impl Coordinator {
                             && current.last_used.elapsed() >= IDLE_RECYCLE_AFTER =>
                     {
                         current.running = None;
+                        // Idle long enough to be recycled: it was well, so
+                        // its earlier crashes are no longer in a row.
+                        current.crashes = 0;
                         entry.runtime = RuntimeState::NotRunning;
                         true
                     }
@@ -2687,15 +2723,28 @@ enum ExitNext {
 /// running slot already empty), what follows `exit`: nothing for an
 /// on-demand process that left normally (or while Codeg closes), else one
 /// more crash and a restart after the next delay (`retry_pending`), or
-/// `gave_up`/`errored` after the third. The caller holds the state lock.
-fn exit_outcome(entry: &mut Instance, closing: bool, exit: &ProcessExit) -> ExitNext {
+/// `gave_up`/`errored` after the third in a row. `ran_stably`: the process
+/// ran for [`STABLE_RUN`], so this crash is the first again. The caller
+/// holds the state lock.
+fn exit_outcome(
+    entry: &mut Instance,
+    closing: bool,
+    ran_stably: bool,
+    exit: &ProcessExit,
+) -> ExitNext {
     let Some(current) = entry.current.as_mut() else {
         return ExitNext::Idle;
     };
     let left_normally = current.mode == Some(RuntimeMode::OnDemand) && exit.code == Some(0);
     if closing || left_normally {
+        if left_normally {
+            current.crashes = 0;
+        }
         entry.runtime = RuntimeState::NotRunning;
         return ExitNext::Idle;
+    }
+    if ran_stably {
+        current.crashes = 0;
     }
     current.crashes += 1;
     let attempt = current.crashes;
@@ -3857,6 +3906,64 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn runtime_coordinator_crash_after_a_stable_run_counts_as_the_first() {
+        let transport = TestTransport::new();
+        let h = harness(transport.clone());
+        let background = CancellationToken::new();
+        let tasks = h.coordinator.spawn_background(background.clone());
+        let spec = activation_spec("acme.board", resident("acme.board"));
+        let instance = spec.instance.clone();
+        start(&h, spec).await;
+
+        // Two crashes in a row: restart 2 is pending.
+        h.fakes.spawned()[0].crash(1);
+        settle().await;
+        tokio::time::advance(Duration::from_millis(500)).await;
+        settle().await;
+        assert_eq!(h.fakes.spawned().len(), 2);
+        h.fakes.spawned()[1].crash(1);
+        settle().await;
+        assert_eq!(
+            h.coordinator.runtime_state(&instance),
+            RuntimeState::Restarting { attempt: 2 }
+        );
+        tokio::time::advance(Duration::from_secs(2)).await;
+        settle().await;
+        assert_eq!(h.fakes.spawned().len(), 3);
+        assert!(matches!(
+            h.coordinator.runtime_state(&instance),
+            RuntimeState::Running { .. }
+        ));
+
+        // The third process runs for STABLE_RUN: its crash starts the count
+        // over instead of being the third in a row.
+        tokio::time::advance(STABLE_RUN).await;
+        settle().await;
+        h.fakes.spawned()[2].crash(1);
+        settle().await;
+        assert_eq!(
+            h.coordinator.runtime_state(&instance),
+            RuntimeState::Restarting { attempt: 1 }
+        );
+
+        // A quick crash after that is the second in a row again.
+        tokio::time::advance(Duration::from_millis(500)).await;
+        settle().await;
+        assert_eq!(h.fakes.spawned().len(), 4);
+        h.fakes.spawned()[3].crash(1);
+        settle().await;
+        assert_eq!(
+            h.coordinator.runtime_state(&instance),
+            RuntimeState::Restarting { attempt: 2 }
+        );
+
+        background.cancel();
+        for task in tasks {
+            task.await.expect("a background task");
+        }
+    }
+
     // -- ensure_running -----------------------------------------------------------------
 
     #[tokio::test]
@@ -4048,6 +4155,20 @@ mod tests {
                 Ok::<(), ExtError>(())
             })
             .expect("commit");
+        // An MCP server and an agent of `idle` running the whole time: their
+        // own process trees, which do not keep it from its reap.
+        let held_apart: Vec<_> = [InFlightKind::McpServer, InFlightKind::AgentProcess]
+            .into_iter()
+            .map(|kind| {
+                h.gate
+                    .commit(
+                        std::slice::from_ref(&idle),
+                        kind,
+                        |_| Ok::<(), ExtError>(()),
+                    )
+                    .expect("commit")
+            })
+            .collect();
 
         tokio::time::advance(IDLE_RECYCLE_AFTER + REAP_TICK * 2).await;
         settle().await;
@@ -4062,6 +4183,7 @@ mod tests {
         assert!(!busy_process.has_exited(), "a call in flight: kept");
         assert!(h.gate.is_valid(&resident_one));
         drop(call);
+        drop(held_apart);
 
         background.cancel();
         for task in tasks {

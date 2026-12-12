@@ -2139,6 +2139,12 @@ export function MessageListView({
         : threadItems,
     [extensionsShown, extensionTimelineId, threadItems]
   )
+  // The extensions' timeline block stays mounted however far the view
+  // scrolls from it: mounted again, it would read its items afresh, draw
+  // nothing until they came, and boot every frame item over (their state
+  // lost).
+  const extensionTimelineRendered =
+    renderedThreadItems.length > threadItems.length
 
   // See `ReplyFoldState`. Derived during render rather than in an effect so a
   // send and the fold it causes land in the same commit — an effect would paint
@@ -2871,6 +2877,7 @@ export function MessageListView({
             prependEpoch={session?.olderTurnsPrependEpoch ?? 0}
             prependScopeKey={conversationId}
             onViewportTopChange={navDemanded ? setViewportTop : undefined}
+            keepLastMounted={extensionTimelineRendered}
           />
           {/* Stacked, not overlapping: both pin to the thread's bottom centre,
           so the scroll button steps up while the pill is showing. */}

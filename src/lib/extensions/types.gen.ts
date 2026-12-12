@@ -500,6 +500,14 @@ export type PanelUi = "declarative" | "frame"
  */
 export type ContributionId8 = string
 /**
+ * An image file in the package (`media/icon.png`; png, jpg, jpeg, webp, gif or svg) or a Lucide icon name (`layout-dashboard`).
+ */
+export type IconRef1 = string
+/**
+ * Id of a contribution, unique within its kind in this manifest.
+ */
+export type ContributionId9 = string
+/**
  * Which side it sits on.
  */
 export type StatusBarAlignment = "left" | "right"
@@ -551,7 +559,7 @@ export type EventName =
 /**
  * Id of a contribution, unique within its kind in this manifest.
  */
-export type ContributionId9 = string
+export type ContributionId10 = string
 /**
  * `node`, or an executable in the package.
  */
@@ -560,10 +568,6 @@ export type McpCommand = string
  * Which agents get the server.
  */
 export type McpAgents = "all" | string[]
-/**
- * Id of a contribution, unique within its kind in this manifest.
- */
-export type ContributionId10 = string
 /**
  * Id of a contribution, unique within its kind in this manifest.
  */
@@ -581,6 +585,10 @@ export type ContributionId13 = string
  */
 export type ContributionId14 = string
 /**
+ * Id of a contribution, unique within its kind in this manifest.
+ */
+export type ContributionId15 = string
+/**
  * When a tool renderer is asked.
  *
  * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
@@ -590,7 +598,7 @@ export type ToolRenderPhase = "running" | "completed"
 /**
  * Id of a contribution, unique within its kind in this manifest.
  */
-export type ContributionId15 = string
+export type ContributionId16 = string
 /**
  * Where it is offered; omitted = everywhere.
  */
@@ -598,7 +606,7 @@ export type SlashCommandScope = "any" | "workspace" | "conversation"
 /**
  * Id of a contribution, unique within its kind in this manifest.
  */
-export type ContributionId16 = string
+export type ContributionId17 = string
 /**
  * Where a session action appears.
  *
@@ -606,10 +614,6 @@ export type ContributionId16 = string
  * via the `definition` "SessionActionPlacement".
  */
 export type SessionActionPlacement = "header" | "menu"
-/**
- * Id of a contribution, unique within its kind in this manifest.
- */
-export type ContributionId17 = string
 /**
  * Id of a contribution, unique within its kind in this manifest.
  */
@@ -635,6 +639,10 @@ export type ContributionId22 = string
  */
 export type ContributionId23 = string
 /**
+ * Id of a contribution, unique within its kind in this manifest.
+ */
+export type ContributionId24 = string
+/**
  * The control.
  */
 export type NewWorkspaceControl = "select" | "toggle" | "search"
@@ -648,7 +656,7 @@ export type NewWorkspaceTarget = "workspace" | "worktree"
 /**
  * Id of a contribution, unique within its kind in this manifest.
  */
-export type ContributionId24 = string
+export type ContributionId25 = string
 /**
  * Which copy of an extension: `<publisher>.<name>` for the installed one, `dev:<publisher>.<name>` for a linked development folder.
  */
@@ -1022,6 +1030,13 @@ export type MessageBlock =
       message: string
     }
 /**
+ * What a task's work order produces.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "TaskDeliverable".
+ */
+export type TaskDeliverable = "changes" | "report"
+/**
  * What changed.
  *
  * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
@@ -1374,6 +1389,41 @@ export type InstanceId7 = string
  */
 export type InstallChannel = "official" | "selfInstalled"
 /**
+ * What the last update check heard from SRN about an official
+ * extension's installed revision, the most pressing first. Only shown (the
+ * detail's source card; a mark on the row when it is not `ok`): Codeg never
+ * stops an extension over it.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "SrnStatus".
+ */
+export type SrnStatus =
+  | {
+      kind: "notChecked"
+    }
+  | {
+      kind: "ok"
+    }
+  | {
+      kind: "itemUnavailable"
+    }
+  | {
+      kind: "revisionWithdrawn"
+    }
+  | {
+      kind: "approvalWithdrawn"
+    }
+  | {
+      kind: "consentMismatch"
+    }
+  | {
+      kind: "advisory"
+      /**
+       * The advisory's id.
+       */
+      id: string
+    }
+/**
  * The one status the row shows.
  */
 export type ExtensionStatus =
@@ -1385,13 +1435,6 @@ export type ExtensionStatus =
     }
   | {
       kind: "stopping"
-    }
-  | {
-      kind: "suspended"
-      reason: SuspensionReason
-    }
-  | {
-      kind: "tampered"
     }
   | {
       kind: "needsNewerCodeg"
@@ -1432,26 +1475,6 @@ export type ExtensionStatus =
     }
   | {
       kind: "active"
-    }
-/**
- * Why.
- */
-export type SuspensionReason =
-  | {
-      kind: "itemUnavailable"
-    }
-  | {
-      kind: "revisionWithdrawn"
-    }
-  | {
-      kind: "approvalWithdrawn"
-    }
-  | {
-      kind: "advisory"
-      /**
-       * The advisory's id.
-       */
-      id: string
     }
 /**
  * What the runtime is doing.
@@ -1995,24 +2018,6 @@ export type ExtensionId3 = string
  */
 export type PackageVersion5 = string
 /**
- * The eligibility check's result as of now: whether the files on disk
- * still match the record (plan §10.3 "资格复核").
- */
-export type IntegrityView =
-  | {
-      kind: "intact"
-    }
-  | {
-      kind: "tampered"
-      /**
-       * What did not match, for people.
-       */
-      message: string
-    }
-  | {
-      kind: "notChecked"
-    }
-/**
  * Extension id `<publisher>.<name>`: two segments of lowercase letters, digits and hyphens.
  *
  * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
@@ -2352,6 +2357,14 @@ export type TaskStatus1 =
   | "failed"
   | "cancelled"
 /**
+ * Extension id `<publisher>.<name>`: two segments of lowercase letters, digits and hyphens.
+ */
+export type ExtensionId8 = string
+/**
+ * Which copy of an extension: `<publisher>.<name>` for the installed one, `dev:<publisher>.<name>` for a linked development folder.
+ */
+export type InstanceId10 = string
+/**
  * Who started what a hook is about.
  */
 export type Origin1 =
@@ -2387,7 +2400,7 @@ export type PanelKey2 = string
 /**
  * Which copy of an extension: `<publisher>.<name>` for the installed one, `dev:<publisher>.<name>` for a linked development folder.
  */
-export type InstanceId10 = string
+export type InstanceId11 = string
 /**
  * Which host method asked for it: `toast` (`notify/toast`) or `system`
  * (`notify/system` on a server backend).
@@ -2435,9 +2448,8 @@ export type NotifyTarget =
 /**
  * The one status a row of the extensions list shows, the most important
  * applicable one first in this order: pending cleanup, switching, stopping,
- * suspended, tampered, needs a newer Codeg, unsupported platform, paused for
- * a development link, disabled, settings need repair, needs Node.js,
- * errored, active.
+ * needs a newer Codeg, unsupported platform, paused for a development link,
+ * disabled, settings need repair, needs Node.js, errored, active.
  *
  * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
  * via the `definition` "ExtensionStatus".
@@ -2451,13 +2463,6 @@ export type ExtensionStatus1 =
     }
   | {
       kind: "stopping"
-    }
-  | {
-      kind: "suspended"
-      reason: SuspensionReason
-    }
-  | {
-      kind: "tampered"
     }
   | {
       kind: "needsNewerCodeg"
@@ -2506,7 +2511,7 @@ export type ThemeMode = "light" | "dark"
 /**
  * Which copy of an extension: `<publisher>.<name>` for the installed one, `dev:<publisher>.<name>` for a linked development folder.
  */
-export type InstanceId11 = string
+export type InstanceId12 = string
 /**
  * Why a frame's port was revoked.
  *
@@ -2799,11 +2804,11 @@ export type HostToolCall1 =
 /**
  * Extension id `<publisher>.<name>`: two segments of lowercase letters, digits and hyphens.
  */
-export type ExtensionId8 = string
+export type ExtensionId9 = string
 /**
  * Which copy of an extension: `<publisher>.<name>` for the installed one, `dev:<publisher>.<name>` for a linked development folder.
  */
-export type InstanceId12 = string
+export type InstanceId13 = string
 /**
  * Opaque id of one enablement of an extension; a new one is minted on every enable, reload and update.
  */
@@ -2848,26 +2853,6 @@ export type NavBadgeTone1 = "attention" | "error"
  * via the `definition` "InstallChannel".
  */
 export type InstallChannel1 = "official" | "selfInstalled"
-/**
- * Whether the installed files still are what was consented to.
- *
- * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
- * via the `definition` "IntegrityView".
- */
-export type IntegrityView1 =
-  | {
-      kind: "intact"
-    }
-  | {
-      kind: "tampered"
-      /**
-       * What did not match, for people.
-       */
-      message: string
-    }
-  | {
-      kind: "notChecked"
-    }
 /**
  * The generation of a local development link. Bumped each time the link
  * is created or re-created, so a reload request that belongs to an older
@@ -2921,6 +2906,13 @@ export type Message = Request | Notification | Response
  */
 export type RequestId1 = number | string
 /**
+ * The id of a request: an integer or a string.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "RequestId".
+ */
+export type RequestId2 = number | string
+/**
  * The answer to a request: exactly one of `result` (any JSON value, `null` included) and `error`. `id` is `null` only when the request's id could not be read.
  *
  * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
@@ -2937,13 +2929,6 @@ export type Response =
       id: RequestId2 | null
       error: ExtError1
     }
-/**
- * The id of a request: an integer or a string.
- *
- * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
- * via the `definition` "RequestId".
- */
-export type RequestId2 = number | string
 /**
  * Who a message is from.
  *
@@ -2988,6 +2973,17 @@ export type NpmSelector1 =
       tag: string
     }
 /**
+ * What `ui/open` shows.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "OpenTargetKind".
+ */
+export type OpenTargetKind = "conversation" | "task" | "folder"
+/**
+ * What to show.
+ */
+export type OpenTargetKind1 = "conversation" | "task" | "folder"
+/**
  * One of Codeg's actions a declarative panel's element can bind
  * (`on: {press: {action: "codeg.openUrl", params: {url: …}}}`), next to
  * json-render's own (`setState`, …). The names and params are the SDK's
@@ -3006,6 +3002,7 @@ export type PanelHostAction =
   | "codeg.draftMessage"
   | "codeg.openUrl"
   | "codeg.copy"
+  | "codeg.launchPanel"
 /**
  * How a panel is drawn.
  *
@@ -3429,29 +3426,6 @@ export type SlashCommandScope1 = "any" | "workspace" | "conversation"
  */
 export type StatusBarAlignment2 = "left" | "right"
 /**
- * Why SRN suspended an extension (plan §10.3 "guard").
- *
- * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
- * via the `definition` "SuspensionReason".
- */
-export type SuspensionReason1 =
-  | {
-      kind: "itemUnavailable"
-    }
-  | {
-      kind: "revisionWithdrawn"
-    }
-  | {
-      kind: "approvalWithdrawn"
-    }
-  | {
-      kind: "advisory"
-      /**
-       * The advisory's id.
-       */
-      id: string
-    }
-/**
  * Where a board task stands.
  */
 export type TaskStatus2 =
@@ -3465,6 +3439,17 @@ export type TaskStatus2 =
   | "done"
   | "failed"
   | "cancelled"
+/**
+ * How a task was completed.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "TaskCompletion".
+ */
+export type TaskCompletion = "merged" | "deliveredPr" | "acceptedWithoutMerge"
+/**
+ * What a task's work order produces.
+ */
+export type TaskDeliverable1 = "changes" | "report"
 /**
  * How a board task changed.
  *
@@ -4668,6 +4653,12 @@ export interface PanelContribution {
    * its spec from the process.
    */
   entry?: PackagePath | null
+  /**
+   * API 1.3: icon buttons in Codeg's top-right corner while the panel is
+   * shown as a page (never in the workspace side panel), in this order.
+   * At most 3; needs the `page` placement.
+   */
+  actions?: PanelAction[]
 }
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
@@ -4689,6 +4680,31 @@ export interface PanelNav {
   badge?: boolean
 }
 /**
+ * An icon button in Codeg's top-right corner while the panel is shown as a
+ * page (API 1.3). With `command`, a click runs that command; without, the
+ * page's iframe gets `frame/action` (only for `ui: "frame"`). The frame sets
+ * its badge, disabled and busy state with `ui/setPageAction`.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "PanelAction".
+ */
+export interface PanelAction {
+  id: ContributionId8
+  title: LocalizedText9
+  icon: IconRef1
+  /**
+   * The id of one of `contributes.commands` the button runs (without
+   * arguments). Absent: the page's iframe gets `frame/action`.
+   */
+  command?: ContributionId4 | null
+}
+/**
+ * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
+ */
+export interface LocalizedText9 {
+  [k: string]: string
+}
+/**
  * A status bar item; the process sets its text, icon, tone, tooltip and
  * command with `ui/statusBar`.
  *
@@ -4696,7 +4712,7 @@ export interface PanelNav {
  * via the `definition` "StatusBarContribution".
  */
 export interface StatusBarContribution {
-  id: ContributionId8
+  id: ContributionId9
   alignment?: StatusBarAlignment
 }
 /**
@@ -4722,7 +4738,7 @@ export interface HookContribution {
  * via the `definition` "McpServerContribution".
  */
 export interface McpServerContribution {
-  id: ContributionId9
+  id: ContributionId10
   command: McpCommand
   /**
    * Arguments, passed as written. The working directory is the installed
@@ -4746,15 +4762,15 @@ export interface McpServerContribution {
  * via the `definition` "ThemeContribution".
  */
 export interface ThemeContribution {
-  id: ContributionId10
-  title: LocalizedText9
+  id: ContributionId11
+  title: LocalizedText10
   light?: ThemeTokens
   dark?: ThemeTokens1
 }
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText9 {
+export interface LocalizedText10 {
   [k: string]: string
 }
 /**
@@ -4776,15 +4792,15 @@ export interface ThemeTokens1 {
  * via the `definition` "TerminalThemeContribution".
  */
 export interface TerminalThemeContribution {
-  id: ContributionId11
-  title: LocalizedText10
+  id: ContributionId12
+  title: LocalizedText11
   light?: TerminalColors
   dark?: TerminalColors1
 }
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText10 {
+export interface LocalizedText11 {
   [k: string]: string
 }
 /**
@@ -4806,8 +4822,8 @@ export interface TerminalColors1 {
  * via the `definition` "QuickMessageContribution".
  */
 export interface QuickMessageContribution {
-  id: ContributionId12
-  title: LocalizedText11
+  id: ContributionId13
+  title: LocalizedText12
   /**
    * The text put into the input.
    */
@@ -4816,7 +4832,7 @@ export interface QuickMessageContribution {
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText11 {
+export interface LocalizedText12 {
   [k: string]: string
 }
 /**
@@ -4830,8 +4846,8 @@ export interface LocalizedText11 {
  * via the `definition` "TimelineItemContribution".
  */
 export interface TimelineItemContribution {
-  id: ContributionId13
-  title: LocalizedText12
+  id: ContributionId14
+  title: LocalizedText13
   /**
    * A json-render spec file in the package (`.json`).
    */
@@ -4844,7 +4860,7 @@ export interface TimelineItemContribution {
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText12 {
+export interface LocalizedText13 {
   [k: string]: string
 }
 /**
@@ -4857,7 +4873,7 @@ export interface LocalizedText12 {
  * via the `definition` "ToolRendererContribution".
  */
 export interface ToolRendererContribution {
-  id: ContributionId14
+  id: ContributionId15
   /**
    * Tool names; a trailing `*` matches any rest (`mcp__jira__*`).
    */
@@ -4881,13 +4897,13 @@ export interface ToolRendererContribution {
  * via the `definition` "SlashCommandContribution".
  */
 export interface SlashCommandContribution {
-  id: ContributionId15
+  id: ContributionId16
   /**
    * What is typed after `/`: lowercase letters, digits and `-`, at most
    * 32 characters, unique in this extension.
    */
   name: string
-  title: LocalizedText13
+  title: LocalizedText14
   /**
    * A line under the title in the completion list.
    */
@@ -4897,7 +4913,7 @@ export interface SlashCommandContribution {
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText13 {
+export interface LocalizedText14 {
   [k: string]: string
 }
 /**
@@ -4908,8 +4924,8 @@ export interface LocalizedText13 {
  * via the `definition` "SessionActionContribution".
  */
 export interface SessionActionContribution {
-  id: ContributionId16
-  title: LocalizedText14
+  id: ContributionId17
+  title: LocalizedText15
   /**
    * A Lucide icon name or a package image.
    */
@@ -4923,7 +4939,7 @@ export interface SessionActionContribution {
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText14 {
+export interface LocalizedText15 {
   [k: string]: string
 }
 /**
@@ -4959,8 +4975,8 @@ export interface MountAction2 {
  * via the `definition` "WorkspaceActionContribution".
  */
 export interface WorkspaceActionContribution {
-  id: ContributionId17
-  title: LocalizedText15
+  id: ContributionId18
+  title: LocalizedText16
   /**
    * A Lucide icon name or a package image.
    */
@@ -4970,7 +4986,7 @@ export interface WorkspaceActionContribution {
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText15 {
+export interface LocalizedText16 {
   [k: string]: string
 }
 /**
@@ -5006,13 +5022,13 @@ export interface MountAction3 {
  * via the `definition` "WorkspaceBadgeContribution".
  */
 export interface WorkspaceBadgeContribution {
-  id: ContributionId18
-  title: LocalizedText16
+  id: ContributionId19
+  title: LocalizedText17
 }
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText16 {
+export interface LocalizedText17 {
   [k: string]: string
 }
 /**
@@ -5024,14 +5040,14 @@ export interface LocalizedText16 {
  * via the `definition` "FileViewerContribution".
  */
 export interface FileViewerContribution {
-  id: ContributionId19
-  title: LocalizedText17
+  id: ContributionId20
+  title: LocalizedText18
   /**
    * Glob patterns over the path relative to the workspace folder
    * (`** /*.csv`), at most 16.
    */
   patterns: string[]
-  panel: ContributionId20
+  panel: ContributionId21
   /**
    * Whether the panel may edit the file.
    */
@@ -5040,7 +5056,7 @@ export interface FileViewerContribution {
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText17 {
+export interface LocalizedText18 {
   [k: string]: string
 }
 /**
@@ -5051,18 +5067,18 @@ export interface LocalizedText17 {
  * via the `definition` "SidebarViewContribution".
  */
 export interface SidebarViewContribution {
-  id: ContributionId21
-  title: LocalizedText18
+  id: ContributionId22
+  title: LocalizedText19
   /**
    * A Lucide icon name or a package image.
    */
   icon?: IconRef | null
-  panel: ContributionId22
+  panel: ContributionId23
 }
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText18 {
+export interface LocalizedText19 {
   [k: string]: string
 }
 /**
@@ -5074,8 +5090,8 @@ export interface LocalizedText18 {
  * via the `definition` "NewWorkspaceItemContribution".
  */
 export interface NewWorkspaceItemContribution {
-  id: ContributionId23
-  title: LocalizedText19
+  id: ContributionId24
+  title: LocalizedText20
   /**
    * A line under the field.
    */
@@ -5089,7 +5105,7 @@ export interface NewWorkspaceItemContribution {
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText19 {
+export interface LocalizedText20 {
   [k: string]: string
 }
 /**
@@ -5101,8 +5117,8 @@ export interface LocalizedText19 {
  * via the `definition` "UsageSourceContribution".
  */
 export interface UsageSourceContribution {
-  id: ContributionId24
-  title: LocalizedText20
+  id: ContributionId25
+  title: LocalizedText21
   /**
    * A Lucide icon name or a package image.
    */
@@ -5111,7 +5127,7 @@ export interface UsageSourceContribution {
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText20 {
+export interface LocalizedText21 {
   [k: string]: string
 }
 /**
@@ -5152,7 +5168,9 @@ export interface PanelSpec {
     [k: string]: unknown
   }
   /**
-   * The initial state the elements read and write.
+   * The initial state the elements read and write. Its `codeg` key is
+   * Codeg's: `/codeg/context` is the window's folder and conversation
+   * (`PanelContext`), read-only to the panel.
    */
   state?: {
     [k: string]: unknown
@@ -5292,7 +5310,7 @@ export interface ExtensionContributions {
    * The manifest `version`.
    */
   version: string
-  title: LocalizedText21
+  title: LocalizedText22
   /**
    * The manifest `icon`.
    */
@@ -5346,7 +5364,7 @@ export interface ExtensionContributions {
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText21 {
+export interface LocalizedText22 {
   [k: string]: string
 }
 /**
@@ -5400,6 +5418,12 @@ export interface PanelContribution1 {
    * its spec from the process.
    */
   entry?: PackagePath | null
+  /**
+   * API 1.3: icon buttons in Codeg's top-right corner while the panel is
+   * shown as a page (never in the workspace side panel), in this order.
+   * At most 3; needs the `page` placement.
+   */
+  actions?: PanelAction[]
 }
 /**
  * A status bar item as the frontend draws it.
@@ -5914,6 +5938,50 @@ export interface CreateTaskParams {
    * whatever the folder has checked out when the task starts.
    */
   baseBranch?: string | null
+  /**
+   * What the task is about (an issue in another system), shown on its
+   * card and detail and named in the pull request its delivery opens.
+   * Codeg records which extension created the task either way
+   * (`Task.createdBy`).
+   */
+  source?: TaskSource | null
+  /**
+   * The start of its work branch's name, at most 80 characters, only
+   * ASCII letters, digits, `.`, `_`, `/` and `-`, and valid in a git
+   * branch name. Codeg appends `-` and six random characters
+   * (`WEB-142-fix-login-k3x9qa`), drawn once and kept, so another Codeg
+   * handling the same issue is very unlikely to push the same branch.
+   * The name used
+   * is `Task.workBranch`. Omitted = `task/<id>`.
+   */
+  branchHint?: string | null
+  /**
+   * What its work order produces; omitted = `changes`. A `report` task's
+   * agent is told to answer in its reply and not to commit.
+   */
+  deliverable?: TaskDeliverable | null
+}
+/**
+ * What a task created by an extension is about: an item in another system
+ * (`WEB-142` in Jira). Shown on the task's card and detail, and named in
+ * the description of a pull request its delivery opens.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "TaskSource".
+ */
+export interface TaskSource {
+  /**
+   * What the system is called (`Jira`), 1 to 40 characters.
+   */
+  label: string
+  /**
+   * The item's key there (`WEB-142`), 1 to 80 printable characters.
+   */
+  key: string
+  /**
+   * Where the item is: an `http` or `https` URL of at most 2048 bytes.
+   */
+  url?: string | null
 }
 /**
  * Whether a delete found something to delete.
@@ -5950,7 +6018,7 @@ export interface ExtensionPreview {
    * The manifest `version`.
    */
   version: string
-  title: LocalizedText22
+  title: LocalizedText23
   /**
    * The manifest `description`.
    */
@@ -5990,7 +6058,7 @@ export interface ExtensionPreview {
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText22 {
+export interface LocalizedText23 {
   [k: string]: string
 }
 /**
@@ -6092,7 +6160,7 @@ export interface ToolGrant {
    * The tool's id.
    */
   id: string
-  description: LocalizedText23
+  description: LocalizedText24
   /**
    * The input schema.
    */
@@ -6105,7 +6173,7 @@ export interface ToolGrant {
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText23 {
+export interface LocalizedText24 {
   [k: string]: string
 }
 /**
@@ -6319,6 +6387,12 @@ export interface ExtensionCommandMap {
     }
     result: null
   }
+  extensions_set_shown_locale: {
+    params: {
+      locale?: string
+    }
+    result: null
+  }
   extensions_list: {
     params: {}
     result: ExtensionListItem[]
@@ -6432,6 +6506,20 @@ export interface ExtensionCommandMap {
     }
     result: null
   }
+  extensions_open_url_origins: {
+    params: {
+      instance?: InstanceId1
+    }
+    result: string[]
+  }
+  extensions_set_open_url_origin: {
+    params: {
+      instance?: InstanceId1
+      origin?: string
+      allowed?: boolean
+    }
+    result: string[]
+  }
   extensions_sources_get: {
     params: {}
     result: ExtensionSourcesView
@@ -6502,14 +6590,20 @@ export interface ExtensionCommandMap {
   }
 }
 /**
- * Where a panel is shown when it makes a request.
+ * Where a panel is shown when it makes a request: the window's folder and
+ * conversation. A declarative panel also reads it from its state at
+ * `/codeg/context` (both keys always there, `null` when absent), which
+ * Codeg replaces with a new object each time the folder or conversation
+ * changes while the panel is on screen, so a `watch` on it runs when the
+ * panel appears and on each switch.
  *
  * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
  * via the `definition` "PanelContext".
  */
 export interface PanelContext {
   /**
-   * The workspace folder the window shows, if any.
+   * The workspace folder the window shows, if any. In chat mode (a
+   * conversation without a workspace folder) there is none.
    */
   folderId?: string | null
   /**
@@ -6565,7 +6659,7 @@ export interface ExtensionListItem {
    * The manifest `version`.
    */
   version: string
-  title: LocalizedText24
+  title: LocalizedText25
   /**
    * The manifest `description`.
    */
@@ -6577,9 +6671,16 @@ export interface ExtensionListItem {
   channel: InstallChannel
   source: SourceView2
   /**
-   * Official channel: whether a maintainer approved this revision.
+   * Official channel: whether a maintainer approved this revision (as
+   * far as the last update check heard).
    */
   approved?: boolean | null
+  /**
+   * Official channel: what SRN said of the installed revision at the last
+   * update check. Shown only: it never stops the extension. `None` for a
+   * self-installed extension or a development link.
+   */
+  srnStatus?: SrnStatus | null
   status: ExtensionStatus
   /**
    * While `status` is `switching`: the version it switches to, when
@@ -6625,7 +6726,7 @@ export interface ExtensionListItem {
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText24 {
+export interface LocalizedText25 {
   [k: string]: string
 }
 /**
@@ -6702,7 +6803,6 @@ export interface ExtensionDetail {
    * development link): hand it to `extensions_preview_install`.
    */
   sourceSpec?: SourceSpec | null
-  integrity: IntegrityView
   /**
    * Official channel: the SRN item and revision.
    */
@@ -6716,6 +6816,12 @@ export interface ExtensionDetail {
    * link.
    */
   installedAtMs?: number | null
+  /**
+   * The package's `README.md` (Markdown, as the author wrote it; cut at a
+   * line end past 256 KiB), or `None` when it has none. Any package can
+   * carry one, whatever its source.
+   */
+  readme?: string | null
 }
 /**
  * One row of the extensions list (Harness › Extensions), also the head of
@@ -6727,7 +6833,7 @@ export interface ExtensionListItem1 {
    * The manifest `version`.
    */
   version: string
-  title: LocalizedText24
+  title: LocalizedText25
   /**
    * The manifest `description`.
    */
@@ -6739,9 +6845,16 @@ export interface ExtensionListItem1 {
   channel: InstallChannel
   source: SourceView2
   /**
-   * Official channel: whether a maintainer approved this revision.
+   * Official channel: whether a maintainer approved this revision (as
+   * far as the last update check heard).
    */
   approved?: boolean | null
+  /**
+   * Official channel: what SRN said of the installed revision at the last
+   * update check. Shown only: it never stops the extension. `None` for a
+   * self-installed extension or a development link.
+   */
+  srnStatus?: SrnStatus | null
   status: ExtensionStatus
   /**
    * While `status` is `switching`: the version it switches to, when
@@ -6801,7 +6914,7 @@ export interface Manifest {
    * Codeg serves `1`.
    */
   api: number
-  title: LocalizedText25
+  title: LocalizedText26
   /**
    * One-line description.
    */
@@ -6828,7 +6941,7 @@ export interface Manifest {
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText25 {
+export interface LocalizedText26 {
   [k: string]: string
 }
 /**
@@ -7074,7 +7187,7 @@ export interface ExtensionPreview1 {
    * The manifest `version`.
    */
   version: string
-  title: LocalizedText22
+  title: LocalizedText23
   /**
    * The manifest `description`.
    */
@@ -7426,7 +7539,7 @@ export interface IndexListingEntry {
  */
 export interface IndexEntry {
   id: ExtensionId7
-  title: LocalizedText26
+  title: LocalizedText27
   /**
    * Description.
    */
@@ -7443,7 +7556,7 @@ export interface IndexEntry {
 /**
  * Text by locale, e.g. {"en": "Board", "zh-CN": "看板"}. Shown in the current language, else `en`, else the first entry.
  */
-export interface LocalizedText26 {
+export interface LocalizedText27 {
   [k: string]: string
 }
 /**
@@ -7835,6 +7948,27 @@ export interface TaskChangedEvent {
    * where.
    */
   previousStatus?: TaskStatus1 | null
+  /**
+   * What the extension that created it said it is about (as
+   * `Task.source`).
+   */
+  source?: TaskSource | null
+  /**
+   * The extension that created it with `tasks/create` (as
+   * `Task.createdBy`): an extension can pick out its own tasks without a
+   * `tasks/get` per event.
+   */
+  createdBy?: TaskCreatedBy | null
+}
+/**
+ * The extension that created a task.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "TaskCreatedBy".
+ */
+export interface TaskCreatedBy {
+  extension: ExtensionId8
+  instance: InstanceId10
 }
 /**
  * Payload of `git.committed`: Codeg made a commit (from its git panel or a
@@ -7986,7 +8120,7 @@ export interface OpenPanelRequest {
  * via the `definition` "ExtensionNotification".
  */
 export interface ExtensionNotification {
-  instance: InstanceId10
+  instance: InstanceId11
   kind: NotificationKind
   /**
    * The message (the body of a system notification).
@@ -8039,7 +8173,7 @@ export interface ExtensionPreview2 {
    * The manifest `version`.
    */
   version: string
-  title: LocalizedText22
+  title: LocalizedText23
   /**
    * The manifest `description`.
    */
@@ -8286,6 +8420,20 @@ export interface FolderList {
   folders: Folder[]
 }
 /**
+ * Params of `frame/action` (API 1.3): the user clicked the page header
+ * action `id` (one without `command`) of the panel this frame shows as a
+ * page.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "FrameActionParams".
+ */
+export interface FrameActionParams {
+  /**
+   * The action's `id` in the manifest.
+   */
+  id: string
+}
+/**
  * What the host injects into the panel's document, as JSON in
  * `<script type="application/json" id="codeg-frame-bootstrap">`.
  *
@@ -8317,13 +8465,20 @@ export interface FrameContext {
    */
   locale: string
   /**
-   * The workspace folder the window shows, if any.
+   * The workspace folder the window shows, if any (none in chat mode: a
+   * conversation without a workspace folder).
    */
   workspace?: FrameWorkspace | null
   /**
    * The conversation the window shows, if any.
    */
   conversation?: FrameConversation | null
+  /**
+   * What the panel was last launched with (`ui/launchPanel`,
+   * `codeg.launchPanel`), if it was. Each launch has a new `id`: act on
+   * an `id` once, however often it comes again.
+   */
+  launch?: FrameLaunch | null
 }
 /**
  * Codeg's theme.
@@ -8332,11 +8487,46 @@ export interface FrameTheme {
   mode: ThemeMode
   /**
    * Codeg's CSS custom properties and their current values, e.g.
-   * `{"--background": "oklch(1 0 0)"}`.
+   * `{"--background": "oklch(1 0 0)"}`. Includes `--font-sans` (the
+   * interface font) and, only while Codeg shows a workspace background,
+   * `--ws-surface-alpha` (the panels' opacity, 0.3–1).
    */
   variables: {
     [k: string]: string
   }
+  /**
+   * Codeg's zoom, in percent (80–300; 100 is the default): set the
+   * document's root font size to `16px * zoom / 100`. Absent from older
+   * Codeg versions: treat as 100.
+   */
+  zoom?: number | null
+  /**
+   * The interface font's file, when it is one of Codeg's built-in fonts
+   * (the panel cannot load Codeg's copy itself). Register it under its
+   * `family` with `FontFace` (the SDK's `applyTheme` does), and
+   * `--font-sans` uses it. Absent when the interface font is a system or
+   * user-installed one (the panel has it already), and from older Codeg
+   * versions.
+   */
+  font?: FrameFont | null
+}
+/**
+ * One of Codeg's built-in interface fonts, for the panel to register.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "FrameFont".
+ */
+export interface FrameFont {
+  /**
+   * The CSS family name Codeg uses for it, the first family of
+   * `--font-sans`, e.g. `Inter Variable`.
+   */
+  family: string
+  /**
+   * The font's Latin subset (variable weight) as a
+   * `data:font/woff2;base64,…` URL.
+   */
+  data: string
 }
 /**
  * A workspace folder, as a frame sees it.
@@ -8375,6 +8565,23 @@ export interface FrameConversation {
   title?: string | null
 }
 /**
+ * A launch of the panel: the `launch` value of `ui/launchPanel` or
+ * `codeg.launchPanel`.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "FrameLaunch".
+ */
+export interface FrameLaunch {
+  /**
+   * This launch's id, new for every launch.
+   */
+  id: string
+  /**
+   * The `launch` value, as the caller sent it.
+   */
+  data: unknown
+}
+/**
  * Params of `frame/ready`: the port is accepted.
  *
  * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
@@ -8382,7 +8589,7 @@ export interface FrameConversation {
  */
 export interface FrameReadyParams {
   api: ApiVersion1
-  instance: InstanceId11
+  instance: InstanceId12
   /**
    * The panel's `id` in the manifest.
    */
@@ -8392,8 +8599,9 @@ export interface FrameReadyParams {
    */
   frameId: string
   /**
-   * The host API methods this frame may call (the frame-callable methods
-   * the extension holds the capabilities for).
+   * The methods this frame may call: the frame-callable host API methods
+   * the extension holds the capabilities for, and the window methods
+   * (`ui/openUrl`, `ui/open`, `ui/launchPanel`).
    */
   methods: string[]
   context: FrameContext1
@@ -8421,13 +8629,20 @@ export interface FrameContext1 {
    */
   locale: string
   /**
-   * The workspace folder the window shows, if any.
+   * The workspace folder the window shows, if any (none in chat mode: a
+   * conversation without a workspace folder).
    */
   workspace?: FrameWorkspace | null
   /**
    * The conversation the window shows, if any.
    */
   conversation?: FrameConversation | null
+  /**
+   * What the panel was last launched with (`ui/launchPanel`,
+   * `codeg.launchPanel`), if it was. Each launch has a new `id`: act on
+   * an `id` once, however often it comes again.
+   */
+  launch?: FrameLaunch | null
 }
 /**
  * Params of `frame/request`: `codeg.request(name, input)` in the frame.
@@ -8480,11 +8695,28 @@ export interface FrameTheme1 {
   mode: ThemeMode
   /**
    * Codeg's CSS custom properties and their current values, e.g.
-   * `{"--background": "oklch(1 0 0)"}`.
+   * `{"--background": "oklch(1 0 0)"}`. Includes `--font-sans` (the
+   * interface font) and, only while Codeg shows a workspace background,
+   * `--ws-surface-alpha` (the panels' opacity, 0.3–1).
    */
   variables: {
     [k: string]: string
   }
+  /**
+   * Codeg's zoom, in percent (80–300; 100 is the default): set the
+   * document's root font size to `16px * zoom / 100`. Absent from older
+   * Codeg versions: treat as 100.
+   */
+  zoom?: number | null
+  /**
+   * The interface font's file, when it is one of Codeg's built-in fonts
+   * (the panel cannot load Codeg's copy itself). Register it under its
+   * `family` with `FontFace` (the SDK's `applyTheme` does), and
+   * `--font-sans` uses it. Absent when the interface font is a system or
+   * user-installed one (the panel has it already), and from older Codeg
+   * versions.
+   */
+  font?: FrameFont | null
 }
 /**
  * Params of `conversations/get`.
@@ -8601,9 +8833,14 @@ export interface GitStatusResult {
    */
   isRepo: boolean
   /**
-   * The changed and untracked files.
+   * The changed and untracked files; at most 10,000 (see `truncated`).
    */
   entries: GitStatusEntry[]
+  /**
+   * API 1.4: whether the work tree has more changed and untracked files
+   * than the 10,000 in `entries` (the rest are left out).
+   */
+  truncated: boolean
 }
 /**
  * What the user consents to (see the module documentation for the exact
@@ -9050,7 +9287,7 @@ export interface WorkspaceOpenInput {
  */
 export interface IndexEntry1 {
   id: ExtensionId7
-  title: LocalizedText26
+  title: LocalizedText27
   /**
    * Description.
    */
@@ -9128,8 +9365,8 @@ export interface IndexSubscription1 {
  * via the `definition` "InitializeExtension".
  */
 export interface InitializeExtension {
-  id: ExtensionId8
-  instance: InstanceId12
+  id: ExtensionId9
+  instance: InstanceId13
   activation: ActivationId7
   /**
    * The extension's title in Codeg's interface language.
@@ -9210,8 +9447,8 @@ export interface ApiVersion2 {
  * The extension being started.
  */
 export interface InitializeExtension1 {
-  id: ExtensionId8
-  instance: InstanceId12
+  id: ExtensionId9
+  instance: InstanceId13
   activation: ActivationId7
   /**
    * The extension's title in Codeg's interface language.
@@ -9244,6 +9481,15 @@ export interface InitializeResult {
    * Initial value of the navigation badge.
    */
   navBadges?: NavBadgeUpdate[]
+  /**
+   * API 1.4: the process tags every host API call made while one of its
+   * hook handlers runs with that `hook/run`'s id (the request's `hookRun`
+   * member). Codeg then applies the hook rule to a call only while the
+   * `hook/run` it names is unanswered. Absent or `false` (an older SDK):
+   * every call is held to the rule while any `hook/run` sent to the
+   * process is unanswered.
+   */
+  hookScopedCalls?: boolean
 }
 /**
  * What the process has handlers for. Ignored in `migrate` mode.
@@ -9328,6 +9574,30 @@ export interface NavBadgeUpdate {
    * The color; omitted = `attention`.
    */
   tone?: NavBadgeTone1 | null
+}
+/**
+ * Params of `ui/launchPanel` (and of the declarative action
+ * `codeg.launchPanel`).
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "LaunchPanelParams".
+ */
+export interface LaunchPanelParams {
+  /**
+   * The panel's `id` in this extension's manifest (only the extension's
+   * own panels).
+   */
+  panel: string
+  /**
+   * Where to open it (one of its placements); omitted = its first one.
+   */
+  placement?: PanelPlacement | null
+  /**
+   * Handed to an iframe panel as `FrameContext.launch.data` (at most
+   * 4096 bytes as JSON): in `frame/ready` when the panel opens, in a
+   * `frame/context` when it is open already.
+   */
+  launch?: unknown
 }
 /**
  * Params of `agents/list`.
@@ -9420,6 +9690,21 @@ export interface ListTasksParams {
   cursor?: string | null
 }
 /**
+ * Params of `locale/changed`: Codeg's interface language changed since the
+ * process was told it (`initialize.locale`, or an earlier `locale/changed`).
+ * Sent only in `normal` mode.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "LocaleChangedParams".
+ */
+export interface LocaleChangedParams {
+  /**
+   * The interface language now, spelled as `initialize.locale` is
+   * (`zh-CN`).
+   */
+  locale: string
+}
+/**
  * Params of the `log` notification.
  *
  * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
@@ -9458,7 +9743,7 @@ export interface Manifest1 {
    * Codeg serves `1`.
    */
   api: number
-  title: LocalizedText25
+  title: LocalizedText26
   /**
    * One-line description.
    */
@@ -9502,6 +9787,17 @@ export interface Request {
    * The params: an object; may be left out when the method takes none.
    */
   params?: unknown
+  /**
+   * API 1.4, extension → host calls only: the `id` of the `hook/run`
+   * request this call is made on behalf of, when it is made while that
+   * hook's handler runs. Meaningful only from a process whose `initialize`
+   * answer set `hookScopedCalls`: Codeg then holds a call to the hook rule
+   * (`crate::api`, "When a method may be called") only while the
+   * `hook/run` it names is unanswered, so a call made elsewhere in the
+   * process meanwhile (an event handler, a command) is not. A member of
+   * the envelope rather than of `params`, so no method's params change.
+   */
+  hookRun?: RequestId2 | null
 }
 /**
  * A notification: a call without an `id`, which gets no response.
@@ -9849,6 +10145,47 @@ export interface OpenPanelParams {
   folderId?: string | null
 }
 /**
+ * Params of `ui/open`.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "OpenTargetParams".
+ */
+export interface OpenTargetParams {
+  kind: OpenTargetKind1
+  /**
+   * Its id (`conversationId`, `taskId` or `folderId`).
+   */
+  id: string
+}
+/**
+ * Params of `ui/openUrl`.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "OpenUrlParams".
+ */
+export interface OpenUrlParams {
+  /**
+   * The address: `http:`, `https:`, `mailto:` or `tel:`. Codeg shows it in
+   * full and asks the user first, unless they always allow its web site
+   * for this extension (`mailto:` and `tel:` are asked every time). Other
+   * schemes are refused.
+   */
+  url: string
+}
+/**
+ * Result of `ui/openUrl`.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "OpenUrlResult".
+ */
+export interface OpenUrlResult {
+  /**
+   * `true` when it was opened; `false` when the user said no, or a newer
+   * `ui/openUrl` from the same frame took the question's place.
+   */
+  opened: boolean
+}
+/**
  * Params of `ui/panelPost`: replace a declarative panel's spec, write into
  * its state, or both (the spec first, then the state patch).
  *
@@ -9879,7 +10216,9 @@ export interface PanelPost {
  * array is addressed by index, and the index equal to its length (or `-`)
  * appends. `null` is stored as `null` (to remove a key, write its parent).
  * No pointer may pass through `__proto__`, `constructor` or `prototype`,
- * and no written value may contain a `__proto__` key.
+ * and no written value may contain a `__proto__` key. `/codeg` is Codeg's
+ * (`/codeg/context`, see the spec's `state`): the panel shows Codeg's
+ * value there whatever is written.
  *
  * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
  * via the `definition` "PanelStatePatch".
@@ -10101,6 +10440,35 @@ export interface SendPromptParams {
    * Attachments, in order.
    */
   attachments?: SendPromptAttachment[]
+}
+/**
+ * Params of `ui/setPageAction` (API 1.3): the state of one of the page's
+ * header actions. A field left out keeps its value; every action starts
+ * with no badge, enabled and not busy, and starts so again when the frame
+ * is rebuilt or closed.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "SetPageActionParams".
+ */
+export interface SetPageActionParams {
+  /**
+   * The action's `id` in the panel's `actions`.
+   */
+  id: string
+  /**
+   * The count shown on the button (more than 99 shows `99+`); `0` or
+   * `null` removes it.
+   */
+  badge?: number | null
+  /**
+   * Whether the button is disabled.
+   */
+  disabled?: boolean | null
+  /**
+   * Whether the button shows a spinner in place of its icon (and cannot
+   * be clicked).
+   */
+  busy?: boolean | null
 }
 /**
  * Params of `settings/get`.
@@ -10425,6 +10793,48 @@ export interface Task {
    * When it finished (Unix epoch milliseconds).
    */
   finishedAt?: number | null
+  /**
+   * What the extension that created it said it is about (`tasks/create`
+   * `source`).
+   */
+  source?: TaskSource | null
+  /**
+   * The extension that created it with `tasks/create`; absent for a task
+   * made any other way. Recorded by Codeg, not by the extension.
+   */
+  createdBy?: TaskCreatedBy | null
+  /**
+   * The pull request its work went into: for a task in review, the one its
+   * next delivery pushes into; for a finished one, the one it finished in
+   * (or opened before it was landed another way).
+   */
+  pullRequest?: TaskPullRequest | null
+  /**
+   * How it was completed (status `done`); absent while it is not, and on
+   * tasks completed before Codeg recorded it.
+   */
+  completion?: TaskCompletion | null
+  /**
+   * The commit its work was merged as (completion `merged`).
+   */
+  mergeCommit?: string | null
+  deliverable?: TaskDeliverable1
+}
+/**
+ * A pull request (or merge request) a task's work went into.
+ *
+ * This interface was referenced by `CodegExtensionContractRoot`'s JSON-Schema
+ * via the `definition` "TaskPullRequest".
+ */
+export interface TaskPullRequest {
+  /**
+   * Its web address.
+   */
+  url: string
+  /**
+   * Its number, when Codeg recorded it.
+   */
+  number?: number | null
 }
 /**
  * One page of `tasks/list`.
@@ -10631,7 +11041,9 @@ export interface PanelSpec1 {
     [k: string]: unknown
   }
   /**
-   * The initial state the elements read and write.
+   * The initial state the elements read and write. Its `codeg` key is
+   * Codeg's: `/codeg/context` is the window's folder and conversation
+   * (`PanelContext`), read-only to the panel.
    */
   state?: {
     [k: string]: unknown
@@ -10908,6 +11320,17 @@ export interface WorkspaceBadgesResult {
     [k: string]: WorkspaceBadge
   }
 }
+
+/** The host API version (`x-codeg-api`): `codeg_extension::api::API_MAJOR` and `API_MINOR`. */
+export const CODEG_API_VERSION: ApiVersion = { major: 1, minor: 4 }
+
+/** The methods the Codeg window answers for a frame itself (`x-codeg-window-calls`). */
+export const FRAME_WINDOW_METHODS = [
+  "ui/openUrl",
+  "ui/open",
+  "ui/launchPanel",
+  "ui/setPageAction",
+] as const
 
 // Not exported by the schemas yet.
 export type * from "./types.pending"

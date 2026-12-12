@@ -84,6 +84,18 @@ use crate::web::event_bridge::{emit_event, EventEmitter};
 /// snapshot.
 pub const DELTA_BUFFER_LEN: usize = 512;
 
+/// How many bytes of deltas the buffer keeps, at most (estimated, see
+/// [`SMALL_DELTA_BYTES`]). A panel post carries the whole panel state (up to
+/// [`MAX_PANEL_STATE_BYTES`]) and its spec, so [`DELTA_BUFFER_LEN`] of them
+/// alone could hold hundreds of megabytes; the oldest go first, and a window
+/// that falls behind refetches the snapshot as it does past the count. The
+/// newest delta is always kept, however big.
+pub const DELTA_BUFFER_BYTES: usize = 32 * 1024 * 1024;
+
+/// What a delta other than a panel post counts for in [`DELTA_BUFFER_BYTES`]:
+/// status bar items, badges and activation changes are small and bounded.
+const SMALL_DELTA_BYTES: usize = 1024;
+
 /// How long a panel request (`panel/request`) or a command
 /// (`command/invoke`) may take (plan §5 "超时").
 pub const REQUEST_TIMEOUT: Duration = codeg_extension::protocol::PANEL_REQUEST_TIMEOUT;
@@ -139,8 +151,10 @@ enum Outgoing {
 struct StoreState {
     /// The last `seq` given out.
     seq: u64,
-    /// Recent deltas, oldest first.
-    buffer: VecDeque<ContributionDelta>,
+    /// Recent deltas, oldest first, each with its estimated size.
+    buffer: VecDeque<(ContributionDelta, usize)>,
+    /// The sum of the sizes in `buffer`.
+    buffer_bytes: usize,
     /// Per active instance.
     instances: BTreeMap<InstanceId, InstanceContributions>,
     /// Handshakes of activations not loaded yet (a resident process
@@ -228,7 +242,7 @@ impl ContributionStore {
             let reaches = state
                 .buffer
                 .front()
-                .is_some_and(|oldest| oldest.seq <= after + 1);
+                .is_some_and(|(oldest, _)| oldest.seq <= after + 1);
             if !reaches {
                 return incomplete();
             }
@@ -236,8 +250,8 @@ impl ContributionStore {
         let deltas = state
             .buffer
             .iter()
-            .filter(|delta| delta.seq > after)
-            .cloned()
+            .filter(|(delta, _)| delta.seq > after)
+            .map(|(delta, _)| delta.clone())
             .collect();
         ContributionDeltas {
             generation: self.generation.clone(),
@@ -249,7 +263,9 @@ impl ContributionStore {
     /// Commits a `ui/panelPost` from `activation` (called by the gateway's
     /// notification path, M3): validates the panel (declared, declarative),
     /// the spec size and the patch's paths, then applies it under the gate
-    /// and emits the numbered delta. A revoked activation's post is dropped.
+    /// and emits the numbered delta. A revoked activation's post is dropped;
+    /// one that leaves the spec and the state as they were takes no `seq`
+    /// and sends nothing (so do same-value status bar items and badges).
     ///
     /// Errors (logged by the caller, never answered): `invalid_params` for a
     /// bad post, `unavailable` when revoked.
@@ -580,11 +596,13 @@ impl ContributionStore {
     }
 
     /// Applies one change to `activation`'s contributions inside a gate
-    /// commit, numbers it and queues its event; then sends it.
+    /// commit, numbers it and queues its event; then sends it. A change that
+    /// leaves everything as it was (`apply` answers `None`) is not numbered
+    /// and sends nothing.
     fn commit_change(
         &self,
         activation: &ActivationRef,
-        apply: impl FnOnce(&mut InstanceContributions) -> ExtResult<DeltaChange>,
+        apply: impl FnOnce(&mut InstanceContributions) -> ExtResult<Option<(DeltaChange, usize)>>,
     ) -> ExtResult<()> {
         self.deps
             .gate
@@ -601,8 +619,15 @@ impl ContributionStore {
                             )))
                         }
                     };
-                    let change = apply(entry)?;
-                    state.push_delta(&self.generation, activation.instance.clone(), change);
+                    let Some((change, bytes)) = apply(entry)? else {
+                        return Ok(());
+                    };
+                    state.push_sized_delta(
+                        &self.generation,
+                        activation.instance.clone(),
+                        change,
+                        bytes,
+                    );
                     Ok(())
                 },
             )?
@@ -612,7 +637,7 @@ impl ContributionStore {
     }
 
     fn try_panel_post(&self, activation: &ActivationRef, post: PanelPost) -> ExtResult<()> {
-        check_post(&post)?;
+        let spec_bytes = check_post(&post)?;
         let active = self.active_for(activation)?;
         let panel = active.manifest.panel(&post.panel).ok_or_else(|| {
             ExtError::invalid_params(format!("the manifest declares no panel {:?}", post.panel))
@@ -623,7 +648,7 @@ impl ContributionStore {
                 post.panel
             )));
         }
-        self.commit_change(activation, |entry| entry.post_panel(&post))
+        self.commit_change(activation, |entry| entry.post_panel(&post, spec_bytes))
     }
 
     fn try_status_bar(
@@ -633,13 +658,21 @@ impl ContributionStore {
     ) -> ExtResult<()> {
         let active = self.active_for(activation)?;
         let item = status_bar_item(&active.manifest, update)?;
-        self.commit_change(activation, |entry| Ok(entry.set_status_bar(item)))
+        self.commit_change(activation, |entry| {
+            Ok(entry
+                .set_status_bar(item)
+                .map(|change| (change, SMALL_DELTA_BYTES)))
+        })
     }
 
     fn try_nav_badge(&self, activation: &ActivationRef, update: NavBadgeUpdate) -> ExtResult<()> {
         let active = self.active_for(activation)?;
         let badge = nav_badge(&active.manifest, update)?;
-        self.commit_change(activation, |entry| Ok(entry.set_nav_badge(badge)))
+        self.commit_change(activation, |entry| {
+            Ok(entry
+                .set_nav_badge(badge)
+                .map(|change| (change, SMALL_DELTA_BYTES)))
+        })
     }
 
     /// Leaves a line in the extension's own log for a post that was dropped.
@@ -723,8 +756,22 @@ impl RuntimeObserver for ContributionStore {
 }
 
 impl StoreState {
-    /// Numbers `change`, keeps it in the buffer and queues its event.
+    /// Numbers a small `change` (see [`SMALL_DELTA_BYTES`]), keeps it in the
+    /// buffer and queues its event.
     fn push_delta(&mut self, generation: &str, instance: InstanceId, change: DeltaChange) {
+        self.push_sized_delta(generation, instance, change, SMALL_DELTA_BYTES);
+    }
+
+    /// Numbers `change`, about `bytes` big, keeps it in the buffer (dropping
+    /// the oldest past [`DELTA_BUFFER_LEN`] or [`DELTA_BUFFER_BYTES`]) and
+    /// queues its event.
+    fn push_sized_delta(
+        &mut self,
+        generation: &str,
+        instance: InstanceId,
+        change: DeltaChange,
+        bytes: usize,
+    ) {
         self.seq += 1;
         let delta = ContributionDelta {
             generation: generation.to_owned(),
@@ -732,9 +779,14 @@ impl StoreState {
             instance,
             change,
         };
-        self.buffer.push_back(delta.clone());
-        while self.buffer.len() > DELTA_BUFFER_LEN {
-            self.buffer.pop_front();
+        self.buffer.push_back((delta.clone(), bytes));
+        self.buffer_bytes = self.buffer_bytes.saturating_add(bytes);
+        while self.buffer.len() > DELTA_BUFFER_LEN
+            || (self.buffer_bytes > DELTA_BUFFER_BYTES && self.buffer.len() > 1)
+        {
+            if let Some((_, dropped)) = self.buffer.pop_front() {
+                self.buffer_bytes = self.buffer_bytes.saturating_sub(dropped);
+            }
         }
         self.outbox.push_back(Outgoing::Delta(delta));
     }
@@ -829,8 +881,15 @@ impl InstanceContributions {
 
     /// Applies a validated `ui/panelPost`: the new spec (its `state`, when it
     /// has one, becomes the panel's state), then the state patch. All or
-    /// nothing.
-    fn post_panel(&mut self, post: &PanelPost) -> ExtResult<DeltaChange> {
+    /// nothing. Answers the delta with its estimated size: `spec_bytes` (as
+    /// measured by [`check_post`]) plus the state's, measured here for the
+    /// limit anyway; `None` when the spec and the state come out as they
+    /// were (nothing to send).
+    fn post_panel(
+        &mut self,
+        post: &PanelPost,
+        spec_bytes: usize,
+    ) -> ExtResult<Option<(DeltaChange, usize)>> {
         let (activation, revision) = self.source();
         let view = self
             .view
@@ -843,6 +902,7 @@ impl InstanceContributions {
         let mut spec = view.spec.clone();
         let mut state = view.state.clone();
         let mut state_changed = false;
+        let mut state_bytes = 0;
         if let Some(next) = &post.spec {
             if let Some(initial) = &next.state {
                 state = Some(initial.clone());
@@ -858,6 +918,9 @@ impl InstanceContributions {
             state = Some(next);
             state_changed = true;
         }
+        if spec == view.spec && state == view.state {
+            return Ok(None);
+        }
         if state_changed {
             if let Some(current) = &state {
                 let size = serde_json::to_vec(current)
@@ -869,11 +932,12 @@ impl InstanceContributions {
                         post.panel
                     )));
                 }
+                state_bytes = size;
             }
         }
         view.spec = spec;
         view.state = state;
-        Ok(DeltaChange::PanelPost {
+        let change = DeltaChange::PanelPost {
             activation,
             revision,
             panel: post.panel.clone(),
@@ -883,11 +947,16 @@ impl InstanceContributions {
             } else {
                 None
             },
-        })
+        };
+        let bytes = SMALL_DELTA_BYTES
+            .saturating_add(spec_bytes)
+            .saturating_add(state_bytes);
+        Ok(Some((change, bytes)))
     }
 
-    /// Replaces the declared item `item.id`.
-    fn set_status_bar(&mut self, item: StatusBarItem) -> DeltaChange {
+    /// Replaces the declared item `item.id`; `None` when it already is
+    /// `item` (nothing to send).
+    fn set_status_bar(&mut self, item: StatusBarItem) -> Option<DeltaChange> {
         let (activation, revision) = self.source();
         match self
             .view
@@ -895,18 +964,20 @@ impl InstanceContributions {
             .iter_mut()
             .find(|current| current.id == item.id)
         {
+            Some(current) if *current == item => return None,
             Some(current) => *current = item.clone(),
             None => self.view.status_bar.push(item.clone()),
         }
-        DeltaChange::StatusBar {
+        Some(DeltaChange::StatusBar {
             activation,
             revision,
             item,
-        }
+        })
     }
 
-    /// Replaces (or adds) the badge of `badge.panel`.
-    fn set_nav_badge(&mut self, badge: NavBadge) -> DeltaChange {
+    /// Replaces (or adds) the badge of `badge.panel`; `None` when it already
+    /// is `badge` (nothing to send).
+    fn set_nav_badge(&mut self, badge: NavBadge) -> Option<DeltaChange> {
         let (activation, revision) = self.source();
         match self
             .view
@@ -914,14 +985,15 @@ impl InstanceContributions {
             .iter_mut()
             .find(|current| current.panel == badge.panel)
         {
+            Some(current) if *current == badge => return None,
             Some(current) => *current = badge.clone(),
             None => self.view.nav_badges.push(badge.clone()),
         }
-        DeltaChange::NavBadge {
+        Some(DeltaChange::NavBadge {
             activation,
             revision,
             badge,
-        }
+        })
     }
 
     /// Applies a handshake's initial status bar and badge values; invalid
@@ -930,7 +1002,7 @@ impl InstanceContributions {
         let mut changes = Vec::new();
         for update in &result.status_bar {
             match status_bar_item(&self.active.manifest, update.clone()) {
-                Ok(item) => changes.push(self.set_status_bar(item)),
+                Ok(item) => changes.extend(self.set_status_bar(item)),
                 Err(error) => logs.append(
                     self.active.instance(),
                     LogLevel::Warn,
@@ -941,7 +1013,7 @@ impl InstanceContributions {
         }
         for update in &result.nav_badges {
             match nav_badge(&self.active.manifest, update.clone()) {
-                Ok(badge) => changes.push(self.set_nav_badge(badge)),
+                Ok(badge) => changes.extend(self.set_nav_badge(badge)),
                 Err(error) => logs.append(
                     self.active.instance(),
                     LogLevel::Warn,
@@ -967,10 +1039,7 @@ impl InstanceContributions {
             .map(|item| StatusBarItem::declared(item.id.as_str(), item.alignment))
             .collect();
         for item in declared {
-            let unchanged = self.view.status_bar.contains(&item);
-            if !unchanged {
-                changes.push(self.set_status_bar(item));
-            }
+            changes.extend(self.set_status_bar(item));
         }
         let shown: Vec<NavBadge> = self
             .view
@@ -984,7 +1053,7 @@ impl InstanceContributions {
             })
             .collect();
         for badge in shown {
-            changes.push(self.set_nav_badge(badge));
+            changes.extend(self.set_nav_badge(badge));
         }
         changes
     }
@@ -1003,19 +1072,22 @@ fn chain_order(a: &InstanceId, b: &InstanceId) -> std::cmp::Ordering {
 }
 
 /// What can be checked of a panel post without the manifest: something to
-/// post, the spec's size and keys, the patch's pointers and values.
-fn check_post(post: &PanelPost) -> ExtResult<()> {
+/// post, the spec's size and keys, the patch's pointers and values. Answers
+/// the spec's size (0 without one).
+fn check_post(post: &PanelPost) -> ExtResult<usize> {
     if post.spec.is_none() && post.state.is_none() {
         return Err(ExtError::invalid_params(
             "a panel post needs a spec, a state, or both",
         ));
     }
+    let mut spec_bytes = 0;
     if let Some(spec) = &post.spec {
         let value = serde_json::to_value(spec)
             .map_err(|error| ExtError::invalid_params(format!("the spec: {error}")))?;
         let size = serde_json::to_vec(&value)
             .map(|bytes| bytes.len())
             .unwrap_or(usize::MAX);
+        spec_bytes = size;
         if size > MAX_PANEL_SPEC_BYTES {
             return Err(ExtError::invalid_params(format!(
                 "the spec is {size} bytes, more than {MAX_PANEL_SPEC_BYTES}"
@@ -1053,7 +1125,7 @@ fn check_post(post: &PanelPost) -> ExtResult<()> {
             }
         }
     }
-    Ok(())
+    Ok(spec_bytes)
 }
 
 /// How many objects and arrays nest in `value` (0 for a scalar), counted
@@ -1204,6 +1276,13 @@ fn load_contributions(active: &ActiveExtension, logs: &dyn LogSink) -> Extension
                 .panels
                 .iter()
                 .filter_map(|panel| panel.icon.as_ref()),
+        )
+        .chain(
+            manifest
+                .contributes
+                .panels
+                .iter()
+                .flat_map(|panel| panel.actions.iter().map(|action| &action.icon)),
         )
         .chain(
             manifest
@@ -1694,8 +1773,10 @@ mod tests {
         std::fs::create_dir_all(package.path().join("media")).expect("media dir");
         let icon = [0x89, b'P', b'N', b'G', 1, 2, 3];
         let board = [0x89, b'P', b'N', b'G', 4, 5, 6];
+        let sync = [0x89, b'P', b'N', b'G', 7, 8, 9];
         std::fs::write(package.path().join("media/icon.png"), icon).expect("icon");
         std::fs::write(package.path().join("media/board.png"), board).expect("board");
+        std::fs::write(package.path().join("media/sync.png"), sync).expect("sync");
         let manifest: Arc<Manifest> = Arc::new(
             serde_json::from_value(json!({
                 "format": 1,
@@ -1712,7 +1793,12 @@ mod tests {
                             "title": { "en": "Board" },
                             "icon": "media/board.png",
                             "placements": ["page"],
-                            "ui": "declarative"
+                            "ui": "frame",
+                            "entry": "ui/board.html",
+                            "actions": [
+                                { "id": "sync", "title": { "en": "Sync" }, "icon": "media/sync.png" },
+                                { "id": "add", "title": { "en": "Add" }, "icon": "plus" }
+                            ]
                         },
                         {
                             "id": "list",
@@ -1740,7 +1826,7 @@ mod tests {
                 base64::engine::general_purpose::STANDARD.encode(bytes)
             )
         };
-        assert_eq!(extension.media.len(), 2, "{:?}", extension.media);
+        assert_eq!(extension.media.len(), 3, "{:?}", extension.media);
         assert_eq!(
             extension.media.get("media/icon.png"),
             Some(&encode(&icon[..]))
@@ -1749,7 +1835,13 @@ mod tests {
             extension.media.get("media/board.png"),
             Some(&encode(&board[..]))
         );
+        // A page action's icon too (API 1.3).
+        assert_eq!(
+            extension.media.get("media/sync.png"),
+            Some(&encode(&sync[..]))
+        );
         assert!(!extension.media.contains_key("kanban"));
+        assert!(!extension.media.contains_key("plus"));
         assert!(f.logs.lines().is_empty(), "{:?}", f.logs.lines());
     }
 
@@ -1867,6 +1959,109 @@ mod tests {
             } => assert_eq!(state, &object(json!({ "count": 1 }))),
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn contributions_same_value_posts_take_no_seq_and_send_nothing() {
+        let mut f = fixture();
+        let act = activation("acme.board", "a1");
+        activate(
+            &f,
+            active_extension(act.clone(), board_manifest("acme.board")),
+        )
+        .await;
+        let spec: PanelSpec = serde_json::from_value(json!({
+            "root": "main",
+            "elements": { "main": { "type": "Text", "props": { "text": "hi" } } },
+            "state": { "progress": 1, "rows": [{ "id": "a" }] }
+        }))
+        .expect("spec");
+        let post = |spec: Option<PanelSpec>, state: Option<PanelStatePatch>| PanelPost {
+            panel: "board".to_owned(),
+            spec,
+            state,
+        };
+        let badge = |count: u32| NavBadgeUpdate {
+            panel: "board".to_owned(),
+            count: Some(count),
+            tone: None,
+        };
+        f.store
+            .commit_panel_post(&act, post(Some(spec.clone()), None))
+            .expect("spec post");
+        f.store
+            .commit_status_bar(&act, status("count", "3"))
+            .expect("status");
+        f.store.commit_nav_badge(&act, badge(2)).expect("badge");
+        let before = f.store.snapshot();
+        drain(&mut f.events);
+
+        // The same spec (its state included), the same values at a field,
+        // in an array, or as the whole state; the same item and badge.
+        f.store
+            .commit_panel_post(&act, post(Some(spec.clone()), None))
+            .expect("same spec");
+        f.store
+            .commit_panel_post(
+                &act,
+                post(None, Some(PanelStatePatch::single("/progress", json!(1)))),
+            )
+            .expect("same field");
+        f.store
+            .commit_panel_post(
+                &act,
+                post(
+                    None,
+                    Some(PanelStatePatch::single("/rows/0/id", json!("a"))),
+                ),
+            )
+            .expect("same array item");
+        f.store
+            .commit_panel_post(
+                &act,
+                post(
+                    None,
+                    Some(PanelStatePatch::single(
+                        "",
+                        json!({ "rows": [{ "id": "a" }], "progress": 1 }),
+                    )),
+                ),
+            )
+            .expect("same whole state");
+        f.store
+            .commit_panel_post(
+                &act,
+                post(
+                    Some(spec.clone()),
+                    Some(PanelStatePatch::single("/progress", json!(1))),
+                ),
+            )
+            .expect("same spec and field");
+        f.store
+            .commit_status_bar(&act, status("count", "3"))
+            .expect("same status");
+        f.store
+            .commit_nav_badge(&act, badge(2))
+            .expect("same badge");
+
+        let after = f.store.snapshot();
+        assert_eq!(after.seq, before.seq);
+        assert_eq!(after.extensions, before.extensions);
+        assert!(drain(&mut f.events).is_empty());
+
+        // A real change is still numbered and sent, each once.
+        f.store
+            .commit_panel_post(
+                &act,
+                post(None, Some(PanelStatePatch::single("/progress", json!(2)))),
+            )
+            .expect("new field");
+        f.store
+            .commit_status_bar(&act, status("count", "4"))
+            .expect("new status");
+        f.store.commit_nav_badge(&act, badge(3)).expect("new badge");
+        assert_eq!(f.store.snapshot().seq, before.seq + 3);
+        assert_eq!(deltas_of(&drain(&mut f.events)).len(), 3);
     }
 
     #[tokio::test]
@@ -2329,6 +2524,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn contributions_delta_buffer_is_bounded_by_bytes() {
+        let f = fixture();
+        let act = activation("acme.board", "a1");
+        activate(
+            &f,
+            active_extension(act.clone(), board_manifest("acme.board")),
+        )
+        .await;
+        let generation = f.store.generation().to_owned();
+        let before = f.store.snapshot().seq;
+
+        // Each post carries the whole ~900 KB state: far fewer than
+        // DELTA_BUFFER_LEN of them overflow DELTA_BUFFER_BYTES.
+        let blob = "x".repeat(900 * 1024);
+        let posts = DELTA_BUFFER_BYTES / blob.len() + 8;
+        assert!(posts < DELTA_BUFFER_LEN);
+        for i in 0..posts {
+            f.store
+                .commit_panel_post(
+                    &act,
+                    PanelPost {
+                        panel: "board".to_owned(),
+                        spec: None,
+                        state: Some(PanelStatePatch::single(
+                            "/blob",
+                            json!(format!("{i}{blob}")),
+                        )),
+                    },
+                )
+                .expect("post");
+        }
+        let latest = f.store.snapshot().seq;
+        assert_eq!(latest, before + posts as u64);
+        {
+            let state = f.store.lock();
+            assert!(state.buffer.len() < posts, "the oldest were dropped");
+            assert!(state.buffer_bytes <= DELTA_BUFFER_BYTES);
+            assert_eq!(
+                state.buffer_bytes,
+                state.buffer.iter().map(|(_, bytes)| bytes).sum::<usize>()
+            );
+        }
+
+        // A window that fell behind past the dropped ones is told to refetch
+        // the snapshot; a recent one still catches up from the buffer.
+        let stale = f.store.deltas(&generation, before);
+        assert!(!stale.complete);
+        assert!(stale.deltas.is_empty());
+        let recent = f.store.deltas(&generation, latest - 2);
+        assert!(recent.complete);
+        let seqs: Vec<u64> = recent.deltas.iter().map(|delta| delta.seq).collect();
+        assert_eq!(seqs, [latest - 1, latest]);
+    }
+
+    #[tokio::test]
     async fn contributions_handshake_seeds_status_bar_and_badges() {
         let mut f = fixture();
         let handshake = InitializeResult {
@@ -2339,6 +2589,7 @@ mod tests {
                 count: Some(2),
                 tone: None,
             }],
+            ..InitializeResult::default()
         };
 
         // A resident process handshakes before its activation is published:

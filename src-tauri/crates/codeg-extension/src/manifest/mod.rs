@@ -50,10 +50,11 @@ pub use contributes::{
     AgentContribution, AgentDistribution, AutomationIsolation, AutomationTemplateContribution,
     AutomationTrigger, BinaryArtifact, BundledDistribution, CommandContribution, Contributes,
     ContributionCounts, ContributionKind, HookContribution, HookOnError, McpAgents, McpCommand,
-    McpServerContribution, NpxDistribution, PanelContribution, PanelNav, PanelPlacement, PanelUi,
-    QuickMessageContribution, SettingField, SettingType, SettingsSchema, StatusBarAlignment,
-    StatusBarContribution, ToolContribution, UvxDistribution, CONTRIBUTION_KEYS,
-    DEFAULT_HOOK_TIMEOUT_MS, MAX_HOOK_TIMEOUT_MS, MAX_STATUS_BAR_ITEMS,
+    McpServerContribution, NpxDistribution, PanelAction, PanelContribution, PanelNav,
+    PanelPlacement, PanelUi, QuickMessageContribution, SettingField, SettingType, SettingsSchema,
+    StatusBarAlignment, StatusBarContribution, ToolContribution, UvxDistribution,
+    CONTRIBUTION_KEYS, DEFAULT_HOOK_TIMEOUT_MS, MAX_HOOK_TIMEOUT_MS, MAX_PANEL_ACTIONS,
+    MAX_STATUS_BAR_ITEMS,
 };
 pub use keybinding::{Keybinding, KeybindingError};
 pub use mounts::{
@@ -69,10 +70,10 @@ pub use theme::{
     THEME_TOKENS,
 };
 pub use validate::{
-    load_package, parse_manifest, parse_manifest_value, validate_manifest, validate_package,
-    AgentIssue, ExtensionLimits, HostCompat, IssueSeverity, LoadedPackage, ManifestError,
-    ManifestIssue, ManifestProblem, McpIssue, MountIssue, PackageRules, RuntimeOnly,
-    SettingFieldIssue, ToolSchemaKind, UnknownItem, ValidationReport,
+    load_linked_folder, load_package, parse_manifest, parse_manifest_value, validate_manifest,
+    validate_package, AgentIssue, ExtensionLimits, HostCompat, IssueSeverity, LoadedFolder,
+    LoadedPackage, ManifestError, ManifestIssue, ManifestProblem, McpIssue, MountIssue,
+    PackageRules, RuntimeOnly, SettingFieldIssue, ToolSchemaKind, UnknownItem, ValidationReport,
 };
 
 /// The manifest's file name, directly in the package root.

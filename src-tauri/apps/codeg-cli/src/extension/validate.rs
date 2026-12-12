@@ -11,7 +11,10 @@
 //! the package's `.js`/`.cjs`/`.mjs` files for calls, `.call("ns/method"`,
 //! `.notify("ns/method"` and `.ns.method(` where `ns` is a namespace of
 //! Codeg's method table. Bare strings are not calls: the SDK's bundle carries
-//! the whole method table as strings.
+//! the whole method table as strings. A frame's window methods
+//! (`codeg_extension::frame::WINDOW_METHODS`, `ui/setPageAction` and the
+//! like) are known names too: the window answers them, they need no
+//! capability.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -19,6 +22,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use codeg_extension::api::{method_spec, METHODS};
+use codeg_extension::frame::window_method;
 use codeg_extension::grants::{consent_sha256, grants_sha256, GrantSet};
 use codeg_extension::ids::{ConsentSha256, ContentSha256};
 use codeg_extension::manifest::{
@@ -33,6 +37,7 @@ use serde::Serialize;
 use crate::args::GlobalArgs;
 use crate::Failure;
 
+use super::pack::npm_version_mismatch;
 use super::ValidateArgs;
 
 /// What `validate` found (the `--json` output).
@@ -75,7 +80,18 @@ const SKIPPED_DIRS: &[&str] = &["node_modules", ".git"];
 /// Runs `validate`.
 pub fn run(_global: &GlobalArgs, args: &ValidateArgs) -> Result<i32, Failure> {
     warn_if_dist_also(&args.dir);
-    let summary = validate_dir(&args.dir, args.official)?;
+    let inspection = inspect(&args.dir, args.official)?;
+    // A warning, and only on a valid package: only npm reads package.json
+    // (`pack --npm` refuses the mismatch).
+    if let Some(problem) = inspection
+        .manifest
+        .as_ref()
+        .filter(|_| inspection.summary.ok)
+        .and_then(|manifest| npm_version_mismatch(&args.dir, &manifest.version))
+    {
+        eprintln!("codeg-cli: warning: {problem}");
+    }
+    let summary = inspection.summary;
     if args.json {
         print_json(&summary)?;
     } else {
@@ -361,6 +377,7 @@ fn method_problems(dir: &Path, manifest: Option<&Manifest>) -> Vec<String> {
     called
         .into_iter()
         .filter_map(|name| match method_spec(&name) {
+            None if window_method(&name).is_some() => None,
             None => Some(format!("{name}: unknown to this Codeg")),
             Some(spec) => {
                 let capability = spec.capability?;
@@ -404,7 +421,9 @@ fn collect_scripts(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 }
 
 /// The host method names `source` calls: `.call("ns/m"`, `.notify("ns/m"`
-/// (any quote) and `.ns.m(`, for `ns` in `namespaces`.
+/// (any quote) and `x.ns.m(`, for `ns` in `namespaces`. A namespace word
+/// after a call or an index (`list()).folders.filter(`) is a result's field,
+/// not the client's namespace.
 fn method_calls(source: &str, namespaces: &BTreeSet<&'static str>) -> BTreeSet<String> {
     let bytes = source.as_bytes();
     let mut found = BTreeSet::new();
@@ -426,7 +445,14 @@ fn method_calls(source: &str, namespaces: &BTreeSet<&'static str>) -> BTreeSet<S
                 }
             }
         }
-        if namespaces.contains(word) && bytes.get(after_word) == Some(&b'.') {
+        // What the `.` follows, across a line break: a name (`codeg.tasks`)
+        // or optional chaining (`codeg?.tasks`).
+        let before = bytes[..at]
+            .iter()
+            .rev()
+            .find(|byte| !byte.is_ascii_whitespace());
+        let on_a_name = before.is_some_and(|&byte| is_identifier_byte(byte) || byte == b'?');
+        if on_a_name && namespaces.contains(word) && bytes.get(after_word) == Some(&b'.') {
             let (member, after_member) = identifier(source, after_word + 1);
             if !member.is_empty() && next_non_space(bytes, after_member) == Some(b'(') {
                 let name = format!("{word}/{member}");
@@ -660,6 +686,8 @@ mod tests {
               await codeg.tasks.create({ title: \"x\" });\n\
               await codeg.conversations.list({});\n\
               codeg.settings.onDidChange(() => {});\n\
+              await frame.call(\"ui/setPageAction\", { id: \"refresh\", badge: 2 });\n\
+              await frame.ui.openUrl({ url: \"https://example.com\" });\n\
             }\n";
         let table = b"const HOST_METHODS = [\"tasks/create\", \"conversations/bogus\", 'automations/zap'];\n\
             const names = HOST_METHODS.map((name) => name.split(\"/\"));\n";
@@ -724,13 +752,23 @@ mod tests {
         let found = method_calls(
             "a.call('tasks/get'); b.notify(`tasks/x`); c.call(`tasks/${n}`); \
              d.call(name); e.tasks .start(); f.tasks.cancel (1); g.other.thing(); \
-             h.call(\"frame/resize\"); \"conversations/list\"; i.settings.get({})",
+             h.call(\"frame/resize\"); \"conversations/list\"; i.settings.get({}); \
+             (await c.tasks.list()).tasks.filter(x); r[0].tasks.map(y); \
+             codeg?.tasks.start(); codeg\n  .conversations.get(1)",
             &namespaces,
         );
         let found: Vec<&str> = found.iter().map(String::as_str).collect();
         assert_eq!(
             found,
-            vec!["settings/get", "tasks/cancel", "tasks/get", "tasks/x"]
+            vec![
+                "conversations/get",
+                "settings/get",
+                "tasks/cancel",
+                "tasks/get",
+                "tasks/list",
+                "tasks/start",
+                "tasks/x"
+            ]
         );
     }
 }

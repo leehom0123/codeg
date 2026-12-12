@@ -10,9 +10,9 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  # Pushing workflow-file updates only needs `contents`; `workflows` is not a
+  # valid key here (a wrong one made every run die as a parse failure).
   contents: write
-  # Upstream may change .github/workflows/*; pushing those needs this grant.
-  workflows: write
 
 jobs:
   sync:

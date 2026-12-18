@@ -21,7 +21,7 @@
 | feat/session-progress-stacked | 会话 Brief、Digest 和手动协作关系管理 | [#1303](https://github.com/spacering-net/codeg/pull/1303) 草稿 | 已合入，依赖 #1302。0.50.1 起 Brief/Digest 并入协作页签（不可折叠） |
 | feat/delegation-model-options | 委派时指定模型和推理档位 | [#1304](https://github.com/spacering-net/codeg/pull/1304) 草稿 | 已合入，依赖 #1302，复用 list_agent_options 与 ACP 启动配置 |
 | fix/personal-agent-aux-path | Windows 兼容的个人助理侧栏目录 | 无 | 已随上游同步合入 |
-| feat/windows-server-self-update | Windows 服务器版原地自更新（rename 交换 + spawn 重启 + 端口交接） | [#1462](https://github.com/spacering-net/codeg/pull/1462) open（pr/windows-server-self-update） | 已合入，真机验证于 custom 0.53.1 资产；自 custom 0.54.1 起 Windows 服务器版可原地自更新 |
+| feat/windows-server-self-update | Windows 服务器版原地自更新（rename 交换 + spawn 重启 + 端口交接） | [#1462](https://github.com/spacering-net/codeg/pull/1462) 已合并 | 已并入上游 0.55.0（含上游后续的回滚加固），fork 分支已删；自 custom 0.54.1 起 Windows 服务器版可原地自更新 |
 
 ### 未合入 release/custom
 

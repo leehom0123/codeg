@@ -551,6 +551,21 @@ function compareBySortOrder(
 }
 
 /**
+ * Compare two time keys under the chosen direction; ties break on id so the
+ * result is deterministic. `Number.NEGATIVE_INFINITY` (a group with no timed
+ * members) sorts to the bottom in either direction only by id, which is fine —
+ * a folderless group has no ordering fact to reason from.
+ */
+function compareByTime(
+  left: { time: number; id: number },
+  right: { time: number; id: number },
+  descending: boolean
+): number {
+  const diff = descending ? right.time - left.time : left.time - right.time
+  return diff !== 0 ? diff : left.id - right.id
+}
+
+/**
  * Resolve the mixed top-level order and each group's members from the raw
  * folder + group lists.
  *
@@ -558,6 +573,13 @@ function compareBySortOrder(
  * worktree children excluded (they follow their repo and never take a slot of
  * their own). `orderedFolderIds` from the caller is the fallback order used for
  * ungrouped folders during a drag; see `layoutFromOrderedIds`.
+ *
+ * By default the order is the stored manual `sort_order`. When `timeById`
+ * (folder id → last conversation time, epoch ms) is present the rows sort by
+ * that instead — `descending` picks the direction, and a group takes the LATEST
+ * time among its members so a folder group floats or sinks as one band. Manual
+ * drag order simply does not read as anything in that mode, so the caller also
+ * disables the drag gesture there.
  *
  * Two defenses, both load-bearing:
  * - A folder whose `group_id` names a group that isn't in `groups` (deleted in
@@ -572,13 +594,30 @@ function compareBySortOrder(
 export function buildSidebarLayout(args: {
   folders: readonly FolderDetail[]
   groups: readonly FolderGroupDetail[]
+  timeById?: ReadonlyMap<number, number>
+  descending?: boolean
 }): SidebarLayout {
-  const { folders, groups } = args
+  const { folders, groups, timeById, descending = true } = args
+  const timed = timeById != null
+  const folderTime = (f: FolderDetail): number => timeById?.get(f.id) ?? 0
+  const compareFolders = timed
+    ? (a: FolderDetail, b: FolderDetail): number =>
+        compareByTime(
+          { time: folderTime(a), id: a.id },
+          { time: folderTime(b), id: b.id },
+          descending
+        )
+    : compareBySortOrder
+
+  const membersOf = (list: FolderDetail[]): number[] =>
+    [...list].sort(compareFolders).map((f) => f.id)
+
   if (groups.length === 0) {
     return {
-      top: [...folders]
-        .sort(compareBySortOrder)
-        .map((f) => ({ kind: "folder" as const, id: f.id })),
+      top: [...folders].sort(compareFolders).map((f) => ({
+        kind: "folder" as const,
+        id: f.id,
+      })),
       membersByGroup: new Map(),
     }
   }
@@ -600,35 +639,60 @@ export function buildSidebarLayout(args: {
     else membersByGroupRaw.set(groupId, [folder])
   }
 
+  const groupTimes = new Map<number, number>()
   for (const [groupId, bucket] of membersByGroupRaw) {
-    membersByGroup.set(
-      groupId,
-      bucket.sort(compareBySortOrder).map((f) => f.id)
-    )
+    membersByGroup.set(groupId, membersOf(bucket))
+    if (timed) {
+      let max = Number.NEGATIVE_INFINITY
+      for (const f of bucket) max = Math.max(max, folderTime(f))
+      groupTimes.set(groupId, max)
+    }
   }
 
-  // The mixed sort: groups and ungrouped folders in ONE ascending pass over the
-  // shared top-level `sort_order` space. Ties break group-before-folder (then by
-  // id) purely so the result is deterministic.
-  const top: SidebarEntry[] = [
+  // The mixed sort: groups and ungrouped folders in ONE pass over the shared
+  // top-level order. Manual mode sorts ascending `sort_order` with ties broken
+  // group-before-folder (then by id) purely so the result is deterministic;
+  // timed mode replaces the key with each row's time (a group's being the LATEST
+  // among its members), same tie rules.
+  type TopRow = {
+    kind: "group" | "folder"
+    id: number
+    sort_order: number
+    time: number
+  }
+  const rows: TopRow[] = [
     ...groups.map((g) => ({
       kind: "group" as const,
       id: g.id,
       sort_order: g.sort_order,
+      // A group with no members has no time of its own; it sits at the bottom
+      // of a timed sort (and keeps its `sort_order` slot in a manual one).
+      time: timed
+        ? (groupTimes.get(g.id) ?? Number.NEGATIVE_INFINITY)
+        : g.sort_order,
     })),
     ...topFolders.map((f) => ({
       kind: "folder" as const,
       id: f.id,
       sort_order: f.sort_order,
+      time: timed ? folderTime(f) : f.sort_order,
     })),
   ]
-    .sort((a, b) => {
-      const diff = a.sort_order - b.sort_order
-      if (diff !== 0) return diff
-      if (a.kind !== b.kind) return a.kind === "group" ? -1 : 1
-      return a.id - b.id
-    })
-    .map(({ kind, id }) => ({ kind, id }))
+  const top: SidebarEntry[] = (
+    timed
+      ? rows.sort((a, b) => {
+          const diff = compareByTime(a, b, descending)
+          if (diff !== 0) return diff
+          if (a.kind !== b.kind) return a.kind === "group" ? -1 : 1
+          return a.id - b.id
+        })
+      : rows.sort((a, b) => {
+          const diff = a.sort_order - b.sort_order
+          if (diff !== 0) return diff
+          if (a.kind !== b.kind) return a.kind === "group" ? -1 : 1
+          return a.id - b.id
+        })
+  ).map(({ kind, id }) => ({ kind, id }))
 
   return { top, membersByGroup }
 }

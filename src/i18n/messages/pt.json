@@ -2395,7 +2395,12 @@
       "sectionAssistants": "Assistentes",
       "timeGroupPrioritiesTooltip": "Inclui sessões atualmente em execução",
       "recentGroupingModeTime": "Mudar para agrupamento por data",
-      "recentGroupingModeFlat": "Mudar para lista simples"
+      "recentGroupingModeFlat": "Mudar para lista simples",
+      "folderSortMenuLabel": "Ordem das pastas",
+      "folderSortManual": "Padrão",
+      "folderSortLastSession": "Por data da última sessão",
+      "folderSortAsc": "Crescente",
+      "folderSortDesc": "Decrescente"
     },
     "conversation": {
       "reloadFailed": "Falha ao recarregar conversa: {message}",

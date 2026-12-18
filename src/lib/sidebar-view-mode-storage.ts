@@ -15,6 +15,8 @@ const SECTION_ORDER_KEY = "workspace:sidebar-section-order"
 const SECTION_COLLAPSED_KEY = "workspace:sidebar-section-collapsed"
 const CONVERSATION_EXPANDED_KEY = "workspace:sidebar-conversation-expanded"
 const TAG_FILTER_KEY = "workspace:sidebar-tag-filter"
+const FOLDER_SORT_MODE_KEY = "workspace:sidebar-folder-sort-mode"
+const FOLDER_SORT_DIR_KEY = "workspace:sidebar-folder-sort-dir"
 export const RECENT_GROUPING_MODE_KEY = "workspace:sidebar-recent-grouping-mode"
 
 export type SidebarSortMode = "created" | "updated"
@@ -545,6 +547,53 @@ export function saveTagFilter(filter: TagFilter): void {
 }
 
 export type SidebarRecentGroupingMode = "time" | "flat"
+
+/** How the folders section orders its rows: the stored manual drag order
+ *  ("manual", the default) or by each folder's last conversation time. */
+export type SidebarFolderSortMode = "manual" | "last-session"
+
+/** Direction applied to the automatic folder sorts. */
+export type SidebarSortDirection = "asc" | "desc"
+
+export function loadFolderSortMode(): SidebarFolderSortMode {
+  if (typeof window === "undefined") return "manual"
+  try {
+    const raw = localStorage.getItem(FOLDER_SORT_MODE_KEY)
+    if (raw === "last-session" || raw === "manual") return raw
+  } catch {
+    /* ignore */
+  }
+  return "manual"
+}
+
+export function saveFolderSortMode(value: SidebarFolderSortMode): void {
+  if (typeof window === "undefined") return
+  try {
+    localStorage.setItem(FOLDER_SORT_MODE_KEY, value)
+  } catch {
+    /* ignore */
+  }
+}
+
+export function loadFolderSortDir(): SidebarSortDirection {
+  if (typeof window === "undefined") return "desc"
+  try {
+    const raw = localStorage.getItem(FOLDER_SORT_DIR_KEY)
+    if (raw === "asc" || raw === "desc") return raw
+  } catch {
+    /* ignore */
+  }
+  return "desc"
+}
+
+export function saveFolderSortDir(value: SidebarSortDirection): void {
+  if (typeof window === "undefined") return
+  try {
+    localStorage.setItem(FOLDER_SORT_DIR_KEY, value)
+  } catch {
+    /* ignore */
+  }
+}
 
 /** How the Recent section displays its conversations: grouped by time horizons
  *  ("time") or in a flat list by updated_at ("flat"). Defaults to "time". */

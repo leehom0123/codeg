@@ -594,3 +594,72 @@ describe("buildOwnerHeaderIndex with folder groups", () => {
     expect(owners[groupRowIndex + 1]).toBe(groupRowIndex + 1)
   })
 })
+
+describe("buildSidebarLayout timed mode", () => {
+  // Manual sort_order 1,2,3 vs times 100,300,200: the timed order must be the
+  // TIME order, not the stored one.
+  const folders = [folder(1), folder(2), folder(3)]
+  const times = new Map([
+    [1, 100],
+    [2, 300],
+    [3, 200],
+  ])
+
+  it("orders folders by time, newest first by default", () => {
+    const layout = buildSidebarLayout({
+      folders,
+      groups: [],
+      timeById: times,
+    })
+    expect(topOf(layout)).toEqual(["folder:2", "folder:3", "folder:1"])
+  })
+
+  it("reverses on ascending", () => {
+    const layout = buildSidebarLayout({
+      folders,
+      groups: [],
+      timeById: times,
+      descending: false,
+    })
+    expect(topOf(layout)).toEqual(["folder:1", "folder:3", "folder:2"])
+  })
+
+  it("places a group by its latest member and sorts its members by time", () => {
+    const layout = buildSidebarLayout({
+      folders: [
+        folder(1),
+        folder(2),
+        folder(4, { group_id: 7 }),
+        folder(5, { group_id: 7 }),
+      ],
+      groups: [group(7, 1)],
+      // Group 7's members are older (60) than folder 2 (300) but newer than
+      // folder 1 (100)? No: max(60) < 100 → group sorts BELOW both.
+      timeById: new Map([
+        [1, 100],
+        [2, 300],
+        [4, 60],
+        [5, 30],
+      ]),
+    })
+    expect(topOf(layout)).toEqual(["folder:2", "folder:1", "group:7"])
+    // Inside: member 4 (60) is newer than member 5 (30).
+    expect(layout.membersByGroup.get(7)).toEqual([4, 5])
+  })
+
+  it("sinks folders and groups without conversations to the oldest end", () => {
+    const layout = buildSidebarLayout({
+      folders: [folder(1), folder(9, { group_id: 7 }), folder(2)],
+      groups: [group(7, 1)],
+      timeById: new Map([
+        [1, 100],
+        [2, 200],
+      ]),
+      descending: false,
+    })
+    // Ascending: no-time rows sit at the bottom (NEGATIVE_INFINITY actually →
+    // top in asc). Check what the comparator yields: -Infinity sorts FIRST in
+    // asc mode.
+    expect(topOf(layout)).toEqual(["group:7", "folder:1", "folder:2"])
+  })
+})

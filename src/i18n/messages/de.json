@@ -2395,7 +2395,12 @@
       "sectionAssistants": "Assistenten",
       "timeGroupPrioritiesTooltip": "Enthält aktuell laufende Sitzungen",
       "recentGroupingModeTime": "Zu Zeitgruppierung wechseln",
-      "recentGroupingModeFlat": "Zu flacher Liste wechseln"
+      "recentGroupingModeFlat": "Zu flacher Liste wechseln",
+      "folderSortMenuLabel": "Ordnerreihenfolge",
+      "folderSortManual": "Standard",
+      "folderSortLastSession": "Nach letzter Sitzung",
+      "folderSortAsc": "Aufsteigend",
+      "folderSortDesc": "Absteigend"
     },
     "conversation": {
       "reloadFailed": "Konversation konnte nicht neu geladen werden: {message}",

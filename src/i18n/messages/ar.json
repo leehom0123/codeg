@@ -2395,7 +2395,12 @@
       "sectionAssistants": "المساعدون",
       "timeGroupPrioritiesTooltip": "يتضمن الجلسات قيد التشغيل حاليًا",
       "recentGroupingModeTime": "التبديل إلى التجميع حسب الوقت",
-      "recentGroupingModeFlat": "التبديل إلى قائمة بسيطة"
+      "recentGroupingModeFlat": "التبديل إلى قائمة بسيطة",
+      "folderSortMenuLabel": "ترتيب المجلدات",
+      "folderSortManual": "افتراضي",
+      "folderSortLastSession": "حسب وقت آخر محادثة",
+      "folderSortAsc": "تصاعدي",
+      "folderSortDesc": "تنازلي"
     },
     "conversation": {
       "reloadFailed": "فشل إعادة تحميل المحادثة: {message}",

@@ -86,14 +86,20 @@ import {
   saveFolderExpanded,
   loadFolderGroupExpanded,
   saveFolderGroupExpanded,
+  loadFolderSortMode,
+  saveFolderSortMode,
+  loadFolderSortDir,
+  saveFolderSortDir,
   loadRecentFilter,
   loadRecentGroupingMode,
   loadSectionCollapsed,
   saveRecentFilter,
   saveRecentGroupingMode,
   saveSectionCollapsed,
+  type SidebarFolderSortMode,
   type SidebarRecentFilter,
   type SidebarRecentGroupingMode,
+  type SidebarSortDirection,
   loadConversationExpanded,
   saveConversationExpanded,
   DEFAULT_SECTION_ORDER,
@@ -498,7 +504,12 @@ const FolderHeader = memo(function FolderHeader({
                 "group flex h-[1.9375rem] w-full items-center",
                 "rounded-full",
                 "transition-colors duration-150",
-                isDragging ? "cursor-grabbing" : "cursor-grab",
+                // No drag callback (auto-sort mode) → no grab affordance.
+                isDragging
+                  ? "cursor-grabbing"
+                  : onGripPointerDown
+                    ? "cursor-grab"
+                    : "cursor-pointer",
                 scopeSelected
                   ? "bg-sidebar-primary/8"
                   : !isDragging &&
@@ -521,7 +532,11 @@ const FolderHeader = memo(function FolderHeader({
                   "relative flex h-full min-w-0 flex-1 items-center pr-[0.5rem] outline-none",
                   "rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                   "text-sidebar-foreground",
-                  isDragging ? "cursor-grabbing" : "cursor-grab"
+                  isDragging
+                    ? "cursor-grabbing"
+                    : onGripPointerDown
+                      ? "cursor-grab"
+                      : "cursor-pointer"
                 )}
                 style={{
                   paddingLeft: `calc(var(--conv-rail-axis) + 0.875rem + ${depth} * ${CONV_RAIL_DEPTH_STEP})`,
@@ -1204,6 +1219,22 @@ export function SidebarConversationList({
     },
     []
   )
+  // How the Folders section orders its rows, and in which direction.
+  // Persisted and hydrated after mount, like the Recent controls above. In
+  // "last-session" mode the manual drag order is not what the list reads, so
+  // the drag gesture is disabled (see the grip gates in the row renderer).
+  const [folderSortMode, setFolderSortMode] =
+    useState<SidebarFolderSortMode>("manual")
+  const changeFolderSortMode = useCallback((next: SidebarFolderSortMode) => {
+    saveFolderSortMode(next)
+    setFolderSortMode(next)
+  }, [])
+  const [folderSortDir, setFolderSortDir] =
+    useState<SidebarSortDirection>("desc")
+  const changeFolderSortDir = useCallback((next: SidebarSortDirection) => {
+    saveFolderSortDir(next)
+    setFolderSortDir(next)
+  }, [])
   // How many Recent rows are currently revealed. Session-only (not persisted):
   // "show me more of this list right now" is a reading gesture, not a setting —
   // and a fresh sidebar should open short again.
@@ -1349,6 +1380,8 @@ export function SidebarConversationList({
     setSectionCollapsed(loadSectionCollapsed())
     setRecentFilter(loadRecentFilter())
     setRecentGroupingMode(loadRecentGroupingMode())
+    setFolderSortMode(loadFolderSortMode())
+    setFolderSortDir(loadFolderSortDir())
     setConversationExpanded(new Set(loadConversationExpanded()))
   }, [])
 
@@ -1716,6 +1749,25 @@ export function SidebarConversationList({
     return map
   }, [conversations, displayChildToParent, attention])
 
+  // Last conversation time per SORTABLE folder (epoch ms), for "by last session
+  // time" folder ordering. Counted off the FULL conversation list like the
+  // header badges, so neither the completed filter nor pinning can move a
+  // folder's time. Worktree children roll their time up into the ROOT repo —
+  // the raw `childToParent`, not the display one: the repo is what takes a slot
+  // in the sortable order, no matter how its worktrees render. A folder (or
+  // group) with no conversations gets no entry — it sorts to the oldest end.
+  const folderLastTimes = useMemo(() => {
+    const map = new Map<number, number>()
+    for (const conv of conversations) {
+      const groupId = childToParent.get(conv.folder_id) ?? conv.folder_id
+      const ts = Date.parse(conv.updated_at)
+      if (Number.isNaN(ts)) continue
+      const cur = map.get(groupId)
+      if (cur === undefined || ts > cur) map.set(groupId, ts)
+    }
+    return map
+  }, [conversations, childToParent])
+
   // The REORDERABLE folders: worktree child folders are excluded (they follow
   // their parent, never reorder on their own). Hidden chat folders never reach
   // here — the backend already excludes them from the open-folder set
@@ -1737,8 +1789,22 @@ export function SidebarConversationList({
   // the drag's single move, rather than trusting a stale snapshot.
   const storeLayout = useMemo(
     () =>
-      buildSidebarLayout({ folders: reorderableFolders, groups: folderGroups }),
-    [reorderableFolders, folderGroups]
+      buildSidebarLayout({
+        folders: reorderableFolders,
+        groups: folderGroups,
+        // In manual mode `sort_order` alone decides; the time map only drives
+        // the automatic ordering.
+        timeById:
+          folderSortMode === "last-session" ? folderLastTimes : undefined,
+        descending: folderSortDir === "desc",
+      }),
+    [
+      reorderableFolders,
+      folderGroups,
+      folderSortMode,
+      folderLastTimes,
+      folderSortDir,
+    ]
   )
   const layout = useMemo(
     () => (dragLayout ? reconcileLayout(dragLayout, storeLayout) : storeLayout),
@@ -3335,6 +3401,18 @@ export function SidebarConversationList({
           onNewFolderGroup={
             row.section === "folders" ? openNewGroupDialog : undefined
           }
+          // Folders-row ordering (manual drag / by last session time, either
+          // direction). Stable callbacks, so the memo holds.
+          folderSortMode={
+            row.section === "folders" ? folderSortMode : undefined
+          }
+          onFolderSortChange={
+            row.section === "folders" ? changeFolderSortMode : undefined
+          }
+          folderSortDir={row.section === "folders" ? folderSortDir : undefined}
+          onFolderSortDirChange={
+            row.section === "folders" ? changeFolderSortDir : undefined
+          }
           // Recent's kind filter (All / Chat / Folders). Stable callback, so
           // the memo holds; the value only changes when the user picks another one.
           recentFilter={row.section === "recent" ? recentFilter : undefined}
@@ -3377,7 +3455,11 @@ export function SidebarConversationList({
           themeColor={normalizeFolderThemeColor(group.color)}
           appThemeColor={appThemeColor}
           isDragging={dragging?.kind === "group" && dragging.id === row.groupId}
-          onGripPointerDown={beginGroupDrag}
+          // Auto-sort replaces the drag order, so the gesture is off — the
+          // header renders no grab affordance without this callback.
+          onGripPointerDown={
+            folderSortMode === "manual" ? beginGroupDrag : undefined
+          }
         />
       )
     }
@@ -3400,8 +3482,11 @@ export function SidebarConversationList({
         dragging: dragging?.kind === "folder" && dragging.id === row.folderId,
         // Worktree child headers follow their parent and never reorder on
         // their own, so they are not drag initiators (no grip). Only
-        // reorderable top-level repos keep the grip.
-        grip: !(showWorktrees && childToParent.has(row.folderId)),
+        // reorderable top-level repos keep the grip — and only while the manual
+        // order is what the list actually shows.
+        grip:
+          folderSortMode === "manual" &&
+          !(showWorktrees && childToParent.has(row.folderId)),
         // While this folder's sticky overlay is showing, the overlay is the
         // accessible control; make the (occluded) in-list copy inert so it is
         // not a duplicate tab stop / announcement.

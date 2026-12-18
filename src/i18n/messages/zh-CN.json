@@ -2395,7 +2395,12 @@
       "sectionAssistants": "助手",
       "timeGroupPrioritiesTooltip": "包含当前正在执行的任务",
       "recentGroupingModeTime": "切换为时间分组",
-      "recentGroupingModeFlat": "切换为平铺列表"
+      "recentGroupingModeFlat": "切换为平铺列表",
+      "folderSortMenuLabel": "文件夹排序",
+      "folderSortManual": "默认",
+      "folderSortLastSession": "按最后会话时间",
+      "folderSortAsc": "正序",
+      "folderSortDesc": "倒序"
     },
     "conversation": {
       "reloadFailed": "会话重新加载失败：{message}",

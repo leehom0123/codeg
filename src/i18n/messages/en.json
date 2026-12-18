@@ -2395,7 +2395,12 @@
       "sectionAssistants": "Assistants",
       "timeGroupPrioritiesTooltip": "Includes active sessions currently running",
       "recentGroupingModeTime": "Switch to time grouping",
-      "recentGroupingModeFlat": "Switch to flat list"
+      "recentGroupingModeFlat": "Switch to flat list",
+      "folderSortMenuLabel": "Folder order",
+      "folderSortManual": "Default",
+      "folderSortLastSession": "By last session time",
+      "folderSortAsc": "Ascending",
+      "folderSortDesc": "Descending"
     },
     "conversation": {
       "reloadFailed": "Failed to reload conversation: {message}",

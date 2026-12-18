@@ -5610,10 +5610,13 @@ impl ChildStatusLookup for DbChildStatusLookup {
                 .flatten()
                 .and_then(|turn| {
                     Some(crate::acp::lifecycle::delegation_turn_outcome(
-                        summary.id,
-                        summary.agent_type,
                         turn.stop_reason.as_deref()?,
                         turn.result_text,
+                        // The persisted turn row keeps no failure text: a
+                        // replayed outcome never carries the sessionFailure.
+                        None,
+                        summary.id,
+                        summary.agent_type,
                     ))
                 });
         Some(ChildStatusRecord {

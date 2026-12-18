@@ -460,7 +460,7 @@ pub async fn handle_event(
             else {
                 return Ok(());
             };
-            let (conversation_id, last_text, claimed, frozen_turn) = {
+            let (conversation_id, last_text, turn_error, claimed, frozen_turn) = {
                 let mut snap = state_arc.write().await;
                 // Re-entrant for this worker: a retry of this same envelope
                 // claims again and goes on. Only a CLI run's fallback that
@@ -472,6 +472,7 @@ pub async fn handle_event(
                         .get(&envelope.seq)
                         .map(|(_, text)| text.clone())
                         .unwrap_or_else(|| snap.last_assistant_text.clone()),
+                    snap.last_turn_error.clone(),
                     claimed,
                     snap.completed_turns.get(&envelope.seq).cloned(),
                 )
@@ -515,6 +516,7 @@ pub async fn handle_event(
                     cid,
                     stop_reason.as_str(),
                     last_text,
+                    turn_error,
                 )
                 .await;
             }
@@ -628,6 +630,7 @@ async fn forward_turn_complete_to_broker(
     conversation_id: i32,
     stop_reason: &str,
     last_text: Option<String>,
+    turn_error: Option<String>,
 ) {
     let row = match conversation_service::get_by_id(db_conn, conversation_id).await {
         Ok(r) => r,
@@ -650,16 +653,34 @@ async fn forward_turn_complete_to_broker(
         );
         return;
     }
-    let outcome = delegation_turn_outcome(conversation_id, row.agent_type, stop_reason, last_text);
+    let outcome = delegation_turn_outcome(
+        stop_reason,
+        last_text,
+        turn_error,
+        conversation_id,
+        row.agent_type,
+    );
     broker.complete_call(&call_id, outcome).await;
 }
 
+/// What a delegation child's finished turn tells its parent, from the turn's
+/// stop reason and what `SessionState` captured at its `TurnComplete`.
 pub(crate) fn delegation_turn_outcome(
-    conversation_id: i32,
-    agent_type: crate::models::AgentType,
     stop_reason: &str,
     last_text: Option<String>,
+    turn_error: Option<String>,
+    conversation_id: i32,
+    agent_type: crate::models::AgentType,
 ) -> DelegationOutcome {
+    // A turn that failed but ended `end_turn` anyway, its failure told as a
+    // terminal AIR `sessionFailure` (`SessionState::last_turn_error`): the
+    // parent hears the agent's words, not an empty success.
+    if let ("end_turn", Some(error)) = (stop_reason, turn_error) {
+        return DelegationOutcome::from_err(
+            DelegationError::SubagentRuntimeError(error),
+            Some(conversation_id),
+        );
+    }
     match stop_reason {
         "end_turn" => DelegationOutcome::Ok(DelegationSuccess {
             text: last_text.unwrap_or_default(),
@@ -1448,6 +1469,58 @@ async fn register_delegation_tool_call_from_event(
                 match_key,
             )
             .await;
+    }
+}
+
+#[cfg(test)]
+mod child_turn_outcome_tests {
+    use super::delegation_turn_outcome as child_turn_outcome;
+    use crate::acp::delegation::types::DelegationOutcome;
+    use crate::models::AgentType;
+
+    /// claude-agent-acp 0.117.1 (#1818) ends a turn refused with HTTP 403
+    /// `end_turn`, its failure told only as a terminal `sessionFailure`
+    /// (0.117.0 rejected the prompt `authRequired`). A delegation child's
+    /// parent hears that failure, not an empty success.
+    #[test]
+    fn a_failed_end_turn_reaches_the_parent_as_a_failure() {
+        let title = "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare";
+        match child_turn_outcome(
+            "end_turn",
+            None,
+            Some(title.to_string()),
+            7,
+            AgentType::ClaudeCode,
+        ) {
+            DelegationOutcome::Err {
+                code,
+                message,
+                child_conversation_id,
+            } => {
+                assert_eq!(code, "subagent_error");
+                assert!(message.contains(title), "{message}");
+                assert_eq!(child_conversation_id, Some(7));
+            }
+            other => panic!("expected a failure, got {other:?}"),
+        }
+
+        match child_turn_outcome("end_turn", Some("done".into()), None, 7, AgentType::ClaudeCode)
+        {
+            DelegationOutcome::Ok(success) => assert_eq!(success.text, "done"),
+            other => panic!("expected a success, got {other:?}"),
+        }
+
+        // Every other stop reason keeps its own mapping.
+        match child_turn_outcome(
+            "auth_required",
+            None,
+            Some(title.to_string()),
+            7,
+            AgentType::ClaudeCode,
+        ) {
+            DelegationOutcome::Err { code, .. } => assert_eq!(code, "child_auth_required"),
+            other => panic!("expected a failure, got {other:?}"),
+        }
     }
 }
 

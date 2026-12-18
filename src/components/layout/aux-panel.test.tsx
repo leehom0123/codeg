@@ -216,8 +216,7 @@ import {
   type TabItemInternal,
 } from "@/stores/tab-store"
 
-import { AuxPanel } from "./aux-panel"
-import { resolveAuxTabView } from "./aux-panel-tab-meta"
+import { AuxPanel, resolveAuxTabView } from "./aux-panel"
 
 const KEY = "workspace:right-sidebar-tab-order"
 
@@ -746,6 +745,7 @@ describe("AuxPanel", () => {
       "git_log",
       "automations",
       "tasks",
+      "project_knowledge",
       "issues",
       "pull_requests",
     ])

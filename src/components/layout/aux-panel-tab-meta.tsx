@@ -16,7 +16,11 @@ import {
 } from "lucide-react"
 import { useActiveProjectFolderId } from "@/hooks/use-active-project-folder"
 import { useFolderForgeProvider } from "@/lib/forge-provider-cache"
-import type { AuxPanelTab, AuxTabKey } from "@/lib/aux-panel-tab-order"
+import {
+  isAuxPanelTab,
+  type AuxPanelTab,
+  type AuxTabKey,
+} from "@/lib/aux-panel-tab-order"
 
 // The shared identity of the aux tabs — glyph, label, and which ones apply —
 // lived in aux-panel.tsx beside the switchers; it now sits here so the panel's
@@ -54,25 +58,54 @@ const FOLDER_TAB_LABEL_KEY: Record<
   git_log: "commits",
 }
 
+/** The tabs a chat conversation offers: its details, and the files of its
+ *  own (hidden) folder. */
+export const CHAT_TABS: ReadonlySet<AuxTabKey> = new Set<AuxTabKey>([
+  "session_details",
+  "file_tree",
+])
+
+const NO_EXTENSION_TABS: ReadonlySet<string> = new Set()
+
 /**
  * Decide which aux-panel tabs are available and which to actually show.
  *
  * The folder-scoped tabs (files/changes/commits, and the project's automations,
  * tasks, issues and pull requests) only make sense with a real folder
- * workspace open, so chat sessions and the folderless state collapse to just
- * the Session Details tab. `effectiveTab` keeps the rendered selection
- * valid even when the stored `activeTab` is a now-hidden folder tab, avoiding a
+ * workspace open. A chat conversation offers Session Details and the Files
+ * tab over its hidden chat folder (`activeFolderId`); an unsent chat draft
+ * has no folder yet, so its Files tab is listed but disabled. The folderless
+ * state has only Session Details. The extensions' tabs follow the folder tabs
+ * (plan deltas D53).
+ * `effectiveTab` keeps the rendered selection valid even when the stored
+ * `activeTab` is a now-hidden tab, or an extension tab whose extension is
+ * gone (`extensionTabs` lists the ones contributed now), avoiding a
  * one-frame flash before the reconciling effect corrects the stored value.
  */
 export function resolveAuxTabView(
   activeTab: AuxTabKey,
   activeFolderId: number | null,
-  isChatMode: boolean
-): { showFolderTabs: boolean; effectiveTab: AuxTabKey } {
+  isChatMode: boolean,
+  extensionTabs: ReadonlySet<string> = NO_EXTENSION_TABS
+): {
+  showFolderTabs: boolean
+  showChatTabs: boolean
+  filesDisabled: boolean
+  effectiveTab: AuxTabKey
+} {
   const showFolderTabs = activeFolderId != null && !isChatMode
+  const showChatTabs = isChatMode
+  const filesDisabled = isChatMode && activeFolderId == null
+  const available = showFolderTabs
+    ? isAuxPanelTab(activeTab) || extensionTabs.has(activeTab)
+    : showChatTabs &&
+      CHAT_TABS.has(activeTab) &&
+      !(filesDisabled && activeTab === "file_tree")
   return {
     showFolderTabs,
-    effectiveTab: showFolderTabs ? activeTab : "session_details",
+    showChatTabs,
+    filesDisabled,
+    effectiveTab: available ? activeTab : "session_details",
   }
 }
 

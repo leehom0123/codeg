@@ -2,7 +2,7 @@
 
 开发基准、冲突处理和发布版本规则见 [AGENTS.md](../AGENTS.md#分支与发布)。`origin` 指上游 `spacering-net/codeg`，`fork` 指 `leehom0123/codeg`。
 
-状态截至 2026-12-12（已同步上游 0.54.0 并发 custom 0.54.1）。"自有提交"指不属于上游 main 的提交数。
+状态截至 2026-12-18（已同步上游 0.55.0/0.56.0 并发 custom 0.56.1）。"自有提交"指不属于上游 main 的提交数。
 
 ### 已合入 release/custom
 

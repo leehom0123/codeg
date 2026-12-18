@@ -10,9 +10,11 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  # Pushing workflow-file updates only needs `contents`; `workflows` is not a
-  # valid key here (a wrong one made every run die as a parse failure).
+  # Pushing a new or changed workflow file (upstream added relay-release.yml)
+  # is an `actions` scope, not `contents` alone. `workflows` is not a valid
+  # key here — an earlier run using it died as a 0s parse failure.
   contents: write
+  actions: write
 
 jobs:
   sync:

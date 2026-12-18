@@ -2400,7 +2400,11 @@
       "folderSortManual": "Standard",
       "folderSortLastSession": "Nach letzter Sitzung",
       "folderSortAsc": "Aufsteigend",
-      "folderSortDesc": "Absteigend"
+      "folderSortDesc": "Absteigend",
+      "remoteDisplayTitle": "Remote-Server",
+      "remoteDisplayHidden": "Ausgeblendet",
+      "remoteDisplayGrouped": "Gruppiert",
+      "remoteDisplayFlat": "Direkt"
     },
     "conversation": {
       "reloadFailed": "Konversation konnte nicht neu geladen werden: {message}",

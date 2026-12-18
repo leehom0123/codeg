@@ -2400,7 +2400,11 @@
       "folderSortManual": "افتراضي",
       "folderSortLastSession": "حسب وقت آخر محادثة",
       "folderSortAsc": "تصاعدي",
-      "folderSortDesc": "تنازلي"
+      "folderSortDesc": "تنازلي",
+      "remoteDisplayTitle": "الخوادم البعيدة",
+      "remoteDisplayHidden": "مخفية",
+      "remoteDisplayGrouped": "مجموعة",
+      "remoteDisplayFlat": "مباشرة"
     },
     "conversation": {
       "reloadFailed": "فشل إعادة تحميل المحادثة: {message}",

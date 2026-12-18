@@ -2400,7 +2400,11 @@
       "folderSortManual": "기본",
       "folderSortLastSession": "마지막 대화 시간",
       "folderSortAsc": "오름차순",
-      "folderSortDesc": "내림차순"
+      "folderSortDesc": "내림차순",
+      "remoteDisplayTitle": "원격 서버",
+      "remoteDisplayHidden": "표시 안 함",
+      "remoteDisplayGrouped": "그룹으로",
+      "remoteDisplayFlat": "단독으로"
     },
     "conversation": {
       "reloadFailed": "대화 다시 불러오기 실패: {message}",

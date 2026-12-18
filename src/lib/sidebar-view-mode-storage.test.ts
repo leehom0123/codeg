@@ -6,6 +6,9 @@ import {
   SIDEBAR_NAV_ITEM_IDS,
   SIDEBAR_RECENT_FILTERS,
   isNavItemVisible,
+  loadFolderRemoteDisplay,
+  loadFolderSortDir,
+  loadFolderSortMode,
   loadNavItemVisibility,
   loadRecentFilter,
   loadSectionCollapsed,
@@ -18,6 +21,9 @@ import {
   RECENT_GROUPING_MODE_KEY,
   moveSectionInOrder,
   normalizeSectionOrder,
+  saveFolderRemoteDisplay,
+  saveFolderSortDir,
+  saveFolderSortMode,
   saveNavItemVisibility,
   saveRecentFilter,
   saveSectionOrder,
@@ -378,5 +384,33 @@ describe("recentGroupingMode storage", () => {
   it("ignores garbage values", () => {
     localStorage.setItem(RECENT_GROUPING_MODE_KEY, "not-a-valid-mode")
     expect(loadRecentGroupingMode()).toBe("time")
+  })
+})
+
+describe("folder sort + remote display persistence", () => {
+  beforeEach(() => localStorage.clear())
+
+  it("defaults to manual order, newest first, remotes grouped", () => {
+    expect(loadFolderSortMode()).toBe("manual")
+    expect(loadFolderSortDir()).toBe("desc")
+    expect(loadFolderRemoteDisplay()).toBe("grouped")
+  })
+
+  it("round-trips each choice", () => {
+    saveFolderSortMode("last-session")
+    saveFolderSortDir("asc")
+    saveFolderRemoteDisplay("flat")
+    expect(loadFolderSortMode()).toBe("last-session")
+    expect(loadFolderSortDir()).toBe("asc")
+    expect(loadFolderRemoteDisplay()).toBe("flat")
+  })
+
+  it("ignores garbage values", () => {
+    localStorage.setItem("workspace:sidebar-folder-sort-mode", "up")
+    localStorage.setItem("workspace:sidebar-folder-sort-dir", "sideways")
+    localStorage.setItem("workspace:sidebar-folder-remote-display", "yes")
+    expect(loadFolderSortMode()).toBe("manual")
+    expect(loadFolderSortDir()).toBe("desc")
+    expect(loadFolderRemoteDisplay()).toBe("grouped")
   })
 })

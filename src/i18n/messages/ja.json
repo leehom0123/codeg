@@ -2400,7 +2400,11 @@
       "folderSortManual": "標準",
       "folderSortLastSession": "最終会話日時順",
       "folderSortAsc": "昇順",
-      "folderSortDesc": "降順"
+      "folderSortDesc": "降順",
+      "remoteDisplayTitle": "リモートサーバー",
+      "remoteDisplayHidden": "表示しない",
+      "remoteDisplayGrouped": "グループ化",
+      "remoteDisplayFlat": "直接表示"
     },
     "conversation": {
       "reloadFailed": "会話の再読み込みに失敗しました: {message}",

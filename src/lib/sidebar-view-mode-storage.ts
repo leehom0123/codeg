@@ -17,6 +17,7 @@ const CONVERSATION_EXPANDED_KEY = "workspace:sidebar-conversation-expanded"
 const TAG_FILTER_KEY = "workspace:sidebar-tag-filter"
 const FOLDER_SORT_MODE_KEY = "workspace:sidebar-folder-sort-mode"
 const FOLDER_SORT_DIR_KEY = "workspace:sidebar-folder-sort-dir"
+const FOLDER_REMOTE_DISPLAY_KEY = "workspace:sidebar-folder-remote-display"
 export const RECENT_GROUPING_MODE_KEY = "workspace:sidebar-recent-grouping-mode"
 
 export type SidebarSortMode = "created" | "updated"
@@ -590,6 +591,34 @@ export function saveFolderSortDir(value: SidebarSortDirection): void {
   if (typeof window === "undefined") return
   try {
     localStorage.setItem(FOLDER_SORT_DIR_KEY, value)
+  } catch {
+    /* ignore */
+  }
+}
+
+/** How the configured remote server connections show up in the Folders
+ *  section: not at all, under one "Remote servers" band, or as plain rows
+ *  below the local folders. Desktop-only in practice (a web client can't list
+ *  or open them), where the row source is empty anyway. */
+export type SidebarRemoteDisplay = "hidden" | "grouped" | "flat"
+
+/** Default ON: the whole point of the entry is to make the servers you set up
+ *  visible where you already look for work. */
+export function loadFolderRemoteDisplay(): SidebarRemoteDisplay {
+  if (typeof window === "undefined") return "grouped"
+  try {
+    const raw = localStorage.getItem(FOLDER_REMOTE_DISPLAY_KEY)
+    if (raw === "hidden" || raw === "grouped" || raw === "flat") return raw
+  } catch {
+    /* ignore */
+  }
+  return "grouped"
+}
+
+export function saveFolderRemoteDisplay(value: SidebarRemoteDisplay): void {
+  if (typeof window === "undefined") return
+  try {
+    localStorage.setItem(FOLDER_REMOTE_DISPLAY_KEY, value)
   } catch {
     /* ignore */
   }

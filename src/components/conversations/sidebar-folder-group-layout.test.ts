@@ -663,3 +663,79 @@ describe("buildSidebarLayout timed mode", () => {
     expect(topOf(layout)).toEqual(["group:7", "folder:1", "folder:2"])
   })
 })
+
+describe("buildRows remote server rows", () => {
+  const conn = (id: number) => ({
+    id,
+    name: `remote-${id}`,
+    base_url: `http://10.0.0.${id}:9999`,
+    token: "t",
+    headers: [],
+    sort_order: id,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  })
+  const base = {
+    pinned: [],
+    pinnedExpanded: true,
+    orderedFolderIds: [1],
+    byFolder: new Map(),
+    folderExpanded: {},
+    folderTotalCounts: new Map(),
+    foldersExpanded: true,
+    chatConversations: [],
+    chatsExpanded: true,
+  }
+
+  it("omits everything when no remote set is passed", () => {
+    const kinds = buildRows({ ...base }).map((r) => r.kind)
+    expect(kinds).not.toContain("remote-group")
+    expect(kinds).not.toContain("remote-connection")
+  })
+
+  it("bands the connections in grouped mode", () => {
+    const rows = buildRows({
+      ...base,
+      remote: { grouped: true, connections: [conn(1), conn(2)] },
+    })
+    const kinds = rows.map((r) => r.kind)
+    // The remote block closes the Folders section: it sits between the last
+    // folder row and the next section's header.
+    expect(kinds).toEqual([
+      "section", // folders
+      "folder",
+      "empty",
+      "remote-group",
+      "remote-connection",
+      "remote-connection",
+      "section", // chats
+      "chats-empty",
+    ])
+  })
+
+  it("emits plain rows below the folders in direct mode", () => {
+    const rows = buildRows({
+      ...base,
+      remote: { grouped: false, connections: [conn(7)] },
+    })
+    const kinds = rows.map((r) => r.kind)
+    expect(kinds).not.toContain("remote-group")
+    expect(kinds).toEqual([
+      "section",
+      "folder",
+      "empty",
+      "remote-connection",
+      "section",
+      "chats-empty",
+    ])
+  })
+
+  it("stays hidden with the Folders section collapsed", () => {
+    const rows = buildRows({
+      ...base,
+      foldersExpanded: false,
+      remote: { grouped: true, connections: [conn(1)] },
+    })
+    expect(rows.map((r) => r.kind)).not.toContain("remote-connection")
+  })
+})

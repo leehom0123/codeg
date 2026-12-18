@@ -2400,7 +2400,11 @@
       "folderSortManual": "Padrão",
       "folderSortLastSession": "Por data da última sessão",
       "folderSortAsc": "Crescente",
-      "folderSortDesc": "Decrescente"
+      "folderSortDesc": "Decrescente",
+      "remoteDisplayTitle": "Servidores remotos",
+      "remoteDisplayHidden": "Ocultos",
+      "remoteDisplayGrouped": "Agrupados",
+      "remoteDisplayFlat": "Diretos"
     },
     "conversation": {
       "reloadFailed": "Falha ao recarregar conversa: {message}",

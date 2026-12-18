@@ -2400,7 +2400,11 @@
       "folderSortManual": "預設",
       "folderSortLastSession": "依最後會話時間",
       "folderSortAsc": "正序",
-      "folderSortDesc": "倒序"
+      "folderSortDesc": "倒序",
+      "remoteDisplayTitle": "遠端伺服器",
+      "remoteDisplayHidden": "不顯示",
+      "remoteDisplayGrouped": "分組顯示",
+      "remoteDisplayFlat": "直接顯示"
     },
     "conversation": {
       "reloadFailed": "會話重新載入失敗：{message}",

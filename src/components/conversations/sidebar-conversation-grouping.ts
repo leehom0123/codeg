@@ -2,6 +2,7 @@ import type {
   DbConversationSummary,
   FolderDetail,
   FolderGroupDetail,
+  RemoteWorkspaceConnection,
   SidebarLayoutEntry,
 } from "@/lib/types"
 import {
@@ -1209,6 +1210,27 @@ export interface GroupEmptyRow {
 }
 
 /**
+ * The "Remote servers" band inside the Folders section, shown in "grouped"
+ * display mode above the {@link RemoteConnectionRow}s. A fixed presentation
+ * band, not user data: no id, nothing to expand, nothing to drop folders onto.
+ */
+export interface RemoteGroupRow {
+  kind: "remote-group"
+}
+
+/**
+ * One configured remote workspace connection, listed like a folder. Clicking
+ * it opens that server in its own window (the same action as the context
+ * menu's "Open remote workspace" submenu). It carries the connection object by
+ * reference; the list re-fetches the set rarely (on mount, when the menus open,
+ * after the manage dialog), so these rows rebuild rarely too.
+ */
+export interface RemoteConnectionRow {
+  kind: "remote-connection"
+  connection: RemoteWorkspaceConnection
+}
+
+/**
  * A transient placeholder at the child indent, shown while a conversation's
  * delegation children are being lazily fetched (between expand and the
  * `listChildConversations` response). Replaced by the real child rows once
@@ -1252,6 +1274,8 @@ export type SidebarRow =
   | GroupEmptyRow
   | FolderHeaderRow
   | RootGroupHeaderRow
+  | RemoteGroupRow
+  | RemoteConnectionRow
   | ConversationRow
   | EmptyHintRow
   | ChatsEmptyRow
@@ -1478,6 +1502,14 @@ export function buildRows(args: {
    *  ordering (the layout IS the order) but is still what the caller derived the
    *  layout from, so the two never disagree. */
   layout?: SidebarLayout
+  /** The configured remote server connections and how to show them in the
+   *  Folders section: under one "Remote servers" band (`grouped: true`) or as
+   *  plain rows after the local folders (`grouped: false`). Omitted or an empty
+   *  list emits nothing — existing callers and tests are untouched. */
+  remote?: {
+    grouped: boolean
+    connections: readonly RemoteWorkspaceConnection[]
+  }
   /** Collapsed state of each folder group, keyed by group id. Absent key =
    *  expanded (the default), mirroring `folderExpanded`. Optional. */
   groupExpanded?: Record<number, boolean>
@@ -1525,6 +1557,7 @@ export function buildRows(args: {
     containerChildren = EMPTY_CONTAINER_CHILDREN,
     rootGroupCollapsed = EMPTY_EXPANDED,
     layout,
+    remote,
     groupExpanded = EMPTY_GROUP_EXPANDED,
     hideEmptyFolders = false,
     assistants,
@@ -1681,6 +1714,17 @@ export function buildRows(args: {
     // Nothing drawn under the header: no folders open at all, or — filtered —
     // none with a match. The renderer words the hint for each.
     if (rows.length === rowsBefore) rows.push({ kind: "folders-empty" })
+    // The remote servers close the section: they belong to it (the user reads
+    // them as another kind of folder) but always sit BELOW the local folders,
+    // grouped under their own band or flat — there is no shared time key to
+    // interleave them by, and inventing one would make the block jump between
+    // the sort modes.
+    if (remote && remote.connections.length > 0) {
+      if (remote.grouped) rows.push({ kind: "remote-group" })
+      for (const connection of remote.connections) {
+        rows.push({ kind: "remote-connection", connection })
+      }
+    }
   }
 
   const pushChats = () => {

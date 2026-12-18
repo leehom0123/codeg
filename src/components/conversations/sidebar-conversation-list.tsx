@@ -90,6 +90,8 @@ import {
   saveFolderSortMode,
   loadFolderSortDir,
   saveFolderSortDir,
+  loadFolderRemoteDisplay,
+  saveFolderRemoteDisplay,
   loadRecentFilter,
   loadRecentGroupingMode,
   loadSectionCollapsed,
@@ -99,6 +101,7 @@ import {
   type SidebarFolderSortMode,
   type SidebarRecentFilter,
   type SidebarRecentGroupingMode,
+  type SidebarRemoteDisplay,
   type SidebarSortDirection,
   loadConversationExpanded,
   saveConversationExpanded,
@@ -1235,6 +1238,15 @@ export function SidebarConversationList({
     saveFolderSortDir(next)
     setFolderSortDir(next)
   }, [])
+  // Where the configured remote servers show up in the Folders section.
+  // Persisted and hydrated like the sort above; the rows themselves only exist
+  // on desktop (the connections list is empty in the web client anyway).
+  const [remoteDisplay, setRemoteDisplay] =
+    useState<SidebarRemoteDisplay>("grouped")
+  const changeRemoteDisplay = useCallback((next: SidebarRemoteDisplay) => {
+    saveFolderRemoteDisplay(next)
+    setRemoteDisplay(next)
+  }, [])
   // How many Recent rows are currently revealed. Session-only (not persisted):
   // "show me more of this list right now" is a reading gesture, not a setting —
   // and a fresh sidebar should open short again.
@@ -1316,15 +1328,21 @@ export function SidebarConversationList({
     number | null
   >(null)
   const [remoteManageOpen, setRemoteManageOpen] = useState(false)
-  // Backs the list context menu's "Open remote workspace" submenu. Shared with
-  // the status bar's quick-actions menu, which renders the same list from the
-  // same loader; connections are fetched when that submenu opens, not on mount.
+  // Backs the list context menu's "Open remote workspace" submenu AND the
+  // remote-server rows the Folders section can list. Shared with the status
+  // bar's quick-actions menu, which renders the same list from the same
+  // loader. Fetched once on mount (desktop only — the row set must exist
+  // before the list can show it) and again whenever the manage dialog reports
+  // a change.
   const {
     desktop: remoteAvailable,
     connections: remoteConnections,
     refresh: refreshRemote,
     open: openRemote,
   } = useRemoteWorkspaceConnections()
+  useEffect(() => {
+    if (remoteAvailable) void refreshRemote()
+  }, [remoteAvailable, refreshRemote])
   // Folder whose links are being managed (context menu -> Linked folders).
   const [linksFolder, setLinksFolder] = useState<FolderDetail | null>(null)
   // What is being dragged: a folder or a whole group. `null` = no drag. Widened
@@ -1382,6 +1400,7 @@ export function SidebarConversationList({
     setRecentGroupingMode(loadRecentGroupingMode())
     setFolderSortMode(loadFolderSortMode())
     setFolderSortDir(loadFolderSortDir())
+    setRemoteDisplay(loadFolderRemoteDisplay())
     setConversationExpanded(new Set(loadConversationExpanded()))
   }, [])
 
@@ -1887,6 +1906,15 @@ export function SidebarConversationList({
         groupExpanded: folderGroupExpanded,
         hideEmptyFolders: tagFilterActive,
         assistants: { expanded: assistantsExpanded, count: assistantsCount },
+        // The remote-server rows (when the user shows them and the desktop
+        // client actually has connections); hidden mode passes nothing.
+        remote:
+          remoteDisplay !== "hidden" && remoteConnections.length > 0
+            ? {
+                grouped: remoteDisplay === "grouped",
+                connections: remoteConnections,
+              }
+            : undefined,
         recentGroupingMode,
         currentTime: recentDayStart,
       }),
@@ -1917,6 +1945,8 @@ export function SidebarConversationList({
       layout,
       folderGroupExpanded,
       tagFilterActive,
+      remoteDisplay,
+      remoteConnections,
     ]
   )
 
@@ -3413,6 +3443,14 @@ export function SidebarConversationList({
           onFolderSortDirChange={
             row.section === "folders" ? changeFolderSortDir : undefined
           }
+          // The remote-server choice rides the same menu, but only on desktop:
+          // the web client can neither list nor open connections.
+          remoteDisplay={row.section === "folders" ? remoteDisplay : undefined}
+          onRemoteDisplayChange={
+            row.section === "folders" && remoteAvailable
+              ? changeRemoteDisplay
+              : undefined
+          }
           // Recent's kind filter (All / Chat / Folders). Stable callback, so
           // the memo holds; the value only changes when the user picks another one.
           recentFilter={row.section === "recent" ? recentFilter : undefined}
@@ -3539,6 +3577,60 @@ export function SidebarConversationList({
       return (
         <div className="px-[0.5rem] py-[0.375rem] text-[0.75rem] text-muted-foreground/70">
           {tagFilterActive ? tTags("filter.noMatches") : t("noChats")}
+        </div>
+      )
+    }
+    if (row.kind === "remote-group") {
+      // The "Remote servers" band over the connection rows. A fixed
+      // presentation label, not a group: it folds nothing and folders never
+      // land inside it, so it stays quieter than a real group header.
+      return (
+        <div className="flex h-[2rem] items-center gap-[0.375rem] px-[0.5rem] text-[0.8125rem] text-sidebar-foreground/50">
+          <MonitorCloud aria-hidden className="h-[0.875rem] w-[0.875rem]" />
+          <span className="truncate">{t("remoteDisplayTitle")}</span>
+        </div>
+      )
+    }
+    if (row.kind === "remote-connection") {
+      // A remote server as a folder row: same height and indent as a folder
+      // header, cloud glyph in its icon slot, and the host where a folder's
+      // session count would ride. Clicking spawns that server's window (the
+      // same action as the context menu's submenu entry).
+      const conn = row.connection
+      let host = conn.base_url
+      try {
+        host = new URL(conn.base_url).host || conn.base_url
+      } catch {
+        /* keep the raw value for malformed entries */
+      }
+      return (
+        <div className="relative h-[2rem]">
+          <button
+            type="button"
+            data-remote-connection-id={conn.id}
+            onClick={() => openRemote(conn.id)}
+            title={tRemote("openRemoteWorkspace")}
+            className={cn(
+              "group flex h-[1.9375rem] w-full cursor-pointer items-center gap-[0.625rem]",
+              "rounded-full text-sidebar-foreground",
+              "transition-colors duration-150",
+              "hover:bg-[color-mix(in_oklab,var(--sidebar-accent),var(--sidebar-foreground)_2%)]"
+            )}
+            style={{
+              paddingLeft: "calc(var(--conv-rail-axis) + 0.875rem)",
+            }}
+          >
+            <MonitorCloud
+              aria-hidden
+              className="h-[0.875rem] w-[0.875rem] shrink-0 text-muted-foreground"
+            />
+            <span className="min-w-0 flex-1 truncate text-[0.875rem]">
+              {conn.name}
+            </span>
+            <span className="shrink-0 text-[0.6875rem] text-muted-foreground/70">
+              {host}
+            </span>
+          </button>
         </div>
       )
     }
@@ -3786,6 +3878,10 @@ export function SidebarConversationList({
     if (row.kind === "empty") return `empty-${row.folderId}`
     if (row.kind === "chats-empty") return "chats-empty"
     if (row.kind === "folders-empty") return "folders-empty"
+    if (row.kind === "remote-group") return "remote-group"
+    if (row.kind === "remote-connection") {
+      return `remote-${row.connection.id}`
+    }
     if (row.kind === "recent-empty") return "recent-empty"
     if (row.kind === "recent-more") return "recent-more"
     if (row.kind === "recent-time-group") return `recent-group-${row.groupId}`

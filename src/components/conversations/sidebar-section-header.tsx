@@ -28,6 +28,7 @@ import {
   type SidebarFolderSortMode,
   type SidebarRecentFilter,
   type SidebarRecentGroupingMode,
+  type SidebarRemoteDisplay,
   type SidebarSectionKey,
   type SidebarSortDirection,
 } from "@/lib/sidebar-view-mode-storage"
@@ -60,6 +61,8 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
   onFolderSortChange,
   folderSortDir,
   onFolderSortDirChange,
+  remoteDisplay,
+  onRemoteDisplayChange,
   recentFilter,
   onRecentFilterChange,
   recentGroupingMode,
@@ -116,6 +119,14 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
   onFolderSortChange?: (mode: SidebarFolderSortMode) => void
   folderSortDir?: SidebarSortDirection
   onFolderSortDirChange?: (dir: SidebarSortDirection) => void
+  /**
+   * How the configured remote servers appear in this section, edited in the
+   * same menu as the sort above. Provided by the desktop client only — a web
+   * client has no servers to list. Must be referentially stable to preserve
+   * the memo.
+   */
+  remoteDisplay?: SidebarRemoteDisplay
+  onRemoteDisplayChange?: (mode: SidebarRemoteDisplay) => void
   /**
    * When both are provided on the "recent" section, renders a "⋯" menu LEFT
    * of the New-conversation action that opens a labelled radio list — All /
@@ -422,6 +433,30 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
                       {t("folderSortAsc")}
                     </DropdownMenuRadioItem>
                   </DropdownMenuRadioGroup>
+                  {onRemoteDisplayChange != null && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuLabel>
+                        {t("remoteDisplayTitle")}
+                      </DropdownMenuLabel>
+                      <DropdownMenuRadioGroup
+                        value={remoteDisplay ?? "grouped"}
+                        onValueChange={(value) =>
+                          onRemoteDisplayChange(value as SidebarRemoteDisplay)
+                        }
+                      >
+                        <DropdownMenuRadioItem value="grouped">
+                          {t("remoteDisplayGrouped")}
+                        </DropdownMenuRadioItem>
+                        <DropdownMenuRadioItem value="flat">
+                          {t("remoteDisplayFlat")}
+                        </DropdownMenuRadioItem>
+                        <DropdownMenuRadioItem value="hidden">
+                          {t("remoteDisplayHidden")}
+                        </DropdownMenuRadioItem>
+                      </DropdownMenuRadioGroup>
+                    </>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             )}

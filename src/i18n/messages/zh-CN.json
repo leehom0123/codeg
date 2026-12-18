@@ -2400,7 +2400,11 @@
       "folderSortManual": "默认",
       "folderSortLastSession": "按最后会话时间",
       "folderSortAsc": "正序",
-      "folderSortDesc": "倒序"
+      "folderSortDesc": "倒序",
+      "remoteDisplayTitle": "远程服务器",
+      "remoteDisplayHidden": "不显示",
+      "remoteDisplayGrouped": "分组显示",
+      "remoteDisplayFlat": "直接显示"
     },
     "conversation": {
       "reloadFailed": "会话重新加载失败：{message}",

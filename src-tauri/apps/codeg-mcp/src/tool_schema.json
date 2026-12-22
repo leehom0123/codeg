@@ -1,7 +1,7 @@
 [
   {
     "name": "delegate_to_agent",
-    "description": "Hand a self-contained sub-task to another local agent in its own session. Asynchronous: returns a task_id at once - collect with get_delegation_status, stop with cancel_delegation, resume interrupted work with resume_delegation; fan out when the work splits. Children keep running after your turn ends. The sub-agent cannot see this conversation, so `task` must carry everything. A `@AgentName` or `[@AgentName](codeg://agent/<agent_type>)` mention is an order to delegate to that agent - one call each.",
+    "description": "Hand a self-contained sub-task to another local agent in its own session. Asynchronous: returns a task_id at once - collect with get_delegation_status, stop with cancel_delegation, resume with resume_delegation. Children keep running after your turn ends. The sub-agent cannot see this conversation, so `task` must carry everything. A `@AgentName` mention orders one.",
     "inputSchema": {
       "type": "object",
       "required": ["agent_type", "task"],
@@ -30,34 +30,34 @@
             "command_code",
             "minimax_code"
           ],
-          "description": "Agent to run it. For a `codeg://agent/<agent_type>` mention, use that slug."
+          "description": "Agent to run it; for a mention, that slug."
         },
         "task": {
           "type": "string",
-          "description": "Complete prompt: goal, background, absolute paths, constraints, what to return."
+          "description": "Complete prompt: goal, background, paths, constraints, what to return."
         },
         "working_dir": {
           "type": "string",
-          "description": "Absolute path to run in. Defaults to this session's directory."
+          "description": "Run dir; defaults to this session's."
         },
         "notify_mode": {
           "type": "string",
           "enum": ["poll", "deliver"],
           "default": "poll",
-          "description": "poll (default): collect with get_delegation_status. deliver: the first completed turn returns here as a message — end your turn. Needs session messaging."
+          "description": "poll (default): collect with get_delegation_status. deliver: the first completed turn returns here as a message. Needs session messaging."
         },
         "follow": {
           "type": "boolean",
           "default": false,
-          "description": "Also deliver this child's later turns, across reconnects; needs session messaging."
+          "description": "Also deliver this child's later turns; needs session messaging."
         },
         "model": {
           "type": "string",
-          "description": "Exact model slug from list_agent_options, overriding the saved choice."
+          "description": "Model slug from list_agent_options."
         },
         "reasoning": {
           "type": "string",
-          "description": "Reasoning level from list_agent_options for that model."
+          "description": "Reasoning level for that model."
         }
       }
     }
@@ -196,23 +196,23 @@
   },
   {
     "name": "get_session_info",
-    "description": "Look up a codeg session the user referenced, e.g. `[Fix auth](codeg://session/214)`: title, agent, status, folder, branch, model, message count, token usage, and optionally recent messages (unchanged ones omitted unless refresh). Also lists delegation children (session_id, task_id, status). Read-only; a gone session returns found: false.",
+    "description": "Look up a codeg session, e.g. `[Fix auth](codeg://session/214)`: title, agent, status, folder, branch, model, usage, and optionally recent messages (unchanged ones omitted unless refresh). Also lists delegation children. Read-only; a gone session returns found: false.",
     "inputSchema": {
       "type": "object",
       "required": ["session_id"],
       "properties": {
         "session_id": {
           "type": "integer",
-          "description": "The number in `codeg://session/<number>` (codeg's conversation id, not the agent's)."
+          "description": "The number in `codeg://session/<number>`."
         },
         "max_messages": {
           "type": "integer",
           "minimum": 0,
-          "description": "Recent turns to include. Default 20; 0 for metadata only; max 200."
+          "description": "Recent turns; default 20, 0 = metadata only, max 200."
         },
         "refresh": {
           "type": "boolean",
-          "description": "Include recent messages even when unchanged since the last read."
+          "description": "Include messages unchanged since the last read."
         }
       }
     }
@@ -2637,34 +2637,34 @@
   },
   {
     "name": "create_session",
-    "description": "Create an independent conversation (defaults to this session's agent and folder) with its first message. The first answer returns automatically: end your turn instead of polling, then continue over send_to_session.",
+    "description": "Create an independent conversation (defaults to this session's agent and folder) with its first message. The first answer returns automatically: end your turn, then continue over send_to_session.",
     "inputSchema": {
       "type": "object",
       "required": ["title", "message", "mode_id", "config_values"],
       "properties": {
         "agent_type": {
           "type": "string",
-          "description": "Omit to inherit this session's agent; otherwise the exact slug."
+          "description": "Omit to inherit this session's agent."
         },
         "title": {
           "type": "string",
           "minLength": 1,
-          "description": "Conversation list title."
+          "description": "List title."
         },
         "message": {
           "type": "string",
           "minLength": 1,
-          "description": "First message: the task, the participants, their conversation IDs."
+          "description": "First message: task, participants, their IDs."
         },
         "folder_path": {
           "type": "string",
           "minLength": 1,
-          "description": "Absolute path of a folder already in Codeg; also the working directory. Omit to inherit."
+          "description": "A folder already in Codeg; also the work dir. Omit to inherit."
         },
         "mode_id": {
           "type": "string",
           "pattern": "\\S",
-          "description": "A permission mode the target agent offers; reuse this session's mode ID for the same agent type."
+          "description": "A permission mode the target agent offers."
         },
         "config_values": {
           "type": "object",
@@ -2674,7 +2674,7 @@
           },
           "minProperties": 2,
           "maxProperties": 2,
-          "description": "Exactly two: model_option_id and reasoning_option_id from list_agent_options."
+          "description": "Exactly two: model_option_id and reasoning_option_id."
         }
       }
     }
@@ -2699,7 +2699,7 @@
   },
   {
     "name": "send_to_session",
-    "description": "Message another conversation (queued even if it is offline) and get its message_id. reply=true when you need an answer: end your turn and it arrives as an incoming message; reply=false is one-way. Use your own ID from the Codeg header or get_current_session; put the text in message.",
+    "description": "Message another conversation (works while it is offline) and get its message_id. reply=true when you need an answer: end your turn and it arrives as an incoming message; reply=false is one-way.",
     "inputSchema": {
       "type": "object",
       "required": ["conversation_id", "message", "mode", "reply"],
@@ -2747,7 +2747,7 @@
   },
   {
     "name": "project_todo",
-    "description": "The project checklist: small items to track and dispatch, not the work-task board. list returns every item with done and blocked (blocked_by names other items that must be done first); add creates one (optionally linked to a knowledge plan by its id); update patches text / done / blocked_by; delete removes (a deleted blocker stops holding anything); reorder puts the given ids first, keeping the other items in order.",
+    "description": "The project checklist: small items to track and dispatch, not the work-task board. list returns every item, add creates one (plan_id links a knowledge plan), update patches text / done / blocked_by (items that must be done first), delete removes, reorder puts the given ids first.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2757,17 +2757,17 @@
         },
         "id": {
           "type": "integer",
-          "description": "Item id for update or delete, or to filter list."
+          "description": "Item to update, delete, or filter by."
         },
         "text": {
           "type": "string",
           "minLength": 1,
           "maxLength": 500,
-          "description": "The item, one line."
+          "description": "One line."
         },
         "plan_id": {
           "type": "string",
-          "description": "Knowledge plan uuid this item serves (add only)."
+          "description": "Knowledge plan uuid (add only)."
         },
         "done": {
           "type": "boolean"
@@ -2783,7 +2783,7 @@
           "items": {
             "type": "integer"
           },
-          "description": "For reorder."
+          "description": "Reorder targets."
         }
       },
       "required": ["action"],
@@ -2792,7 +2792,7 @@
   },
   {
     "name": "project_knowledge",
-    "description": "Shared notes and Markdown plans across this project's sessions. Record confirmed decisions and findings (supersede in place); search before creating. Big work: keep one '## Steps' plan, check steps off, record board task IDs on steps, summarize the outcome when done. list finds, read gets the body, save with an id updates; delete and edit need the previous body as expected. list also reports repoMode: when true the entries live in the project repository (.codeg/knowledge/) and travel with git; set_repo_mode moves them in or copies them back (the repository marker follows Git).",
+    "description": "Shared notes and Markdown plans across this project's sessions. Record confirmed decisions and findings (supersede in place); search before creating. Big work: keep one '## Steps' plan, check steps off, record board task IDs on steps. list finds and reports repoMode (true: entries live in .codeg/knowledge/ and travel with git), read gets the body, save with an id updates, delete needs the previous body as expected, set_repo_mode moves entries in or copies them back.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2810,12 +2810,12 @@
         },
         "query": {
           "type": "string",
-          "description": "Filter when listing."
+          "description": "List filter."
         },
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "description": "nextOffset from the previous list."
+          "description": "nextOffset from list."
         },
         "id": {
           "type": "string"
@@ -2828,11 +2828,11 @@
         },
         "body": {
           "type": "string",
-          "description": "Note text or plan Markdown."
+          "description": "Note or plan body."
         },
         "expected": {
           "type": "string",
-          "description": "The previous body from read."
+          "description": "Previous body from read."
         }
       },
       "required": ["action", "kind"],
@@ -2841,53 +2841,52 @@
   },
   {
     "name": "read_session_history",
-    "description": "Read older turns of a codeg://session/<id> conversation without changing it: newest matching turns, chronological, with transcript IDs; page back with before=oldest_id. query is a literal case-insensitive match (include_tools adds tool fields). IDs die if the transcript rewrites.",
+    "description": "Read older turns of a codeg://session/<id> conversation without changing it: newest matching turns, chronological, with transcript IDs; page back with before=oldest_id. query is a literal case-insensitive match. IDs die if the transcript rewrites.",
     "inputSchema": {
       "type": "object",
       "required": ["session_id"],
       "properties": {
         "session_id": {
           "type": "integer",
-          "description": "Codeg conversation ID."
+          "description": "Conversation ID."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "default": 20,
-          "description": "Turns to return, capped at 200."
+          "description": "Turns to return; max 200."
         },
         "before": {
           "type": "string",
-          "description": "Exclusive oldest_id from the previous page."
+          "description": "Oldest_id of the previous page."
         },
         "query": {
           "type": "string",
-          "description": "Literal substring; empty matches all."
+          "description": "Literal substring."
         },
         "include_tools": {
           "type": "boolean",
           "default": false,
-          "description": "Include tool names and input/output previews."
+          "description": "Include tool fields."
         },
         "max_chars": {
           "type": "integer",
           "minimum": 0,
           "default": 16000,
-          "description": "Budget for the returned envelope (cap 16000); fixed metadata can exceed it."
+          "description": "Envelope byte budget (cap 16000)."
         }
       }
     }
   },
   {
     "name": "session_brief",
-    "description": "Your persistent session brief (max 12000 chars; shown in get_current_session and to delegated children). Write it once the assignment is clear; after a changed turn update goal, decisions, status, blockers, next steps; re-read after compaction. edit: each oldText matches exactly once; the batch is atomic.",
+    "description": "Your persistent session brief (max 12000 chars; shown in get_current_session and to children). Write it once the assignment is clear; after a changed turn update goal, decisions, status, blockers, next steps; re-read after compaction. edit: each oldText matches exactly once.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "operation": {
           "type": "string",
-          "enum": ["read", "write", "edit"],
-          "description": "read, write or edit."
+          "enum": ["read", "write", "edit"]
         },
         "text": {
           "type": "string",
@@ -2919,7 +2918,7 @@
   },
   {
     "name": "session_digest",
-    "description": "Keep the user's digest current: now (8) / news (5) / needsYou (3 questions, up to 4 options each, recommended equals an option's text, stable ids) / suggestions (3). Lines are 1–300 chars without breaks. Update on visible progress, plan change or a pending decision; skip when nothing changed. The user answers in chat; respect dismissedSuggestions.",
+    "description": "Keep the user's digest current: now (8) / news (5) / needsYou (3 questions, up to 4 options each, recommended equals an option's text, stable ids) / suggestions (3). Lines are 1–300 chars without breaks. Update on visible progress, plan change or a pending decision. The user answers in chat; respect dismissedSuggestions.",
     "inputSchema": {
       "type": "object",
       "properties": {

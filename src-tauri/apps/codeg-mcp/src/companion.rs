@@ -173,6 +173,9 @@ pub struct CompanionFeatures {
     pub ask: bool,
     pub sessions: bool,
     pub project_knowledge: bool,
+    /// `project_todo`, injected alongside `project_knowledge` (same gate
+    /// upstream): the checklist an agent checks off and dispatches from.
+    pub project_todo: bool,
     /// Work-task reporting tools (`task_progress` / `task_complete`) — injected
     /// only into spawns launched by the task engine.
     pub tasks: bool,
@@ -249,6 +252,7 @@ impl CompanionFeatures {
                 ask: false,
                 sessions: false,
                 project_knowledge: false,
+                project_todo: false,
                 tasks: false,
                 result: false,
                 automations: false,
@@ -269,6 +273,7 @@ impl CompanionFeatures {
             ask: false,
             sessions: false,
             project_knowledge: false,
+            project_todo: false,
             tasks: false,
             result: false,
             automations: false,
@@ -289,6 +294,7 @@ impl CompanionFeatures {
                 "ask" => f.ask = true,
                 "sessions" => f.sessions = true,
                 "project_knowledge" => f.project_knowledge = true,
+                "project_todo" => f.project_todo = true,
                 "tasks" => f.tasks = true,
                 "result" => f.result = true,
                 "automations" => f.automations = true,
@@ -315,6 +321,7 @@ impl CompanionFeatures {
             "ask_user_question" => self.ask,
             "get_session_info" | "rename_session" | "read_session_history" => self.sessions,
             "project_knowledge" => self.project_knowledge,
+            "project_todo" => self.project_todo,
             "task_progress" | "task_complete" => self.tasks,
             "submit_result" => self.result,
             "create_automation" => self.automations,
@@ -1461,6 +1468,26 @@ async fn build_tools_call_spawn(
                 round_trip,
                 render_session_history_result,
             )
+            .await
+        }
+        "project_todo" => {
+            let request = match serde_json::from_value(arguments) {
+                Ok(request) => request,
+                Err(error) => return LineAction::Respond(err(id, -32602, error.to_string())),
+            };
+            let message = transport::BrokerMessage::ProjectTodo {
+                token: ctx.token.clone(),
+                request,
+            };
+            let round_trip =
+                Box::pin(async move { transport::message_round_trip(&socket, &message).await });
+            register_and_spawn(inflight, id, None, round_trip, |outcome| {
+                json!({
+                    "isError": outcome.get("error").is_some(),
+                    "content": [{ "type": "text", "text": outcome.to_string() }],
+                    "structuredContent": outcome,
+                })
+            })
             .await
         }
         "project_knowledge" => {
@@ -5246,6 +5273,7 @@ mod tests {
             ask: false,
             sessions: false,
             project_knowledge: false,
+            project_todo: false,
             tasks: false,
             result: false,
             automations: false,
@@ -5886,6 +5914,7 @@ mod tests {
         ask: false,
         sessions: false,
         project_knowledge: false,
+        project_todo: false,
         tasks: false,
         result: false,
         automations: false,
@@ -5905,6 +5934,7 @@ mod tests {
         ask: false,
         sessions: false,
         project_knowledge: false,
+        project_todo: false,
         tasks: false,
         result: false,
         automations: false,
@@ -5924,6 +5954,7 @@ mod tests {
         ask: true,
         sessions: false,
         project_knowledge: false,
+        project_todo: false,
         tasks: false,
         result: false,
         automations: false,
@@ -5943,6 +5974,7 @@ mod tests {
         ask: false,
         sessions: true,
         project_knowledge: false,
+        project_todo: false,
         tasks: false,
         result: false,
         automations: false,
@@ -6721,6 +6753,7 @@ mod tests {
         ask: false,
         sessions: false,
         project_knowledge: false,
+        project_todo: false,
         tasks: false,
         result: false,
         automations: true,
@@ -6740,6 +6773,7 @@ mod tests {
         ask: false,
         sessions: false,
         project_knowledge: false,
+        project_todo: false,
         tasks: false,
         result: false,
         automations: false,
@@ -6779,6 +6813,7 @@ mod tests {
         ask: false,
         sessions: false,
         project_knowledge: false,
+        project_todo: false,
         tasks: false,
         result: false,
         automations: false,
@@ -7777,6 +7812,7 @@ mod tests {
         ask: false,
         sessions: false,
         project_knowledge: false,
+        project_todo: false,
         tasks: false,
         result: false,
         automations: false,

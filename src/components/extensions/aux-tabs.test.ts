@@ -165,6 +165,7 @@ describe("useExtensionAuxTabs", () => {
       "automations",
       "tasks",
       "project_knowledge",
+      "project_todo",
       "issues",
       "pull_requests",
     ]
@@ -187,6 +188,7 @@ describe("useExtensionAuxTabs", () => {
       "automations",
       "tasks",
       "project_knowledge",
+      "project_todo",
       "issues",
       "pull_requests",
     ])
@@ -202,6 +204,7 @@ describe("useExtensionAuxTabs", () => {
       "automations",
       "tasks",
       "project_knowledge",
+      "project_todo",
       "issues",
       "pull_requests",
       NOTES,

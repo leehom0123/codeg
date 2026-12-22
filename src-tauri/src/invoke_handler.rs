@@ -97,6 +97,7 @@ mod group_custom {
         crate::commands::session_digest::session_brief_read,
         crate::commands::session_digest::session_digest_action,
         crate::commands::project_knowledge::project_knowledge,
+        crate::commands::project_todo::project_todo,
         crate::commands::acp::acp_pending_session_reply_prompts,
     }
 }

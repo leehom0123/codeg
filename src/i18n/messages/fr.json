@@ -15301,7 +15301,10 @@
     "noteBody": "Rédiger une note",
     "preview": "Aperçu",
     "deletePrompt": "Supprimer « {title} » ?",
-    "storageError": "Impossible d’enregistrer les modifications dans ce navigateur."
+    "storageError": "Impossible d’enregistrer les modifications dans ce navigateur.",
+    "repoMode": "Dans le dépôt",
+    "repoModeHint": "Activé : ce type vit dans le dépôt du projet (.codeg/knowledge/) et voyage avec git. Désactivé : les entrées sont recopiées sur cette machine et les copies du dépôt attendent votre validation. Le commutateur est par machine.",
+    "inRepoBadge": "dépôt"
   },
   "errors": {
     "btw": {
@@ -15322,5 +15325,18 @@
     "answerWhenReady": "Vous pouvez répondre lorsque la session est connectée et la file de messages est vide.",
     "sendFailed": "Impossible d’envoyer la réponse. Réessayez.",
     "actionFailed": "Impossible d’enregistrer cette action."
+  },
+  "ProjectTodo": {
+    "title": "Liste de tâches",
+    "search": "Rechercher dans les à-faire",
+    "addPlaceholder": "Ajouter un à-faire",
+    "add": "Ajouter",
+    "empty": "Aucun à-faire",
+    "noResults": "Aucun résultat",
+    "blockedHint": "Attend #{ids}",
+    "createTask": "Créer une tâche du tableau",
+    "delete": "Supprimer",
+    "doneCount": "{count, plural, one {# terminé} other {# terminés}}",
+    "storageError": "Impossible d'enregistrer les modifications dans ce navigateur."
   }
 }

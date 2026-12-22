@@ -63,6 +63,7 @@ const BUILT_IN = [
   "Automations",
   "To-dos",
   "Project Knowledge",
+  "To-do List",
   "Issues",
   "Pull requests",
 ]
@@ -136,6 +137,7 @@ describe("AuxPanelCollapsedRail", () => {
     expect(foldTabs()).toEqual([
       "To-dos",
       "Project Knowledge",
+      "To-do List",
       "Files",
       "Session Details",
       "Issues",

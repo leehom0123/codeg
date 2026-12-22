@@ -3178,8 +3178,61 @@
     }
   },
   {
+    "name": "project_todo",
+    "description": "The project checklist: small items to track and dispatch, not the work-task board. list returns every item with done and blocked (blocked_by names other items that must be done first); add creates one (optionally linked to a knowledge plan by its id); update patches text / done / blocked_by; delete removes (a deleted blocker stops holding anything); reorder sets the list order by a list of ids.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "add",
+            "update",
+            "delete",
+            "reorder"
+          ]
+        },
+        "id": {
+          "type": "integer",
+          "description": "Item id for update / delete."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "The item, one line."
+        },
+        "plan_id": {
+          "type": "string",
+          "description": "Knowledge plan uuid this item serves (add only)."
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "blocked_by": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "For reorder."
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "project_knowledge",
-    "description": "Shared notes and Markdown plans across this project's sessions. Record confirmed decisions and findings (supersede in place); search before creating. Big work: keep one '## Steps' plan, check steps off, record board task IDs on steps, summarize the outcome when done. list finds, read gets the body, save with an id updates; delete and edit need the previous body as expected.",
+    "description": "Shared notes and Markdown plans across this project's sessions. Record confirmed decisions and findings (supersede in place); search before creating. Big work: keep one '## Steps' plan, check steps off, record board task IDs on steps, summarize the outcome when done. list finds, read gets the body, save with an id updates; delete and edit need the previous body as expected. list also reports repoMode: when true the entries live in the project repository (.codeg/knowledge/) and travel with git; set_repo_mode moves them in or copies them back (the switch is per machine, so it may differ from another user's).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3189,7 +3242,8 @@
             "list",
             "read",
             "save",
-            "delete"
+            "delete",
+            "set_repo_mode"
           ]
         },
         "kind": {
@@ -3198,6 +3252,10 @@
             "note",
             "plan"
           ]
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "For set_repo_mode."
         },
         "query": {
           "type": "string",

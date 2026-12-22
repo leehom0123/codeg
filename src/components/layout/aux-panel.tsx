@@ -67,6 +67,7 @@ import { AutomationsAuxTab } from "./aux-panel-automations-tab"
 import { TasksAuxTab } from "./aux-panel-tasks-tab"
 import { ForgeAuxTab } from "./aux-panel-forge-tab"
 import { ProjectKnowledgeTab } from "./aux-panel-project-knowledge-tab"
+import { ProjectTodoTab } from "./aux-panel-project-todo-tab"
 
 const LAZY_TABS: AuxPanelTab[] = [
   "file_tree",
@@ -77,6 +78,7 @@ const LAZY_TABS: AuxPanelTab[] = [
   "issues",
   "pull_requests",
   "project_knowledge",
+  "project_todo",
 ]
 
 /** Mounted on first view and kept: the built-in work tabs, and every
@@ -355,6 +357,15 @@ export function AuxPanel({
             projectKey={String(projectFolderId)}
             sessionTabId={sessionTabId}
           />
+        ) : null}
+      </TabsContent>
+      <TabsContent
+        value="project_todo"
+        forceMount
+        className="mt-0 flex-1 min-h-0 overflow-hidden"
+      >
+        {mountedTabs.has("project_todo") && projectFolderId != null ? (
+          <ProjectTodoTab projectKey={String(projectFolderId)} />
         ) : null}
       </TabsContent>
       <TabsContent

@@ -8,6 +8,7 @@ import {
   FolderPen,
   GitCommit,
   GitPullRequestArrow,
+  ListChecks,
   ListTodo,
   NotebookPen,
   ReceiptText,
@@ -41,6 +42,7 @@ export const TAB_ICONS: Record<AuxPanelTab, LucideIcon> = {
   automations: Zap,
   tasks: ListTodo,
   project_knowledge: NotebookPen,
+  project_todo: ListChecks,
   issues: CircleDot,
   pull_requests: GitPullRequestArrow,
 }
@@ -124,6 +126,7 @@ export function useAuxTabLabel(active: boolean): (tab: AuxPanelTab) => string {
   const tAutomations = useTranslations("Automations")
   const tTasks = useTranslations("Tasks")
   const tKnowledge = useTranslations("ProjectKnowledge")
+  const tTodo = useTranslations("ProjectTodo")
   const tForge = useTranslations("Forge")
   const projectFolderId = useActiveProjectFolderId()
   const forgeProvider = useFolderForgeProvider(active ? projectFolderId : null)
@@ -139,6 +142,8 @@ export function useAuxTabLabel(active: boolean): (tab: AuxPanelTab) => string {
           return tTasks("title")
         case "project_knowledge":
           return tKnowledge("title")
+        case "project_todo":
+          return tTodo("title")
         case "issues":
           return tForge("tabIssues")
         case "pull_requests":
@@ -151,6 +156,15 @@ export function useAuxTabLabel(active: boolean): (tab: AuxPanelTab) => string {
           return t(FOLDER_TAB_LABEL_KEY[tab])
       }
     },
-    [t, tDetails, tAutomations, tTasks, tKnowledge, tForge, forgeProvider]
+    [
+      t,
+      tDetails,
+      tAutomations,
+      tTasks,
+      tKnowledge,
+      tTodo,
+      tForge,
+      forgeProvider,
+    ]
   )
 }

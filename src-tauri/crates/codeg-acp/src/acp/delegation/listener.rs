@@ -188,6 +188,9 @@ impl RecentSessionReads {
 
 pub struct DelegationListener {
     pub project_knowledge: std::sync::OnceLock<(sea_orm::DatabaseConnection, PathBuf)>,
+    /// The checklist lives in the database, so the listener only needs the
+    /// connection — no data dir like knowledge's file store.
+    pub project_todo: std::sync::OnceLock<sea_orm::DatabaseConnection>,
     recent_session_reads: tokio::sync::Mutex<RecentSessionReads>,
     pub broker: Arc<DelegationBroker>,
     pub session_message_db: std::sync::OnceLock<sea_orm::DatabaseConnection>,
@@ -251,6 +254,7 @@ impl DelegationListener {
             session_message_db: std::sync::OnceLock::new(),
             session_creator: std::sync::OnceLock::new(),
             project_knowledge: std::sync::OnceLock::new(),
+            project_todo: std::sync::OnceLock::new(),
             broker,
             tokens,
             parent_lookup,
@@ -703,6 +707,12 @@ impl DelegationListener {
                 // and there is nothing to tear down on cancel.
                 session_response(self.process_session_info(req).await)?
             }
+            BrokerMessage::ProjectTodo { token, request } => BrokerResponse {
+                outcome: match self.process_project_todo(&token, request).await {
+                    Ok(value) => value,
+                    Err(error) => serde_json::json!({ "error": error }),
+                },
+            },
             BrokerMessage::ProjectKnowledge { token, request } => BrokerResponse {
                 outcome: match self.process_project_knowledge(&token, request).await {
                     Ok(value) => value,
@@ -1585,6 +1595,32 @@ impl DelegationListener {
             .await
             .map_err(|error| error.to_string())?;
         crate::commands::project_knowledge::run(db, data_dir, conversation.folder_id, request).await
+    }
+
+    async fn process_project_todo(
+        &self,
+        token: &str,
+        request: crate::commands::project_todo::Request,
+    ) -> Result<serde_json::Value, String> {
+        let entry = self
+            .tokens
+            .lookup(token)
+            .await
+            .filter(|entry| !entry.agent_hosts_tools)
+            .ok_or("Project todo is unavailable for this session")?;
+        let id = self
+            .parent_lookup
+            .current_conversation_id(&entry.parent_connection_id)
+            .await
+            .ok_or("No active Codeg conversation")?;
+        let db = self
+            .project_todo
+            .get()
+            .ok_or("Project todo is unavailable")?;
+        let conversation = crate::db::service::conversation_service::get_by_id(db, id)
+            .await
+            .map_err(|error| error.to_string())?;
+        crate::commands::project_todo::run(db, conversation.folder_id, request).await
     }
 
     /// Validate the token and list the browser tabs an agent may know about.

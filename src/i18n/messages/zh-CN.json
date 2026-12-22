@@ -15269,15 +15269,9 @@
     "done": "完成",
     "chooseAgent": "选择一个智能体查看详情。"
   },
-  "SessionCollaboration": {
+  "SessionProgress": {
     "progress": "会话进度",
-    "title": "协作会话",
-    "brief": "接手笔记",
-    "link": "关联",
-    "choose": "选择会话",
-    "unlink": "解除关联",
-    "empty": "暂无协作会话",
-    "error": "无法更新协作会话。"
+    "brief": "接手笔记"
   },
   "ProjectKnowledge": {
     "title": "项目知识",

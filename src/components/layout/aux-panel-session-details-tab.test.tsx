@@ -50,8 +50,8 @@ vi.mock("./session-details-insights", () => ({
     return <div data-testid="session-insights" />
   },
 }))
-vi.mock("./session-collaborators", () => ({
-  SessionCollaborators: () => <div data-testid="session-collaborators" />,
+vi.mock("./session-progress", () => ({
+  SessionProgress: () => <div data-testid="session-progress" />,
 }))
 
 vi.mock("@/contexts/aux-panel-context", () => ({

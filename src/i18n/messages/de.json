@@ -15269,15 +15269,9 @@
     "done": "Fertig",
     "chooseAgent": "Wähle einen Agenten, um seine Details zu sehen."
   },
-  "SessionCollaboration": {
+  "SessionProgress": {
     "progress": "Sitzungsfortschritt",
-    "title": "Zusammenarbeitssitzungen",
-    "brief": "Übergabevermerk",
-    "link": "Verknüpfen",
-    "choose": "Sitzung auswählen",
-    "unlink": "Verknüpfung lösen",
-    "empty": "Keine Zusammenarbeitssitzungen",
-    "error": "Die Zusammenarbeitssitzungen konnten nicht aktualisiert werden."
+    "brief": "Übergabevermerk"
   },
   "ProjectKnowledge": {
     "title": "Projektwissen",

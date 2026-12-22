@@ -15269,15 +15269,9 @@
     "done": "Terminé",
     "chooseAgent": "Choisissez un agent pour voir ses détails."
   },
-  "SessionCollaboration": {
+  "SessionProgress": {
     "progress": "Progression de la session",
-    "title": "Sessions de collaboration",
-    "brief": "Notes de passation",
-    "link": "Associer",
-    "choose": "Choisir une session",
-    "unlink": "Dissocier",
-    "empty": "Aucune session de collaboration",
-    "error": "Impossible de mettre à jour les sessions de collaboration."
+    "brief": "Notes de passation"
   },
   "ProjectKnowledge": {
     "title": "Connaissances du projet",

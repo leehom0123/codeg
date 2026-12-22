@@ -15269,15 +15269,9 @@
     "done": "تم",
     "chooseAgent": "اختر وكيلًا لعرض تفاصيله."
   },
-  "SessionCollaboration": {
+  "SessionProgress": {
     "progress": "تقدم الجلسة",
-    "title": "جلسات التعاون",
-    "brief": "ملاحظات التسليم",
-    "link": "ربط",
-    "choose": "اختر جلسة",
-    "unlink": "إلغاء الربط",
-    "empty": "لا توجد جلسات تعاون",
-    "error": "تعذر تحديث جلسات التعاون."
+    "brief": "ملاحظات التسليم"
   },
   "ProjectKnowledge": {
     "title": "معرفة المشروع",

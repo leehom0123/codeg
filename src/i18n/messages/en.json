@@ -15269,15 +15269,9 @@
     "done": "Done",
     "chooseAgent": "Choose an agent to see its details."
   },
-  "SessionCollaboration": {
+  "SessionProgress": {
     "progress": "Session progress",
-    "title": "Collaboration sessions",
-    "brief": "Takeover notes",
-    "link": "Link",
-    "choose": "Choose a session",
-    "unlink": "Unlink",
-    "empty": "No collaboration sessions",
-    "error": "Could not update collaboration sessions."
+    "brief": "Takeover notes"
   },
   "ProjectKnowledge": {
     "title": "Project Knowledge",

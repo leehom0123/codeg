@@ -15269,15 +15269,9 @@
     "done": "Concluído",
     "chooseAgent": "Escolha um agente para ver os detalhes."
   },
-  "SessionCollaboration": {
+  "SessionProgress": {
     "progress": "Progresso da sessão",
-    "title": "Sessões de colaboração",
-    "brief": "Notas de transferência",
-    "link": "Vincular",
-    "choose": "Escolher sessão",
-    "unlink": "Desvincular",
-    "empty": "Nenhuma sessão de colaboração",
-    "error": "Não foi possível atualizar as sessões de colaboração."
+    "brief": "Notas de transferência"
   },
   "ProjectKnowledge": {
     "title": "Conhecimento do projeto",

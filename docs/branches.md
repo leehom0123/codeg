@@ -2,7 +2,7 @@
 
 开发基准、冲突处理和发布版本规则见 [AGENTS.md](../AGENTS.md#分支与发布)。`origin` 指上游 `spacering-net/codeg`，`fork` 指 `leehom0123/codeg`。
 
-状态截至 2026-12-18（已同步上游 0.55.0/0.56.0 并发 custom 0.56.1）。"自有提交"指不属于上游 main 的提交数。
+状态截至 2026-12-22（已同步上游 v0.57.0/v0.58.0/v0.58.1 并发 custom 0.58.2）。"自有提交"指不属于上游 main 的提交数。
 
 ### 已合入 release/custom
 
@@ -42,6 +42,7 @@
 ## 维护规则
 
 - 自 2026-12-04 起不再向 `spacering-net/codeg` 提交或更新 PR，功能只经 `release/custom` 交付。表中的"上游 PR"链接与状态停留在最后一次记录，仅作历史索引。
+- fork 的 GitHub Actions 仅保留 `build-custom.yml`（推送 `release/custom` 即打包）；`sync-upstream.yml` 等其余工作流已于 2026-12-22 停用，上游同步改为手动：本地 merge `origin/main` 后推送。
 - 新建开发分支：在"未合入"表中加一行，写清用途。
 - 分支合入后移到「已合入」表并记录版本。放弃的分支在备注里记录。
 - 每次完成上游同步后：更新"状态截至"日期，并按需修正"自有提交"数。

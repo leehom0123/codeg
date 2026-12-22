@@ -254,15 +254,10 @@ impl SessionCreator {
             conversation_service::create(&txn, folder.id, agent_type, title, git_branch).await
         };
         let conversation_id = created.map_err(|error| error.to_string())?.id;
-        conversation_service::set_collaborator(&txn, sender, conversation_id, true)
-            .await.map_err(|error| error.to_string())?;
         conversation_service::update_title(&txn, conversation_id, request.title)
             .await
             .map_err(|error| error.to_string())?;
         txn.commit().await.map_err(|error| error.to_string())?;
-        crate::web::event_bridge::emit_event(
-            &emitter, crate::commands::conversation_ops::COLLABORATION_CHANGED_EVENT, sender,
-        );
         crate::commands::conversation_ops::emit_conversation_upsert(
             &emitter,
             &self.db,

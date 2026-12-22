@@ -196,7 +196,7 @@
   },
   {
     "name": "get_session_info",
-    "description": "Look up a codeg session the user referenced, e.g. `[Fix auth](codeg://session/214)`: title, agent, status, folder, branch, model, message count, token usage, and optionally recent messages (unchanged ones omitted unless refresh). Also lists delegation children (session_id, task_id, status) and collaborators. Read-only; a gone session returns found: false.",
+    "description": "Look up a codeg session the user referenced, e.g. `[Fix auth](codeg://session/214)`: title, agent, status, folder, branch, model, message count, token usage, and optionally recent messages (unchanged ones omitted unless refresh). Also lists delegation children (session_id, task_id, status). Read-only; a gone session returns found: false.",
     "inputSchema": {
       "type": "object",
       "required": ["session_id"],

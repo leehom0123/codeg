@@ -90,8 +90,6 @@ fn command_names(commands: &'static str) -> impl Iterator<Item = &'static str> {
 /// release/custom: the collaboration, btw, digest and knowledge commands.
 mod group_custom {
     command_group! {
-        crate::commands::conversations::list_conversation_collaborators,
-        crate::commands::conversations::set_conversation_collaborator,
         crate::commands::btw::btw_create,
         crate::commands::btw::btw_promote,
         crate::commands::session_digest::session_brief_read,

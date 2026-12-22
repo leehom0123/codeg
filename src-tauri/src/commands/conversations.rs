@@ -138,48 +138,6 @@ pub async fn list_all_conversations(
     .await
 }
 
-pub use codeg_core::commands::conversation_ops::COLLABORATION_CHANGED_EVENT;
-
-pub async fn list_conversation_collaborators_core(
-    conn: &sea_orm::DatabaseConnection,
-    conversation_id: i32,
-) -> Result<Vec<crate::models::DbConversationSummary>, AppCommandError> {
-    Ok(conversation_service::list_collaborators(conn, conversation_id, true).await?)
-}
-
-pub async fn set_conversation_collaborator_core(
-    conn: &sea_orm::DatabaseConnection,
-    emitter: &crate::web::event_bridge::EventEmitter,
-    conversation_id: i32,
-    target_id: i32,
-    linked: bool,
-) -> Result<(), AppCommandError> {
-    conversation_service::set_collaborator(conn, conversation_id, target_id, linked).await?;
-    crate::web::event_bridge::emit_event(emitter, COLLABORATION_CHANGED_EVENT, conversation_id);
-    Ok(())
-}
-
-#[cfg(feature = "tauri-runtime")]
-#[tauri::command]
-pub async fn list_conversation_collaborators(
-    db: tauri::State<'_, AppDatabase>,
-    conversation_id: i32,
-) -> Result<Vec<crate::models::DbConversationSummary>, AppCommandError> {
-    list_conversation_collaborators_core(&db.conn, conversation_id).await
-}
-
-#[cfg(feature = "tauri-runtime")]
-#[tauri::command]
-pub async fn set_conversation_collaborator(
-    app: tauri::AppHandle,
-    db: tauri::State<'_, AppDatabase>,
-    conversation_id: i32,
-    target_id: i32,
-    linked: bool,
-) -> Result<(), AppCommandError> {
-    set_conversation_collaborator_core(&db.conn, &EventEmitter::from_app(&app), conversation_id, target_id, linked).await
-}
-
 pub async fn list_child_conversations_core(
     conn: &sea_orm::DatabaseConnection,
     parent_conversation_id: i32,

@@ -303,7 +303,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reply_prompt_lifecycle_reaches_clients_not_attached_to_the_collaborator() {
+    async fn reply_prompt_lifecycle_reaches_clients_not_attached_to_the_recipient() {
         let state = fresh_state();
         {
             let mut session = state.write().await;

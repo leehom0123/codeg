@@ -84,6 +84,7 @@ mod m20261218_000001_conversation_read_state;
 mod m20261220_000001_device_group;
 mod m20261221_000001_native_push;
 mod m20261223_000001_project_todo;
+mod m20261224_000001_drop_conversation_collaborator;
 
 /// What some migrations froze of the app's code as it was when they were
 /// written, so what they convert never changes with it. Public so the root
@@ -184,6 +185,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261220_000001_device_group::Migration),
             Box::new(m20261221_000001_native_push::Migration),
             Box::new(m20261223_000001_project_todo::Migration),
+            Box::new(m20261224_000001_drop_conversation_collaborator::Migration),
         ]
     }
 }
@@ -311,6 +313,7 @@ mod tests {
             "m20261220_000001_device_group",
             "m20261221_000001_native_push",
             "m20261223_000001_project_todo",
+            "m20261224_000001_drop_conversation_collaborator",
         ];
         assert_eq!(names, released);
     }

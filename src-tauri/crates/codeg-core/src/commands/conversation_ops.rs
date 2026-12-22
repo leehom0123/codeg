@@ -585,18 +585,6 @@ pub async fn get_folder_conversation_with_text(
     ))
 }
 
-/// Emit a `conversation://changed` Upsert for `conversation_id` so every
-/// client's sidebar inserts-or-replaces the row in real time. Re-fetches the
-/// fresh summary via `get_by_id`, which filters out soft-deleted rows — so an
-/// upsert racing a delete is silently dropped (no row resurrection).
-/// Best-effort: the DB write already succeeded; on fetch failure clients
-/// reconcile on the next refresh / WS reconnect.
-///
-/// Lives at the wrapper layer (not inside the `_core` fns) so the many
-/// internal/test callers of `create_conversation_core` don't fire sidebar
-/// Emitted whenever a conversation's independent collaborator links change.
-pub const COLLABORATION_CHANGED_EVENT: &str = "collaboration://changed";
-
 /// Authorize an MCP-initiated control action on a session: only the caller's
 /// own conversation, or a direct delegation child of it, may be driven.
 pub async fn authorize_session_control(
@@ -619,6 +607,15 @@ pub async fn authorize_session_control(
     Ok(())
 }
 
+/// Emit a `conversation://changed` Upsert for `conversation_id` so every
+/// client's sidebar inserts-or-replaces the row in real time. Re-fetches the
+/// fresh summary via `get_by_id`, which filters out soft-deleted rows — so an
+/// upsert racing a delete is silently dropped (no row resurrection).
+/// Best-effort: the DB write already succeeded; on fetch failure clients
+/// reconcile on the next refresh / WS reconnect.
+///
+/// Lives at the wrapper layer (not inside the `_core` fns) so the many
+/// internal/test callers of `create_conversation_core` don't fire sidebar
 /// events, and so `_core` stays a pure DB primitive.
 pub async fn emit_conversation_upsert(
     emitter: &EventEmitter,

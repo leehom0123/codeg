@@ -166,12 +166,42 @@ export function TasksAuxTab() {
     })
   }, [])
 
-  if (projectFolderId == null) return <AuxPanelNoFolderEmpty />
+  if (projectFolderId == null) {
+    return <AuxPanelNoFolderEmpty />
+  }
 
   const shownSections = SECTION_ORDER.filter(
     (column) => columns[column].length > 0
   )
   const hasAnyTask = projectTasks.length > 0
+
+  // At the end of the search band.
+  const actions = (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className={GIT_TOOLBAR_ICON_BUTTON_CLASS}
+        title={t("new")}
+        aria-label={t("new")}
+        onClick={() => openNewTask()}
+      >
+        <Plus className="size-3.5" aria-hidden />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className={cn(GIT_TOOLBAR_ICON_BUTTON_CLASS, "-mr-1")}
+        title={tAux("openFullPage")}
+        aria-label={tAux("openFullPage")}
+        onClick={openBoard}
+      >
+        <SquareArrowOutUpRight className="size-3.5" aria-hidden />
+      </Button>
+    </>
+  )
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -187,28 +217,7 @@ export function TasksAuxTab() {
           onValueChange={saveTasksTimeFilter}
           compact
         />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className={GIT_TOOLBAR_ICON_BUTTON_CLASS}
-          title={t("new")}
-          aria-label={t("new")}
-          onClick={() => openNewTask()}
-        >
-          <Plus className="size-3.5" aria-hidden />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className={cn(GIT_TOOLBAR_ICON_BUTTON_CLASS, "-mr-1")}
-          title={tAux("openFullPage")}
-          aria-label={tAux("openFullPage")}
-          onClick={openBoard}
-        >
-          <SquareArrowOutUpRight className="size-3.5" aria-hidden />
-        </Button>
+        {actions}
       </AuxPanelSearchToolbar>
 
       {loading && tasks.length === 0 ? (
@@ -291,7 +300,7 @@ export function TasksAuxTab() {
                     />
                     <span
                       className={cn(
-                        "h-3.5 w-[3px] shrink-0 rounded-full",
+                        "h-3.5 w-[3px] shrink-0 rounded-4xl",
                         SECTION_TONE[column]
                       )}
                       aria-hidden="true"
@@ -301,7 +310,7 @@ export function TasksAuxTab() {
                     </span>
                     <span
                       className={cn(
-                        "rounded-full px-1.5 py-0.5 text-[0.625rem] leading-none tabular-nums",
+                        "rounded-4xl px-1.5 py-0.5 text-[0.625rem] leading-none tabular-nums",
                         column === "attention"
                           ? "bg-amber-500/15 font-semibold text-amber-600 dark:text-amber-400"
                           : "bg-muted/70 font-medium text-muted-foreground"

@@ -3104,8 +3104,11 @@ export function SidebarConversationList({
     })
   }, [])
 
+  // Keep the Folders menu reachable even when the remote rows are hidden.
   const showEmptyWorkspaceActions =
-    folders.length === 0 && conversations.length === 0
+    folders.length === 0 &&
+    conversations.length === 0 &&
+    remoteConnections.length === 0
 
   // The fully empty workspace's way in: under the assistants (the primary's
   // set-up row among them), a row of the list, so both scroll as one.
@@ -3930,8 +3933,10 @@ export function SidebarConversationList({
         <ContextMenu>
           <ContextMenuTrigger asChild>
             <div className="flex-1 min-h-0 relative">
+              {/* The virtualizer needs the viewport even if idle work is delayed. */}
               <ScrollArea
                 onViewportRef={handleViewportRef}
+                defer={false}
                 className={cn(
                   "h-full min-h-0 px-1.5 pb-1.5",
                   "[overflow-anchor:none]",

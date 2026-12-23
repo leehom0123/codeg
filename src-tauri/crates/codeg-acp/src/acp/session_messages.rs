@@ -530,42 +530,106 @@ async fn dispatch(
         state.turn_in_flight || state.status == ConnectionStatus::Prompting
     };
 
-    let Some(row) = valid.into_iter().find(|row| !busy || row.mode == "steer") else {
-        return Ok(());
-    };
-    if !broker.config_snapshot().await.session_messaging_enabled
-        || !queue::claim(db, &row).await?
-    {
-        return Ok(());
-    }
-
-    let mut body = row.message.as_str();
-    if let Some(turn_id) = row.result_turn_id.as_deref() {
-        let prefix = format!(
-            "[Result from conversation {}; turn {turn_id}; stop_reason ",
-            row.sender_conversation_id
-        );
-        if let Some((_, legacy_body)) = body
-            .strip_prefix(&prefix)
-            .and_then(|text| text.split_once("]\n\n"))
-        {
-            body = if legacy_body.trim().is_empty() {
-                "The delegated turn returned no text."
-            } else {
-                legacy_body
-            };
+    // Busy: steer-only, first in the group, single row — the pre-existing path.
+    // Idle: merge the consecutive delegation-result rows at the head into one
+    // prompt (see `batch_at_head`).
+    let mut batch: Vec<session_message::Model> = Vec::new();
+    if busy {
+        match valid.into_iter().find(|row| row.mode == "steer") {
+            Some(row) => batch.push(row),
+            None => return Ok(()),
+        }
+    } else {
+        batch = batch_at_head(valid);
+        if batch.is_empty() {
+            return Ok(());
         }
     }
-    let reply_instruction = if row.reply_back {
-        "Your final answer is sent back automatically. Put your result there once. Send a separate message only for an early handoff or a blocker requiring attention.\n\n"
+    if !broker.config_snapshot().await.session_messaging_enabled {
+        return Ok(());
+    }
+    if batch.len() == 1 && !queue::claim(db, &batch[0]).await? {
+        return Ok(());
+    }
+    // Multi-row batches claim and bind inside `admit_queued` (one transaction);
+    // a row lost to that CAS drops the whole send for the next tick, so rows
+    // are never stranded mid-claim.
+
+    // A single row keeps the byte-exact prompt of the current path. A merged
+    // batch hands each row over whole (its stored `[Result from …]` header
+    // included) under one envelope; the frontend's batch parser splits them
+    // back into per-source entries, so per-item provenance and jumps survive.
+    let head = &batch[0];
+    let text = if batch.len() == 1 {
+        let mut body = head.message.as_str();
+        if let Some(turn_id) = head.result_turn_id.as_deref() {
+            let prefix = format!(
+                "[Result from conversation {}; turn {turn_id}; stop_reason ",
+                head.sender_conversation_id
+            );
+            if let Some((_, legacy_body)) = body
+                .strip_prefix(&prefix)
+                .and_then(|text| text.split_once("]\n\n"))
+            {
+                body = if legacy_body.trim().is_empty() {
+                    "The delegated turn returned no text."
+                } else {
+                    legacy_body
+                };
+            }
+        }
+        let reply_instruction = if head.reply_back {
+            "Your final answer is sent back automatically. Put your result there once. Send a separate message only for an early handoff or a blocker requiring attention.\n\n"
+        } else {
+            ""
+        };
+        format!(
+            "[Codeg message from conversation {}; message {}]\n\n{reply_instruction}{}",
+            head.sender_conversation_id, head.message_id, body
+        )
     } else {
-        ""
+        let ids = batch
+            .iter()
+            .map(|row| row.message_id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut parts = vec![format!(
+            "[Codeg delegation results; count {}; messages {ids}]",
+            batch.len()
+        )];
+        parts.extend(batch.iter().map(|row| {
+            // The body is the row's stored message verbatim (its
+            // `[Result from …]` header included), CRLF-normalized, with an
+            // empty-result stand-in; `bytes` is its UTF-8 length so the
+            // frontend splits on size rather than on a `---` the child's own
+            // text might contain.
+            let mut body = row.message.replace("\r\n", "\n");
+            if let Some(turn_id) = row.result_turn_id.as_deref() {
+                let prefix = format!(
+                    "[Result from conversation {}; turn {turn_id}; stop_reason ",
+                    row.sender_conversation_id
+                );
+                if let Some(remainder) = body.strip_prefix(&prefix) {
+                    if let Some((_, after)) = remainder.split_once("]\n\n") {
+                        if after.trim().is_empty() {
+                            let header_end = prefix.len()
+                                + remainder.find("]\n\n").unwrap()
+                                + "]\n\n".len();
+                            body = format!("{}The delegated turn returned no text.", &body[..header_end]);
+                        }
+                    }
+                }
+            }
+            format!(
+                "[Codeg message from conversation {}; message {}; bytes {}]\n\n{body}",
+                row.sender_conversation_id,
+                row.message_id,
+                body.len()
+            )
+        }));
+        parts.join("\n\n---\n\n")
     };
-    let text = format!(
-        "[Codeg message from conversation {}; message {}]\n\n{reply_instruction}{}",
-        row.sender_conversation_id, row.message_id, body
-    );
-    let prompt_id = format!("{PROMPT_ID_PREFIX}{}", row.message_id);
+    let prompt_id = format!("{PROMPT_ID_PREFIX}{}", head.message_id);
     let open_prompt = if busy {
         match manager
             .steer_session_message(
@@ -573,14 +637,14 @@ async fn dispatch(
                 text.clone(),
                 SessionMessageDelivery {
                     db: db.clone(),
-                    message_id: row.id,
+                    message_id: head.id,
                 },
             )
             .await
         {
             Ok(SteerOutcome::Injected | SteerOutcome::Submitted) => {
                 // A new sender can join a turn whose prompt was already visible.
-                if row.reply_back {
+                if head.reply_back {
                     if let Some((state, emitter)) =
                         manager.get_state_and_emitter(&connection).await
                     {
@@ -598,7 +662,7 @@ async fn dispatch(
             Ok(SteerOutcome::StartedNewTurn) => {
                 return finish(
                     db,
-                    &row,
+                    &head,
                     Err(
                         "steering started an untracked detached turn; delivery is unconfirmed"
                             .into(),
@@ -608,37 +672,62 @@ async fn dispatch(
             }
             Ok(SteerOutcome::PromptRequired)
             | Err(AcpError::FeedbackDisabled | AcpError::NoActiveTurn) => true,
-            Err(error) => return finish(db, &row, Err(error.to_string())).await,
+            Err(error) => return finish(db, &head, Err(error.to_string())).await,
         }
     } else {
         true
     };
     let sent = if open_prompt {
-        manager
-            .send_prompt_linked_with_message_id(
-                &AppDatabase { conn: db.clone() },
-                &connection,
-                vec![PromptInputBlock::Text { text }],
-                Some(recipient.folder_id),
-                Some(recipient.id),
-                None,
-                Some(prompt_id),
-                crate::acp::prompt_admission::PromptSource::delegation(),
-            )
-            .await
-            .map(|_| ())
+        if batch.len() == 1 {
+            manager
+                .send_prompt_linked_with_message_id(
+                    &AppDatabase { conn: db.clone() },
+                    &connection,
+                    vec![PromptInputBlock::Text { text }],
+                    Some(recipient.folder_id),
+                    Some(recipient.id),
+                    None,
+                    Some(prompt_id),
+                    crate::acp::prompt_admission::PromptSource::delegation(),
+                )
+                .await
+                .map(|_| ())
+        } else {
+            // A merged batch: rows are claimed and bound inside the admission
+            // transaction, and a pre-enqueue rejection releases the whole batch
+            // back to `queued` (the error below carries that back).
+            manager
+                .send_queued_session_messages(
+                    &AppDatabase { conn: db.clone() },
+                    &connection,
+                    vec![PromptInputBlock::Text { text }],
+                    Some(recipient.folder_id),
+                    Some(recipient.id),
+                    Some(prompt_id),
+                    &batch,
+                )
+                .await
+        }
     } else {
         Ok(())
     };
     match sent {
         Ok(()) => {}
         Err(AcpError::TurnInProgress) if busy => {
-            queue::defer_as_queue(db, row.id).await?;
+            queue::defer_as_queue(db, head.id).await?;
         }
+        // A merged batch whose rows never reached the loop was already put
+        // back to `queued` by the release path; the steering-fallback single
+        // row requeues here.
+        Err(AcpError::TurnInProgress) if batch.len() > 1 => {}
         Err(AcpError::TurnInProgress) => {
-            queue::transition(db, row.id, "dispatching", "queued", None).await?;
+            queue::transition(db, head.id, "dispatching", "queued", None).await?;
         }
-        Err(error) => finish(db, &row, Err(error.to_string())).await?,
+        Err(error) => {
+            for row in &batch {
+                finish(db, row, Err(error.to_string())).await?;
+            }
+        }
     }
     Ok(())
 }
@@ -739,6 +828,38 @@ async fn fail_queued(
     Ok(())
 }
 
+/// The idle-path batch: consecutive delegation-result rows from the head of
+/// the recipient's queue (already ID-ordered). A non-result head ships alone
+/// (a directed reply answers one specific message and stays single); the run
+/// stops at the first non-result row so queue order never reorders, and at
+/// eight rows / 64 KiB of body so one batch cannot swallow a long backlog.
+/// The first row always ships even when its own body breaks the cap.
+fn batch_at_head(
+    valid: impl IntoIterator<Item = session_message::Model>,
+) -> Vec<session_message::Model> {
+    const MAX_BATCH_ROWS: usize = 8;
+    const MAX_BATCH_BYTES: usize = 64 * 1024;
+    let mut batch: Vec<session_message::Model> = Vec::new();
+    let mut bytes = 0;
+    for candidate in valid {
+        let result = candidate.mode == queue::DELEGATION_RESULT_MODE;
+        // A plain/directed row joins only as the lone head; after it, or past
+        // the caps, the rest waits for a later tick. The head always ships.
+        if !batch.is_empty() && (!result || batch.len() >= MAX_BATCH_ROWS) {
+            break;
+        }
+        if !batch.is_empty() && bytes + candidate.message.len() > MAX_BATCH_BYTES {
+            break;
+        }
+        bytes += candidate.message.len();
+        batch.push(candidate);
+        if !result {
+            break;
+        }
+    }
+    batch
+}
+
 async fn finish(
     db: &DatabaseConnection,
     row: &session_message::Model,
@@ -755,6 +876,272 @@ async fn finish(
                 tracing::warn!(target: "codeg_lib::acp::session_messages", message_id = %row.message_id, %error, "retrying session message settlement");
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+    use chrono::Utc;
+
+    fn row(id: i32, mode: &str, message: &str) -> session_message::Model {
+        session_message::Model {
+            id,
+            message_id: format!("m{id}"),
+            sender_conversation_id: 1,
+            conversation_id: 2,
+            message: message.into(),
+            mode: mode.into(),
+            reply_back: false,
+            status: "queued".into(),
+            error: None,
+            recipient_turn_id: None,
+            result_turn_id: Some(format!("t{id}")),
+            cause_message_id: None,
+            root_id: Some("root".into()),
+            source_conversation_id: Some(1),
+            hop: 1,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    fn result(id: i32) -> session_message::Model {
+        row(id, queue::DELEGATION_RESULT_MODE, "body")
+    }
+
+    #[test]
+    fn merges_a_result_run_from_the_head_and_stops_at_the_first_other_row() {
+        let batch = batch_at_head(vec![result(1), result(2), row(3, "queue", "plain"), result(4)]);
+        assert_eq!(
+            batch.iter().map(|row| row.id).collect::<Vec<_>>(),
+            vec![1, 2],
+            "the plain row keeps results after it for the next tick"
+        );
+    }
+
+    #[test]
+    fn a_plain_head_ships_alone() {
+        let batch = batch_at_head(vec![row(1, "queue", "plain"), result(2), result(3)]);
+        assert_eq!(batch.iter().map(|row| row.id).collect::<Vec<_>>(), vec![1]);
+    }
+
+    #[test]
+    fn caps_rows_and_bytes_but_always_ships_the_head() {
+        let batch = batch_at_head((1..=10).map(result));
+        assert_eq!(batch.len(), 8, "eight rows");
+        let big = row(1, queue::DELEGATION_RESULT_MODE, &"x".repeat(70 * 1024));
+        let batch = batch_at_head(vec![big, result(2)]);
+        assert_eq!(batch.len(), 1, "an oversized head still ships, alone");
+    }
+
+    /// Drives `dispatch` itself: rows queue at an idle bound connection, the
+    /// merged prompt reaches the connection loop, and the rows settle per row.
+    mod dispatch_batch {
+        use super::super::dispatch;
+        use super::*;
+        use crate::acp::delegation::broker::{
+            ConversationDepthLookup, DelegationConfig, DelegationBroker,
+        };
+        use crate::acp::delegation::spawner::mock::MockSpawner;
+        use crate::db::service::turn_delivery_service;
+        use crate::db::test_helpers::{fresh_in_memory_db, seed_conversation, seed_folder};
+        use crate::models::AgentType;
+
+        struct RootLookup;
+
+        #[async_trait::async_trait]
+        impl ConversationDepthLookup for RootLookup {
+            async fn parent_of(&self, _conversation_id: i32) -> Result<Option<i32>, crate::acp::delegation::types::DelegationError> {
+                Ok(None)
+            }
+        }
+
+        fn broker() -> Arc<DelegationBroker> {
+            let broker = DelegationBroker::new(
+                Arc::new(MockSpawner::new())
+                    as Arc<dyn crate::acp::delegation::spawner::ConnectionSpawner>,
+                Arc::new(RootLookup),
+            );
+            Arc::new(broker)
+        }
+
+        async fn enable(broker: &DelegationBroker) {
+            broker
+                .set_config(DelegationConfig {
+                    enabled: true,
+                    session_messaging_enabled: true,
+                    ..DelegationConfig::default()
+                })
+                .await;
+        }
+
+        async fn queued_result(
+            db: &DatabaseConnection,
+            parent: i32,
+            child: i32,
+            text: &str,
+        ) -> session_message::Model {
+            let policy = turn_delivery_service::DeliveryPolicy {
+                parent_conversation_id: parent,
+                notify_mode: "deliver".into(),
+                follow: false,
+            };
+            let turn = turn_delivery_service::begin(db, child, None, Some(&policy))
+                .await
+                .unwrap();
+            turn_delivery_service::complete(db, &turn, "end_turn", text)
+                .await
+                .unwrap();
+            queue::queued(db)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|row| row.message.contains(text))
+                .expect("the result queued")
+        }
+
+        #[tokio::test]
+        async fn three_results_wake_the_parent_once_and_settle_every_row() {
+            let db = fresh_in_memory_db().await;
+            let folder = seed_folder(&db, "/tmp/batch-dispatch").await;
+            let parent = seed_conversation(&db, folder, AgentType::ClaudeCode).await;
+            let broker = broker();
+            enable(&broker).await;
+            let mut children = Vec::new();
+            let mut rows = Vec::new();
+            for index in 0..3 {
+                let child = seed_conversation(&db, folder, AgentType::Codex).await;
+                children.push(child);
+                rows.push(queued_result(&db.conn, parent, child, &format!("result {index}")).await);
+            }
+            assert!(rows.iter().all(|row| row.mode == queue::DELEGATION_RESULT_MODE));
+
+            let manager = Arc::new(ConnectionManager::new());
+            let mut rx = manager
+                .insert_test_connection_live("parent", AgentType::ClaudeCode, None, EventEmitter::Noop)
+                .await;
+            {
+                let connections = manager.connections.lock().await;
+                let conn = connections.get("parent").unwrap();
+                conn.state.write().await.conversation_id = Some(parent);
+            }
+
+            dispatch(
+                &db.conn,
+                &manager,
+                &broker,
+                rows.clone(),
+                None,
+                Some((std::path::Path::new("/tmp"), &EventEmitter::Noop)),
+            )
+            .await
+            .unwrap();
+
+            // One command carries all three bodies and every message id.
+            let command = rx.recv().await.expect("one prompt command");
+            let crate::acp::connection::ConnectionCommand::Prompt { blocks, .. } = &command else {
+                panic!("expected a prompt");
+            };
+            let crate::acp::types::PromptInputBlock::Text { text } = &blocks[0] else {
+                panic!("expected text");
+            };
+            assert!(text.starts_with("[Codeg delegation results; count 3; messages "));
+            for row in &rows {
+                assert!(text.contains(&row.message_id));
+                assert!(text.contains(&row.message));
+            }
+
+            // The connection loop takes the turn, activates it, and the prompt
+            // leaves: the rows are bound to one admitted turn.
+            let turn_id = {
+                let state = {
+                    let connections = manager.connections.lock().await;
+                    connections.get("parent").unwrap().state.clone()
+                };
+                let mut state = state.write().await;
+                state.pending_turn_id.take().expect("the batch opened a turn")
+            };
+            turn_delivery_service::activate(&db.conn, &turn_id).await.unwrap();
+            // One settled parent turn settles all three rows in one pass.
+            turn_delivery_service::complete(&db.conn, &turn_id, "end_turn", "read them")
+                .await
+                .unwrap();
+            let saved: Vec<_> = session_message::Entity::find()
+                .filter(session_message::Column::RecipientTurnId.eq(&turn_id))
+                .all(&db.conn)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|row| (row.id, row.status))
+                .collect();
+            assert_eq!(saved.len(), 3);
+            assert!(saved.iter().all(|(_, status)| status == "completed"));
+            assert!(queue::queued(&db.conn).await.unwrap().is_empty());
+        }
+
+        #[tokio::test]
+        async fn a_plain_head_still_ships_alone_and_results_wait() {
+            let db = fresh_in_memory_db().await;
+            let folder = seed_folder(&db, "/tmp/batch-dispatch-mixed").await;
+            let parent = seed_conversation(&db, folder, AgentType::ClaudeCode).await;
+            let broker = broker();
+            enable(&broker).await;
+            let child = seed_conversation(&db, folder, AgentType::Codex).await;
+            let plain = {
+                let message_id = queue::enqueue(
+                    &db.conn,
+                    child,
+                    parent,
+                    "a question".into(),
+                    "queue".into(),
+                    false,
+                )
+                .await
+                .unwrap();
+                session_message::Entity::find()
+                    .filter(session_message::Column::MessageId.eq(message_id))
+                    .one(&db.conn)
+                    .await
+                    .unwrap()
+                    .unwrap()
+            };
+            let result = queued_result(&db.conn, parent, child, "finished").await;
+            let manager = Arc::new(ConnectionManager::new());
+            let mut rx = manager
+                .insert_test_connection_live("parent", AgentType::ClaudeCode, None, EventEmitter::Noop)
+                .await;
+            {
+                let connections = manager.connections.lock().await;
+                connections.get("parent").unwrap().state.write().await.conversation_id = Some(parent);
+            }
+            dispatch(
+                &db.conn,
+                &manager,
+                &broker,
+                vec![plain.clone(), result.clone()],
+                None,
+                Some((std::path::Path::new("/tmp"), &EventEmitter::Noop)),
+            )
+            .await
+            .unwrap();
+            let command = rx.recv().await.expect("one prompt command");
+            let crate::acp::connection::ConnectionCommand::Prompt { blocks, .. } = &command else {
+                panic!("expected a prompt");
+            };
+            let crate::acp::types::PromptInputBlock::Text { text } = &blocks[0] else {
+                panic!("expected text");
+            };
+            assert!(text.starts_with(&format!(
+                "[Codeg message from conversation {child}; message {}",
+                plain.message_id
+            )));
+            assert!(!text.contains("delegation results"));
+            // The result row keeps waiting at the head of the next tick.
+            let left = queue::queued(&db.conn).await.unwrap();
+            assert_eq!(left.len(), 1);
+            assert_eq!(left[0].id, result.id);
         }
     }
 }

@@ -122,8 +122,22 @@ pub async fn queued(db: &DatabaseConnection) -> Result<Vec<session_message::Mode
 }
 
 /// Compare-and-set prevents competing dispatchers from accepting the same row.
+/// Rows a delegation result wrote. `deliver_in_tx` stamps them so batched
+/// dispatch can tell a delegation result from a directed reply (also
+/// result-bearing) and from user messages without a schema change.
+pub const DELEGATION_RESULT_MODE: &str = "delegation_result";
+
 pub async fn claim(db: &DatabaseConnection, row: &session_message::Model) -> Result<bool, DbErr> {
-    let result = transition_update(row.id, "queued", "in_flight", None)
+    claim_in_tx(db, row, "in_flight").await
+}
+
+/// CAS a queued row (matched by id and `updated_at`) to `to` on any connection.
+pub(crate) async fn claim_in_tx<C: ConnectionTrait>(
+    db: &C,
+    row: &session_message::Model,
+    to: &str,
+) -> Result<bool, DbErr> {
+    let result = transition_update(row.id, "queued", to, None)
         .filter(session_message::Column::UpdatedAt.eq(row.updated_at))
         .exec(db)
         .await?;

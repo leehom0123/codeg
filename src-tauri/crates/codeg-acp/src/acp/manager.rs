@@ -2080,8 +2080,53 @@ impl ConnectionManager {
             None,
             source,
             None,
+            None,
         )
         .await
+    }
+
+    /// Deliver already-queued session-message rows as one prompt (batched
+    /// delegation results): the rows bind to the turn and the turn opens in a
+    /// single transaction before the prompt reaches the connection loop, and a
+    /// rejection before enqueue releases the whole batch back to `queued`.
+    pub async fn send_queued_session_messages(
+        &self,
+        db: &AppDatabase,
+        conn_id: &str,
+        blocks: Vec<PromptInputBlock>,
+        folder_id: Option<i32>,
+        conversation_id: Option<i32>,
+        client_message_id: Option<String>,
+        rows: &[crate::db::entities::session_message::Model],
+    ) -> Result<(), AcpError> {
+        let outcome = self
+            .send_prompt_linked_full(
+                db,
+                conn_id,
+                blocks,
+                folder_id,
+                conversation_id,
+                None,
+                client_message_id,
+                Vec::new(),
+                None,
+                None,
+                None,
+                PromptSource::delegation(),
+                None,
+                Some(rows),
+            )
+            .await?;
+        match outcome {
+            PromptSendOutcome::Admitted { .. } => Ok(()),
+            // Extensions on and the gate found a turn: the batch already came
+            // back to `queued` in the rejection path; report the busy outcome
+            // so `dispatch` defers like the single-row path does.
+            PromptSendOutcome::Rerouted(_) => Err(AcpError::TurnInProgress),
+            PromptSendOutcome::Denied(_) => Err(AcpError::protocol(
+                "batched delivery was refused".to_string(),
+            )),
+        }
     }
 
     /// Send what a one-shot prompt handle stands for (plan §7.3): a prompt or
@@ -2143,6 +2188,7 @@ impl ConnectionManager {
                 admission: admitted,
                 reservation: Some(reservation),
             }),
+            None,
         )
         .await
     }
@@ -2172,6 +2218,7 @@ impl ConnectionManager {
             None,
             None,
             PromptSource::assistant(),
+            None,
             None,
         )
         .await
@@ -2210,6 +2257,7 @@ impl ConnectionManager {
             None,
             source,
             None,
+            None,
         )
         .await
     }
@@ -2246,6 +2294,7 @@ impl ConnectionManager {
             None,
             source,
             None,
+            None,
         )
         .await
     }
@@ -2278,6 +2327,7 @@ impl ConnectionManager {
             None,
             PromptSource::assistant(),
             None,
+            None,
         )
         .await
     }
@@ -2305,6 +2355,10 @@ impl ConnectionManager {
         // the handle's reservation: consumed once the prompt is enqueued,
         // refused or kept under a fresh handle; put back otherwise.
         prepared: Option<prompt_admission::PreparedSend>,
+        // Session-message rows this prompt delivers as one batch (see
+        // `send_queued_session_messages`): opened together against the turn,
+        // released together when the prompt never reaches the connection loop.
+        batched_rows: Option<&[crate::db::entities::session_message::Model]>,
     ) -> Result<PromptSendOutcome, AcpError> {
         // Reject an empty prompt up front, BEFORE any side effects: linking /
         // creating the conversation row, flipping it to InProgress, or emitting
@@ -3029,7 +3083,7 @@ impl ConnectionManager {
         // the same status value, so re-writing `InProgress` is a benign no-op
         // on the row (touches `updated_at` only).
         let conversation_id_for_status = state_arc.read().await.conversation_id;
-        if let Some(cid) = conversation_id_for_status {
+        if let Some(cid) = conversation_id_for_status.filter(|_| batched_rows.is_none()) {
             conversation_service::update_status(&db.conn, cid, ConversationStatus::InProgress)
                 .await
                 .map_err(|e| AcpError::protocol(e.to_string()))?;
@@ -3145,18 +3199,39 @@ impl ConnectionManager {
                 .as_ref()
                 .and_then(|(id, _)| id.strip_prefix(super::session_messages::PROMPT_ID_PREFIX));
             let policy = state_arc.read().await.pending_delivery.clone();
-            let turn_id = crate::db::service::turn_delivery_service::admit(
-                &db.conn,
-                cid,
-                input_id,
-                policy.as_ref(),
-            )
-            .await
-            .map_err(|error| AcpError::protocol(error.to_string()))?;
+            let turn_id = match batched_rows {
+                None => Some(
+                    crate::db::service::turn_delivery_service::admit(
+                        &db.conn,
+                        cid,
+                        input_id,
+                        policy.as_ref(),
+                    )
+                    .await
+                    .map_err(|error| AcpError::protocol(error.to_string()))?,
+                ),
+                // The batch binds its rows and opens its turn in one write
+                // transaction; a torn snapshot (a row already taken) means no
+                // turn and no prompt, and the rows stay queued for the next tick.
+                Some(rows) => crate::db::service::turn_delivery_service::admit_queued(
+                    &db.conn,
+                    cid,
+                    rows,
+                )
+                .await
+                .map_err(|error| AcpError::protocol(error.to_string()))?,
+            };
+            let Some(turn_id) = turn_id else {
+                return Err(AcpError::protocol(
+                    "batched delivery snapshot is no longer queued".to_string(),
+                ));
+            };
             let mut state = state_arc.write().await;
             state.pending_turn_id = Some(turn_id);
             state.turn_database = Some(db.conn.clone());
-            state.pending_delivery = None;
+            if batched_rows.is_none() {
+                state.pending_delivery = None;
+            }
         }
         // Final question validation shares the normal send-failure path: a
         // rejected/expired reservation must also settle the status written above.
@@ -3353,18 +3428,34 @@ impl ConnectionManager {
                 }
                 let rejected_turn = state_arc.write().await.pending_turn_id.take();
                 if let Some(turn_id) = rejected_turn {
-                    if let Err(error) = crate::db::service::turn_delivery_service::complete(
-                        &db.conn,
-                        &turn_id,
-                        "send_failed",
-                        "",
-                    )
-                    .await
-                    {
+                    let settled = if batched_rows.is_some() {
+                        // The batch never reached the loop: rows go back to
+                        // `queued` and the empty turn retires, so the next tick
+                        // can pick them again instead of settling them failed.
+                        crate::db::service::turn_delivery_service::release_admitted_delivery(
+                            &db.conn,
+                            &turn_id,
+                            "delivery_not_enqueued",
+                        )
+                        .await
+                        .map_err(|error| error.to_string())
+                        .err()
+                    } else {
+                        crate::db::service::turn_delivery_service::complete(
+                            &db.conn,
+                            &turn_id,
+                            "send_failed",
+                            "",
+                        )
+                        .await
+                        .map_err(|error| error.to_string())
+                        .err()
+                    };
+                    if let Some(error) = settled {
                         tracing::error!(target: "codeg_lib::acp::manager", %error, "could not persist rejected turn");
                     }
                 }
-                if let Some(cid) = conversation_id_for_status {
+                if let Some(cid) = conversation_id_for_status.filter(|_| batched_rows.is_none()) {
                     match conversation_service::update_status(
                         &db.conn,
                         cid,
@@ -3410,8 +3501,9 @@ impl ConnectionManager {
                 // Admitted, then the send gate found a turn running: kept
                 // under a handle for the composer's queue. Nothing admitted
                 // (extensions off) or an extension's own send: the rejection
-                // it always was.
-                if busy && hold_token.is_none() {
+                // it always was. A message batch needs no handle: its rows
+                // returned to `queued` above and the next tick re-picks them.
+                if busy && hold_token.is_none() && batched_rows.is_none() {
                     if let Some(reroute) = prompt_admission::reroute_prompt(
                         admission.take(),
                         conn_id,
@@ -3717,6 +3809,7 @@ impl ConnectionManager {
             None,
             Some(rewind),
             PromptSource::user(),
+            None,
             None,
         )
         .await
@@ -7591,6 +7684,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
                 None,
                 source,
                 prepared,
+                None,
             )
             .await
             .and_then(PromptSendOutcome::into_result)

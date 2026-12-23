@@ -2398,8 +2398,7 @@
       "sectionAssistants": "Assistentes",
       "timeGroupPrioritiesTooltip": "Inclui sessões atualmente em execução",
       "recentGroupingModeTime": "Mudar para agrupamento por data",
-      "recentGroupingModeFlat": "Mudar para lista simples",
-      "sectionBtw": "Perguntas paralelas"
+      "recentGroupingModeFlat": "Mudar para lista simples"
     },
     "conversation": {
       "reloadFailed": "Falha ao recarregar conversa: {message}",

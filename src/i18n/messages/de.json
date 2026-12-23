@@ -2398,8 +2398,7 @@
       "sectionAssistants": "Assistenten",
       "timeGroupPrioritiesTooltip": "Enthält aktuell laufende Sitzungen",
       "recentGroupingModeTime": "Zu Zeitgruppierung wechseln",
-      "recentGroupingModeFlat": "Zu flacher Liste wechseln",
-      "sectionBtw": "Nebenfragen"
+      "recentGroupingModeFlat": "Zu flacher Liste wechseln"
     },
     "conversation": {
       "reloadFailed": "Konversation konnte nicht neu geladen werden: {message}",

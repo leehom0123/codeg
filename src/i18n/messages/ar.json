@@ -2398,8 +2398,7 @@
       "sectionAssistants": "المساعدون",
       "timeGroupPrioritiesTooltip": "يتضمن الجلسات قيد التشغيل حاليًا",
       "recentGroupingModeTime": "التبديل إلى التجميع حسب الوقت",
-      "recentGroupingModeFlat": "التبديل إلى قائمة بسيطة",
-      "sectionBtw": "أسئلة جانبية"
+      "recentGroupingModeFlat": "التبديل إلى قائمة بسيطة"
     },
     "conversation": {
       "reloadFailed": "فشل إعادة تحميل المحادثة: {message}",

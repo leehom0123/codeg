@@ -453,13 +453,11 @@ export const useAppWorkspaceStore = create<AppWorkspaceStoreState>()(
     },
 
     // Insert-or-replace a conversation by id (create + field updates). Root-only:
-    // children (parent_id set) — delegation sub-sessions and ask conversations
-    // — are not root rows; `useSubsessionSync` nests them under their parent.
+    // `useSubsessionSync` nests rows with parent_id set under their parent.
     // New rows prepend (most-recent-first); existing rows replace in place to
     // keep their position.
     applyConversationUpsert: (summary) => {
-      // Side questions appear in their own section despite having a parent.
-      if (summary.parent_id != null && summary.kind !== "btw") return
+      if (summary.parent_id != null) return
       // The personal agent's own sessions live on its page, never in the
       // sidebar (the backend's list leaves them out too).
       if (summary.kind === "personal") return

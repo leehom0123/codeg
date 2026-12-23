@@ -39,7 +39,7 @@ pub struct BtwCreateResult {
 /// Create the side question: copy-fork on the parent's connection, row, child
 /// connection, first prompt with the btw boundary frame. Every step before
 /// the row exists leaves nothing behind; a failing step after the row exists
-/// unwinds the row and the child connection, because a btw section entry that
+/// unwinds the row and the child connection, because a side conversation that
 /// never answered reads as a bug, not as a cancelled question.
 ///
 /// The `emitter`/`data_dir` split mirrors how the callers resolve them per
@@ -130,7 +130,7 @@ pub async fn btw_create_core(
     {
         Ok(env) => env,
         Err(e) => {
-            roll_back_btw_row(db, manager, emitter, row.id).await;
+            roll_back_btw_row(db, manager, emitter, row.id, parent.id).await;
             return Err(AppCommandError::task_execution_failed(format!(
                 "btw child env failed: {e}"
             )));
@@ -154,7 +154,7 @@ pub async fn btw_create_core(
     let spawn = match spawn {
         Ok(spawn) => spawn,
         Err(e) => {
-            roll_back_btw_row(db, manager, emitter, row.id).await;
+            roll_back_btw_row(db, manager, emitter, row.id, parent.id).await;
             return Err(e);
         }
     };
@@ -173,11 +173,12 @@ pub async fn btw_create_core(
         )
         .await
     {
-        roll_back_btw_row(db, manager, emitter, row.id).await;
+        roll_back_btw_row(db, manager, emitter, row.id, parent.id).await;
         return Err(map_btw_send_error(e));
     }
 
     emit_conversation_upsert(emitter, &db.conn, row.id).await;
+    emit_conversation_upsert(emitter, &db.conn, parent.id).await;
     Ok(BtwCreateResult {
         conversation_id: row.id,
         connection_id: spawn,
@@ -211,6 +212,9 @@ pub async fn btw_promote_core(
         .await
         .map_err(AppCommandError::db)?;
     emit_conversation_upsert(emitter, &db.conn, summary.id).await;
+    if let Some(parent_id) = summary.parent_id {
+        emit_conversation_upsert(emitter, &db.conn, parent_id).await;
+    }
     Ok(())
 }
 
@@ -228,6 +232,7 @@ async fn roll_back_btw_row(
     manager: &ConnectionManager,
     emitter: &EventEmitter,
     conversation_id: i32,
+    parent_id: i32,
 ) {
     // The child may already own an agent-side turn the prompt failed on mid-
     // send; disconnect ends it, the soft delete hides the row, and the deleted
@@ -239,9 +244,10 @@ async fn roll_back_btw_row(
         return;
     }
     emit_conversation_deleted(emitter, conversation_id);
+    emit_conversation_upsert(emitter, &db.conn, parent_id).await;
 }
 
-/// The section row's name — the question itself, OpenChamber-style. The title
+/// The side conversation's title — the question itself. The title
 /// lock keeps the auto-title backfill (which only reads unlocked rows and the
 /// session file, where no `btw:` string exists) off it.
 fn btw_title(question: &str) -> String {

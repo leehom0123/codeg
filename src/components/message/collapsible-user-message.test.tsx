@@ -136,6 +136,26 @@ describe("splitSessionMessageSource", () => {
       parts: [{ type: "text", text: "answer" }],
     })
   })
+
+  it("labels every sender of a merged batch and keeps bodies in order", () => {
+    const first = "9bb21579-3854-42d6-8f1e-40410a141227"
+    const second = "f31ac2d5-27f4-4b39-9a01-2c8d5e7f4a10"
+    const bodyA = "answer one"
+    const bodyB = "answer two"
+    const item = (conversation: number, id: string, body: string) =>
+      `[Codeg message from conversation ${conversation}; message ${id}; bytes ${body.length}]\n\n${body}`
+    const text =
+      `[Codeg delegation results; count 2; messages ${first}, ${second}]\n\n` +
+      [item(10, first, bodyA), item(11, second, bodyB)].join("\n\n---\n\n")
+    expect(splitSessionMessageSource([{ type: "text", text }])).toEqual({
+      source: null,
+      batch: ["10", "11"],
+      parts: [
+        { type: "text", text: bodyA },
+        { type: "text", text: bodyB },
+      ],
+    })
+  })
 })
 
 describe("CollapsibleUserMessage", () => {

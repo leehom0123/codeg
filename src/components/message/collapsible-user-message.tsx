@@ -12,6 +12,7 @@ import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import { useTabActions } from "@/stores/tab-store"
 import { formatConversationTitle } from "@/lib/conversation-title"
 import {
+  parseSessionMessageBatch,
   parseSessionMessageText,
   type SessionMessageAnchor,
 } from "@/lib/session-message-text"
@@ -81,11 +82,29 @@ function SessionMessageSource({
 export function splitSessionMessageSource(parts: AdaptedContentPart[]): {
   source: string | null
   anchor?: SessionMessageAnchor
+  batch?: string[]
   parts: AdaptedContentPart[]
 } {
   const index = parts.findIndex((part) => part.type === "text")
   const part = parts[index]
   if (!part || part.type !== "text") return { source: null, parts }
+
+  const batch = parseSessionMessageBatch(part.text)
+  if (batch && batch.items.length > 0) {
+    // One bubble: every sender labeled in the header, the bodies rendered in
+    // order where the envelope stood.
+    const cleaned = parts.slice()
+    cleaned.splice(
+      index,
+      1,
+      ...batch.items.map((item) => ({ ...part, text: item.text }))
+    )
+    return {
+      source: null,
+      batch: batch.items.map((item) => item.source),
+      parts: cleaned,
+    }
+  }
 
   const message = parseSessionMessageText(part.text)
   if (!message) return { source: null, parts }
@@ -113,7 +132,8 @@ export const CollapsibleUserMessage = memo(function CollapsibleUserMessage({
   const locale = useLocale()
   const t = useTranslations("Folder.chat.messageList")
   const message = useMemo(() => splitSessionMessageSource(parts), [parts])
-  const receivedAt = message.source && timestamp ? Date.parse(timestamp) : NaN
+  const receivedAt =
+    (message.source || message.batch) && timestamp ? Date.parse(timestamp) : NaN
   const { contentRef, contentId, isOverflowing, expanded, toggle } =
     useCollapsibleOverflow<HTMLDivElement>(message.parts)
 
@@ -121,9 +141,18 @@ export const CollapsibleUserMessage = memo(function CollapsibleUserMessage({
 
   return (
     <>
-      {message.source && (
-        <div className="flex min-w-0 items-baseline gap-x-2">
-          <SessionMessageSource id={message.source} anchor={message.anchor} />
+      {(message.source || message.batch) && (
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          {message.batch ? (
+            message.batch.map((source, index) => (
+              <SessionMessageSource key={index} id={source} />
+            ))
+          ) : (
+            <SessionMessageSource
+              id={message.source!}
+              anchor={message.anchor}
+            />
+          )}
           {Number.isFinite(receivedAt) && (
             <time
               dateTime={timestamp}

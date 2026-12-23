@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  batchMessageIds,
+  parseSessionMessageBatch,
+} from "./session-message-text"
+
+const bytes = (text: string) => new TextEncoder().encode(text).length
+
+const ID_A = "9bb21579-3854-42d6-8f1e-40410a141227"
+const ID_B = "f31ac2d5-27f4-4b39-9a01-2c8d5e7f4a10"
+
+function envelope(ids: string[], items: string[]) {
+  return (
+    `[Codeg delegation results; count ${ids.length}; messages ${ids.join(", ")}]\n\n` +
+    items.join("\n\n---\n\n")
+  )
+}
+
+function item(conversation: number, id: string, body: string) {
+  return `[Codeg message from conversation ${conversation}; message ${id}; bytes ${bytes(body)}]\n\n${body}`
+}
+
+describe("parseSessionMessageBatch", () => {
+  it("splits a two-result batch by the byte counts", () => {
+    const text = envelope(
+      [ID_A, ID_B],
+      [
+        item(10, ID_A, "answer one"),
+        item(
+          11,
+          ID_B,
+          "[Result from conversation 11; turn 432cc712-0e53-4257-9536-1fe5fee8943d; stop_reason end_turn]\n\nanswer two"
+        ),
+      ]
+    )
+    expect(parseSessionMessageBatch(text)).toEqual({
+      items: [
+        { source: "10", text: "answer one" },
+        { source: "11", text: "answer two" },
+      ],
+    })
+    expect(batchMessageIds(text)).toEqual([ID_A, ID_B])
+  })
+
+  it("keeps a separator inside a child's body intact", () => {
+    const tricky = "line one\n\n---\n\nline two"
+    const text = envelope(
+      [ID_A, ID_B],
+      [item(10, ID_A, tricky), item(11, ID_B, "plain")]
+    )
+    expect(parseSessionMessageBatch(text)).toEqual({
+      items: [
+        { source: "10", text: tricky },
+        { source: "11", text: "plain" },
+      ],
+    })
+  })
+
+  it("handles multibody text and multibyte characters", () => {
+    const tricky = "中文正文 🎉 with emoji"
+    const text = envelope(
+      [ID_A, ID_B],
+      [item(10, ID_A, tricky), item(11, ID_B, "b")]
+    )
+    expect(parseSessionMessageBatch(text)?.items[0]?.text).toBe(tricky)
+  })
+
+  it("rejects a malformed batch so the text renders plain", () => {
+    const single = item(10, ID_A, "x")
+    // Count disagrees with the id list.
+    expect(
+      parseSessionMessageBatch(envelope([ID_A, ID_B], [single]))
+    ).toBeNull()
+    // Ids out of order versus the envelope.
+    const swapped = envelope(
+      [ID_A, ID_B],
+      [item(10, ID_B, "x"), item(11, ID_A, "y")]
+    )
+    expect(parseSessionMessageBatch(swapped)).toBeNull()
+    // A byte count that cuts mid-body.
+    const lying =
+      `[Codeg delegation results; count 2; messages ${ID_A}, ${ID_B}]\n\n` +
+      `[Codeg message from conversation 10; message ${ID_A}; bytes 999]\n\nshort\n\n---\n\n` +
+      item(11, ID_B, "y")
+    expect(parseSessionMessageBatch(lying)).toBeNull()
+    // A single message is not a batch.
+    expect(parseSessionMessageBatch(single)).toBeNull()
+    expect(batchMessageIds(single)).toEqual([])
+  })
+})

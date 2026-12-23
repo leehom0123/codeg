@@ -2,6 +2,7 @@ import { create } from "zustand"
 import type { AdaptedContentPart } from "@/lib/adapters/ai-elements-adapter"
 import { mcpResultPayload } from "@/lib/activity/mcp"
 import {
+  batchMessageIds,
   sessionMessageHeader,
   type SessionMessageAnchor,
 } from "@/lib/session-message-text"
@@ -29,7 +30,8 @@ export function findSessionMessageSource(
         group.parts.some(
           (part) =>
             part.type === "text" &&
-            sessionMessageHeader.exec(part.text)?.[2] === anchor.messageId
+            (sessionMessageHeader.exec(part.text)?.[2] === anchor.messageId ||
+              batchMessageIds(part.text).includes(anchor.messageId))
         )
       return false
     }

@@ -4053,7 +4053,16 @@
         "showMore": "Show more",
         "showLess": "Show less",
         "resizeWidth": "Drag to resize the chat width · double-click to reset",
-        "sessionMessageSource": "From conversation: {session}"
+        "sessionMessageSource": "From conversation: {session}",
+        "sessionDelegationResult": "Delegation result",
+        "sessionDirectedReply": "Direct reply",
+        "sessionResultCount": "{count, plural, one {Received # delegation result} other {Received # delegation results}}",
+        "sessionReplyCount": "{count, plural, one {Received # direct reply} other {Received # direct replies}}",
+        "sessionExpandAll": "Expand all",
+        "sessionCollapseAll": "Collapse all",
+        "sessionResultCompleted": "Completed",
+        "sessionResultInterrupted": "Interrupted",
+        "sessionResultFailed": "Failed"
       },
       "liveTurnStats": {
         "elapsedHours": "{value}h",

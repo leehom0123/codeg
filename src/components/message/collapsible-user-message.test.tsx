@@ -3,10 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { NextIntlClientProvider } from "next-intl"
 import { afterEach, describe, expect, it } from "vitest"
 
-import {
-  CollapsibleUserMessage,
-  splitSessionMessageSource,
-} from "./collapsible-user-message"
+import { CollapsibleUserMessage } from "./collapsible-user-message"
 import enMessages from "@/i18n/messages/en.json"
 import { mockClampLayout } from "@/test-layout"
 import type { AdaptedContentPart } from "@/lib/adapters/ai-elements-adapter"
@@ -14,6 +11,10 @@ import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import { resetFolderTabsStore } from "@/stores/folder-tabs-store"
 import { resetTabStore, useTabStore } from "@/stores/tab-store"
 import { findSessionMessageSource } from "./session-message-anchor"
+import {
+  mergeAdjacentSessionResults,
+  type ThreadRenderItem,
+} from "./message-list-view"
 
 function renderWithIntl(ui: ReactElement) {
   return render(
@@ -25,116 +26,125 @@ function renderWithIntl(ui: ReactElement) {
 
 const TEXT_PART: AdaptedContentPart[] = [{ type: "text", text: "hello world" }]
 
-describe("splitSessionMessageSource", () => {
-  it("locates a send by its MCP result and a reply by its originating turn", () => {
-    const messageId = "9bb21579-3854-42d6-8f1e-40410a141227"
-    const incoming = `[Codeg message from conversation 42; message ${messageId}]\n\nhello`
-    const groups = [
-      {
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-call",
-            toolCallId: "tool-1",
-            toolName: "mcp__codeg-mcp__send_to_session",
-            input: null,
-            state: "output-available",
-            output: JSON.stringify({
-              structuredContent: { message_id: messageId },
-            }),
-          },
+describe("inter-session messages", () => {
+  const first = "9bb21579-3854-42d6-8f1e-40410a141227"
+  const second = "f31ac2d5-27f4-4b39-9a01-2c8d5e7f4a10"
+  const turn = "432cc712-0e53-4257-9536-1fe5fee8943d"
+
+  it("merges only adjacent results from the same source within one minute", () => {
+    const result = (
+      id: string,
+      source: number,
+      seconds: number
+    ): ThreadRenderItem => {
+      const timestamp = new Date(seconds * 1000).toISOString()
+      const text = `[Result from conversation ${source}; turn ${turn}; stop_reason end_turn]\n\n${id}`
+      return {
+        kind: "turn",
+        key: id,
+        group: {
+          id,
+          role: "user",
+          parts: [{ type: "text", text }],
+          resources: [],
+          images: [],
+        },
+        phase: "persisted",
+        isResponseComplete: true,
+        showStats: false,
+        isRoleTransition: false,
+        previousUserIndex: null,
+        previousUserGroup: null,
+        isLastAssistantRun: false,
+        isThreadTail: false,
+        sourceTurns: [
+          { id, role: "user", timestamp, blocks: [{ type: "text", text }] },
         ],
-      },
-      { role: "user", parts: [{ type: "text", text: incoming }] },
-      { role: "assistant", parts: [{ type: "text", text: "reply" }] },
-    ] satisfies Parameters<typeof findSessionMessageSource>[0]
-    expect(findSessionMessageSource(groups, { kind: "send", messageId })).toBe(
-      0
-    )
-    expect(findSessionMessageSource(groups, { kind: "reply", messageId })).toBe(
-      2
-    )
-    const reply = `[Automatic reply from session 42; replying to ${messageId}]\n\nreply`
-    expect(
-      splitSessionMessageSource([
-        { type: "text", text: incoming.replace("hello", reply) },
-      ]).anchor
-    ).toEqual({ kind: "reply", messageId })
-  })
-
-  it("keeps the source message ID for navigation and strips it from the bubble", () => {
-    const id = "9bb21579-3854-42d6-8f1e-40410a141227"
-    expect(
-      splitSessionMessageSource([
-        {
-          type: "text",
-          text: `[Codeg message from conversation 42; message ${id}]\n\nhello`,
-        },
-      ])
-    ).toEqual({
-      source: "42",
-      anchor: { kind: "send", messageId: id },
-      parts: [{ type: "text", text: "hello" }],
+      }
+    }
+    const items = mergeAdjacentSessionResults([
+      result("one", 42, 0),
+      result("two", 42, 60),
+      result("three", 42, 61),
+      result("four", 43, 62),
+      result("five", 42, 63),
+    ])
+    expect(items.map((item) => item.key)).toEqual([
+      "one",
+      "three",
+      "four",
+      "five",
+    ])
+    expect(items[0]).toMatchObject({
+      sourceTurns: [{ id: "one" }, { id: "two" }],
     })
   })
 
-  it("extracts different senders and preserves the remaining parts", () => {
-    for (const id of ["12", "345"]) {
-      const parts: AdaptedContentPart[] = [
-        {
-          type: "text",
-          text: `[Codeg message from conversation ${id}]\n\nhello`,
-        },
-        { type: "text", text: "more" },
-      ]
-      expect(splitSessionMessageSource(parts)).toEqual({
-        source: id,
-        parts: [{ type: "text", text: "hello" }, parts[1]],
-      })
+  it("shows a directed reply's kind and status, with details behind Show more", () => {
+    renderWithIntl(
+      <CollapsibleUserMessage
+        parts={[
+          {
+            type: "text",
+            text: `[Codeg message from conversation 42; message ${first}]\n\n[Automatic reply from session 42; replying to ${second}]\n\n[Result from conversation 42; turn ${turn}; stop_reason rejected]\n\nanswer`,
+          },
+        ]}
+      />
+    )
+    expect(screen.getByText("Direct reply")).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "Failed" })).toHaveTextContent("✕")
+    expect(screen.queryByText(new RegExp(first))).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }))
+    expect(
+      screen.getByText(new RegExp(`msg ${first} .* turn ${turn} .* rejected`))
+    ).toBeInTheDocument()
+  })
+
+  it("groups repeated senders and expands batch items independently", () => {
+    const item = (id: string, reason: string, content: string) => {
+      const body = `[Result from conversation 42; turn ${turn}; stop_reason ${reason}]\n\n${content}`
+      return `[Codeg message from conversation 42; message ${id}; bytes ${new TextEncoder().encode(body).length}]\n\n${body}`
     }
-  })
-
-  it("removes the automatic reply marker, including the old standalone form", () => {
-    for (const text of [
-      "[Codeg message from conversation 42]\n\n[Automatic reply from session 42]\n\nanswer",
-      "[Automatic reply from session 42]\n\nanswer",
-    ]) {
-      expect(splitSessionMessageSource([{ type: "text", text }])).toEqual({
-        source: "42",
-        parts: [{ type: "text", text: "answer" }],
-      })
-    }
-  })
-
-  it("leaves ordinary messages unchanged", () => {
-    expect(splitSessionMessageSource(TEXT_PART)).toEqual({
-      source: null,
-      parts: TEXT_PART,
-    })
-  })
-
-  it("hides internal turn details in older delivered results", () => {
-    const result =
-      "[Result from conversation 60; turn 432cc712-0e53-4257-9536-1fe5fee8943d; stop_reason end_turn]\n\nanswer"
-    for (const text of [
-      result,
-      "[Codeg message from conversation 60]\n\n" + result,
-    ]) {
-      expect(splitSessionMessageSource([{ type: "text", text }])).toEqual({
-        source: "60",
-        parts: [{ type: "text", text: "answer" }],
-      })
-    }
-  })
-
-  it("keeps the sender label and removes routing details from a delivered reply", () => {
     const text =
-      '[Codeg message from conversation 21 ("Sender") to you, conversation 22 ("Receiver")]\n\n' +
-      "[Automatic reply from session 21]\n\nanswer"
-    expect(splitSessionMessageSource([{ type: "text", text }])).toEqual({
-      source: "21",
-      parts: [{ type: "text", text: "answer" }],
-    })
+      `[Codeg delegation results; count 2; messages ${first}, ${second}]\n\n` +
+      [
+        item(first, "end_turn", "文字"),
+        item(second, "cancelled", "other"),
+      ].join("\n\n---\n\n")
+    renderWithIntl(
+      <CollapsibleUserMessage
+        timestamp="2026-01-01T12:34:56Z"
+        parts={[{ type: "text", text }]}
+      />
+    )
+    expect(
+      screen.getByText("Received 2 delegation results")
+    ).toBeInTheDocument()
+    expect(screen.getByText("Delegation result ×2")).toBeInTheDocument()
+    expect(screen.getByText("文字")).toHaveClass("line-clamp-2")
+    expect(screen.getByRole("img", { name: "Interrupted" })).toHaveTextContent(
+      "⚠"
+    )
+    expect(screen.queryByText(new RegExp(first))).not.toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole("button", { name: "Show more" })[0]!)
+    expect(screen.getByText(new RegExp(first))).toBeInTheDocument()
+    expect(screen.queryByText(new RegExp(second))).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }))
+    expect(screen.getByText(new RegExp(second))).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }))
+    expect(screen.queryByText(new RegExp(first))).not.toBeInTheDocument()
+    expect(
+      findSessionMessageSource(
+        [
+          { role: "user", parts: [{ type: "text", text }] },
+          { role: "assistant", parts: [] },
+        ],
+        {
+          kind: "reply",
+          messageId: second,
+        }
+      )
+    ).toBe(1)
   })
 })
 

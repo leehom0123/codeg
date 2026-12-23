@@ -1202,6 +1202,9 @@ pub enum SteerOutcome {
 pub enum ConnectionCommand {
     Prompt {
         blocks: Vec<PromptInputBlock>,
+        /// The durable turn belongs to this command, independent of any
+        /// pending identity staged by another prompt.
+        queued_delivery: Option<super::session_messages::QueuedDelivery>,
         /// Pre-projected cross-client user-message broadcast (`message_id` +
         /// user blocks), computed by the manager under the prompt lock. The
         /// loop emits it as `AcpEvent::UserMessage` right before issuing the
@@ -18978,6 +18981,7 @@ async fn run_conversation_loop(
         match cmd {
             Some(ConnectionCommand::Prompt {
                 blocks,
+                queued_delivery,
                 user_message,
                 internal_suffix,
                 reply_token,
@@ -18985,6 +18989,15 @@ async fn run_conversation_loop(
                 extension_frames,
                 origin,
             }) => {
+                if let Some(delivery) = &queued_delivery {
+                    let mut session = state.write().await;
+                    if session.admission_cancels != delivery.admission_cancels {
+                        session.turn_in_flight = false;
+                        drop(session);
+                        delivery.release("delivery_stopped_before_activation").await;
+                        continue;
+                    }
+                }
                 // Fingerprint the outgoing prompt for the background watcher's
                 // foreground/out-of-turn classifier BEFORE the blocks are
                 // consumed: the transcript record this prompt becomes must
@@ -19130,7 +19143,57 @@ async fn run_conversation_loop(
                     cancel_agent_initiated_turn_asks(delegation_injection, conn_id).await;
                 }
 
-                {
+                if let Some(delivery) = queued_delivery {
+                    let mut attempts = 0u64;
+                    let activated = loop {
+                        let mut session = state.write().await;
+                        if session.admission_cancels != delivery.admission_cancels {
+                            session.turn_in_flight = false;
+                            break false;
+                        }
+                        match crate::db::service::turn_delivery_service::activate_queued(
+                            &delivery.db,
+                            &delivery.turn_id,
+                            delivery.conversation_id,
+                        )
+                        .await
+                        {
+                            Ok(()) => {
+                                session.turn_database = Some(delivery.db.clone());
+                                session.active_turn_id = Some(delivery.turn_id.clone());
+                                break true;
+                            }
+                            Err(error) => {
+                                drop(session);
+                                attempts += 1;
+                                if attempts == 1 || attempts.is_multiple_of(30) {
+                                    tracing::error!(target: "codeg_lib::acp::connection", %error, "queued prompt activation blocked on persistence");
+                                }
+                                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                            }
+                        }
+                    };
+                    if !activated {
+                        if turn_timing_prep.is_some() {
+                            cursor_turn_ord -= 1;
+                        }
+                        crate::acp::ext_launch::restore_pending_instructions(
+                            state, pending_instructions,
+                        )
+                        .await;
+                        delivery.release("delivery_stopped_before_activation").await;
+                        continue;
+                    }
+                    emit_with_state(
+                        state,
+                        emitter,
+                        AcpEvent::ConversationStatusChanged {
+                            conversation_id: delivery.conversation_id,
+                            status: crate::db::entities::conversation::ConversationStatus::InProgress,
+                        },
+                    )
+                    .await;
+                } else {
                     let mut state = state.write().await;
                     if let Some(turn_id) = state.pending_turn_id.take() {
                         if let Some(db) = &state.turn_database {
@@ -46453,6 +46516,7 @@ mod tests {
                     receipt: None,
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the connection is running");
@@ -46474,6 +46538,7 @@ mod tests {
                     receipt: Some(receipt),
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the connection is running");
@@ -58613,6 +58678,7 @@ mod tests {
                     receipt: None,
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the loop is running");
@@ -60279,6 +60345,7 @@ mod tests {
                     receipt: None,
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the loop is running");
@@ -60542,6 +60609,7 @@ mod tests {
                     receipt: None,
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the loop is running");
@@ -60932,6 +61000,7 @@ mod tests {
                     receipt: None,
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the loop is running");
@@ -61740,6 +61809,7 @@ mod tests {
                     receipt: None,
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the loop is running");
@@ -62029,6 +62099,7 @@ mod tests {
                     receipt: None,
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the loop is running");
@@ -62787,6 +62858,7 @@ mod tests {
                         receipt: None,
                         extension_frames: Vec::new(),
                         origin: None,
+                        queued_delivery: None,
                     })
                     .await
                     .expect("the loop is running");
@@ -62913,6 +62985,7 @@ mod tests {
             receipt: None,
             extension_frames: Vec::new(),
             origin: None,
+            queued_delivery: None,
         }
     }
 

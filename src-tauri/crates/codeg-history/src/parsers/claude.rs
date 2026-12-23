@@ -222,6 +222,10 @@ pub fn capture_tag(re: &Regex, text: &str) -> Option<String> {
 /// Strip system-injected XML tags from text content.
 /// Returns None if the text becomes empty after stripping.
 fn strip_system_tags(text: &str) -> Option<String> {
+    // A delivery frame counts the original UTF-8 bytes, including whitespace.
+    if text.starts_with("[Codeg delegation results; count ") {
+        return Some(text.to_owned());
+    }
     let cleaned = system_tag_regex().replace_all(text, "");
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {

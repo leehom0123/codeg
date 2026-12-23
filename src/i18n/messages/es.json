@@ -2463,7 +2463,16 @@
       "sectionAssistants": "Asistentes",
       "timeGroupPrioritiesTooltip": "Incluye sesiones actualmente en ejecución",
       "recentGroupingModeTime": "Cambiar a agrupación por fecha",
-      "recentGroupingModeFlat": "Cambiar a lista plana"
+      "recentGroupingModeFlat": "Cambiar a lista plana",
+      "folderSortMenuLabel": "Orden de las carpetas",
+      "folderSortManual": "Predeterminado",
+      "folderSortLastSession": "Por hora de la última sesión",
+      "folderSortAsc": "Ascendente",
+      "folderSortDesc": "Descendente",
+      "remoteDisplayTitle": "Servidores remotos",
+      "remoteDisplayHidden": "Ocultos",
+      "remoteDisplayGrouped": "Agrupados",
+      "remoteDisplayFlat": "Directos"
     },
     "conversation": {
       "reloadFailed": "No se pudo recargar la conversación: {message}",

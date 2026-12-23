@@ -2463,7 +2463,16 @@
       "sectionAssistants": "助手",
       "timeGroupPrioritiesTooltip": "包含当前正在执行的任务",
       "recentGroupingModeTime": "切换为时间分组",
-      "recentGroupingModeFlat": "切换为平铺列表"
+      "recentGroupingModeFlat": "切换为平铺列表",
+      "folderSortMenuLabel": "文件夹排序",
+      "folderSortManual": "默认",
+      "folderSortLastSession": "按最后会话时间",
+      "folderSortAsc": "正序",
+      "folderSortDesc": "倒序",
+      "remoteDisplayTitle": "远程服务器",
+      "remoteDisplayHidden": "不显示",
+      "remoteDisplayGrouped": "分组显示",
+      "remoteDisplayFlat": "直接显示"
     },
     "conversation": {
       "reloadFailed": "会话重新加载失败：{message}",

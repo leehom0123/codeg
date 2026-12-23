@@ -1,5 +1,12 @@
 import { type ReactElement } from "react"
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react"
 import { NextIntlClientProvider } from "next-intl"
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest"
 
@@ -1280,5 +1287,24 @@ describe("SidebarConversationCard F2 rename", () => {
     expect(
       screen.queryByText(enMessages.Folder.conversationCard.renameConversation)
     ).toBeNull()
+
+
+describe("SidebarConversationCard F2 rename shortcut", () => {
+  afterEach(cleanup)
+
+  it("opens the rename dialog on F2 over the row", async () => {
+    renderWithIntl(<CardList conversations={[conv(1)]} now={NOW} />)
+    fireEvent.keyDown(screen.getByText("conv-1"), { key: "F2" })
+    expect(await screen.findByText("Rename conversation")).toBeInTheDocument()
+  })
+
+  it("commits the rename with Enter in the dialog", async () => {
+    onRename.mockClear()
+    renderWithIntl(<CardList conversations={[conv(1)]} now={NOW} />)
+    fireEvent.keyDown(screen.getByText("conv-1"), { key: "F2" })
+    const input = screen.getByRole("textbox")
+    fireEvent.change(input, { target: { value: "new name" } })
+    fireEvent.keyDown(input, { key: "Enter" })
+    await waitFor(() => expect(onRename).toHaveBeenCalledWith(1, "new name"))
   })
 })

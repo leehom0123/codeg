@@ -303,6 +303,20 @@ vi.mock("@/components/layout/workspace-folder-dialog", () => ({
 // The sub-session realtime sync hook reaches @/lib/platform (transport), which
 // these tests don't load; stub it to a no-op — it has its own unit tests.
 vi.mock("@/hooks/use-subsession-sync", () => ({ useSubsessionSync: () => {} }))
+const remoteWorkspace = vi.hoisted(() => ({
+  desktop: false,
+  list: vi.fn(),
+  open: vi.fn(),
+}))
+vi.mock("@/lib/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/platform")>()),
+  isDesktop: () => remoteWorkspace.desktop,
+}))
+vi.mock("@/lib/remote-workspace", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/remote-workspace")>()),
+  listRemoteWorkspaceConnections: remoteWorkspace.list,
+  openRemoteWorkspace: remoteWorkspace.open,
+}))
 vi.mock("@/components/shared/directory-browser-dialog", () => ({
   DirectoryBrowserDialog: () => null,
 }))
@@ -399,6 +413,32 @@ beforeEach(() => {
   virtuaCtl.scrollOffset = 0
   virtuaCtl.onScroll = null
   virtuaCtl.scrollToIndex.mockClear()
+})
+
+describe("SidebarConversationList — remote-only workspace", () => {
+  afterEach(() => {
+    remoteWorkspace.desktop = false
+    remoteWorkspace.list.mockReset()
+    remoteWorkspace.open.mockReset()
+  })
+
+  it("shows Folders, its sort button, and the remote row without local sessions", async () => {
+    remoteWorkspace.desktop = true
+    remoteWorkspace.list.mockResolvedValue([
+      { id: 7, name: "Build server", base_url: "https://build.example" },
+    ])
+    remoteWorkspace.open.mockResolvedValue(undefined)
+
+    render(tree())
+
+    const server = await screen.findByRole("button", { name: /Build server/ })
+    expect(screen.getByText("Folders")).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Folder order" })
+    ).toBeInTheDocument()
+    fireEvent.click(server)
+    expect(remoteWorkspace.open).toHaveBeenCalledWith(7)
+  })
 })
 
 describe("SidebarConversationList — single status event re-render scope", () => {

@@ -20,6 +20,7 @@
 | feat/delegation-result-delivery | 回投持久化重写、会话进度区 | [#1302](https://github.com/spacering-net/codeg/pull/1302) 草稿 | custom 0.50.1 合入；含旧 delivery-core 与 stacked 的重写；独立协作关联已随 b9801f736 移除；结果合批与回投卡片渲染已完成，随 c607557d0 合入 release/custom |
 | feat/session-progress-stacked | 会话 Brief、Digest（原手动协作关联已删） | [#1303](https://github.com/spacering-net/codeg/pull/1303) 草稿 | 已合入，依赖 #1302。0.50.1 起 Brief/Digest 并入协作页签；关联 UI 移除、组件更名 SessionProgress（9534661be） |
 | feat/delegation-model-options | 委派时指定模型和推理档位 | [#1304](https://github.com/spacering-net/codeg/pull/1304) 草稿 | 已合入，依赖 #1302，复用 list_agent_options 与 ACP 启动配置 |
+| feat/sidebar-folder-sort | 文件夹区排序菜单（手动/按最后会话时间，正倒序）与远端服务器行 | 无 | 已合入 c7ec1b615；含 F2 重命名快捷键与侧栏视口立即初始化修复 32e9dee70 |
 | fix/personal-agent-aux-path | Windows 兼容的个人助理侧栏目录 | 无 | 已随上游同步合入 |
 | feat/windows-server-self-update | Windows 服务器版原地自更新（rename 交换 + spawn 重启 + 端口交接） | [#1462](https://github.com/spacering-net/codeg/pull/1462) 已合并 | 已并入上游 0.55.0（含上游后续的回滚加固），fork 分支已删；自 custom 0.54.1 起 Windows 服务器版可原地自更新 |
 

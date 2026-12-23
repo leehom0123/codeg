@@ -4053,7 +4053,16 @@
         "showMore": "عرض المزيد",
         "showLess": "طي",
         "resizeWidth": "اسحب لتغيير عرض المحادثة · انقر مرتين للإعادة",
-        "sessionMessageSource": "من الجلسة: {session}"
+        "sessionMessageSource": "من الجلسة: {session}",
+        "sessionDelegationResult": "نتيجة التفويض",
+        "sessionDirectedReply": "رد مباشر",
+        "sessionResultCount": "نتائج التفويض المستلمة: {count}",
+        "sessionReplyCount": "الردود المباشرة المستلمة: {count}",
+        "sessionExpandAll": "توسيع الكل",
+        "sessionCollapseAll": "طي الكل",
+        "sessionResultCompleted": "مكتمل",
+        "sessionResultInterrupted": "متوقف",
+        "sessionResultFailed": "فشل"
       },
       "liveTurnStats": {
         "elapsedHours": "{value}س",

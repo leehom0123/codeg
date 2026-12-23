@@ -556,6 +556,13 @@ async fn deliver_in_tx<C: ConnectionTrait>(
             return Ok(());
         }
     }
+    let reply_header = match (kind, &cause) {
+        (ResultDeliveryKind::DirectedReply, Some(message_id)) => format!(
+            "[Automatic reply from session {}; replying to {message_id}]\n\n",
+            turn.conversation_id
+        ),
+        _ => String::new(),
+    };
     let provenance = MessageProvenance {
         result_turn_id: Some(turn.turn_id.clone()),
         cause_message_id: cause.or_else(|| turn.cause_message_id.clone()),
@@ -568,7 +575,7 @@ async fn deliver_in_tx<C: ConnectionTrait>(
         turn.conversation_id,
         recipient,
         format!(
-            "[Result from conversation {}; turn {}; stop_reason {}]\n\n{}",
+            "{reply_header}[Result from conversation {}; turn {}; stop_reason {}]\n\n{}",
             turn.conversation_id,
             turn.turn_id,
             turn.stop_reason.as_deref().unwrap_or("unknown"),

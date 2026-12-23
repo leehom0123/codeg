@@ -4053,7 +4053,16 @@
         "showMore": "もっと見る",
         "showLess": "折りたたむ",
         "resizeWidth": "ドラッグでチャット幅を調整 · ダブルクリックで元に戻す",
-        "sessionMessageSource": "送信元セッション：{session}"
+        "sessionMessageSource": "送信元セッション：{session}",
+        "sessionDelegationResult": "委任結果",
+        "sessionDirectedReply": "直接返信",
+        "sessionResultCount": "委任結果を {count} 件受信",
+        "sessionReplyCount": "直接返信を {count} 件受信",
+        "sessionExpandAll": "すべて展開",
+        "sessionCollapseAll": "すべて折りたたむ",
+        "sessionResultCompleted": "完了",
+        "sessionResultInterrupted": "中断",
+        "sessionResultFailed": "失敗"
       },
       "liveTurnStats": {
         "elapsedHours": "{value}時間",

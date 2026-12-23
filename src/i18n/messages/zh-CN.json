@@ -4053,7 +4053,16 @@
         "showMore": "展开",
         "showLess": "收起",
         "resizeWidth": "拖动调整聊天区域宽度 · 双击恢复默认",
-        "sessionMessageSource": "来自会话：{session}"
+        "sessionMessageSource": "来自会话 {session}",
+        "sessionDelegationResult": "委托结果",
+        "sessionDirectedReply": "定向回复",
+        "sessionResultCount": "收到 {count} 个委托结果",
+        "sessionReplyCount": "收到 {count} 条定向回复",
+        "sessionExpandAll": "全部展开",
+        "sessionCollapseAll": "全部收起",
+        "sessionResultCompleted": "完成",
+        "sessionResultInterrupted": "中断",
+        "sessionResultFailed": "失败"
       },
       "liveTurnStats": {
         "elapsedHours": "{value} 小时",

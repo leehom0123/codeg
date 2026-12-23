@@ -4053,7 +4053,16 @@
         "showMore": "더보기",
         "showLess": "접기",
         "resizeWidth": "드래그하여 채팅 너비 조정 · 더블 클릭하여 초기화",
-        "sessionMessageSource": "보낸 세션: {session}"
+        "sessionMessageSource": "보낸 세션: {session}",
+        "sessionDelegationResult": "위임 결과",
+        "sessionDirectedReply": "직접 답장",
+        "sessionResultCount": "위임 결과 {count}개 수신",
+        "sessionReplyCount": "직접 답장 {count}개 수신",
+        "sessionExpandAll": "모두 펼치기",
+        "sessionCollapseAll": "모두 접기",
+        "sessionResultCompleted": "완료",
+        "sessionResultInterrupted": "중단",
+        "sessionResultFailed": "실패"
       },
       "liveTurnStats": {
         "elapsedHours": "{value}시간",

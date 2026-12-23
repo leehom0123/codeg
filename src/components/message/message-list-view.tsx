@@ -22,6 +22,7 @@ import { useOptionalWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { useVisibleRuntimeSession } from "@/hooks/use-visible-runtime-session"
 import { useDocumentVisible } from "@/lib/document-visibility"
 import { isWindowedDetail } from "@/lib/turn-window"
+import { parseSessionMessageText } from "@/lib/session-message-text"
 import { CompletedTurnContent } from "./completed-turn-content"
 import { ContextCompactionCard } from "./context-compaction-card"
 import { CollapsibleUserMessage } from "./collapsible-user-message"
@@ -1471,6 +1472,57 @@ export function isForkPointUnnamed(
   return forkPoint.source_turn_id == null && isLiveTurnId(forkPoint.id)
 }
 
+export function mergeAdjacentSessionResults(
+  items: ThreadRenderItem[]
+): ThreadRenderItem[] {
+  let previous: { source: string; kind: string; timestamp: number } | undefined
+  const merged: ThreadRenderItem[] = []
+  for (const item of items) {
+    const part =
+      item.kind === "turn" &&
+      item.phase === "persisted" &&
+      item.group.role === "user" &&
+      item.group.parts.length === 1 &&
+      !item.group.images.length &&
+      !item.group.resources.length
+        ? item.group.parts[0]
+        : undefined
+    const result =
+      part?.type === "text" ? parseSessionMessageText(part.text) : null
+    const timestamp =
+      item.kind === "turn"
+        ? Date.parse(item.sourceTurns[0]?.timestamp ?? "")
+        : NaN
+    const last = merged[merged.length - 1]
+    if (
+      item.kind === "turn" &&
+      last?.kind === "turn" &&
+      result?.kind &&
+      previous?.source === result.source &&
+      previous.kind === result.kind &&
+      timestamp >= previous.timestamp &&
+      timestamp - previous.timestamp <= 60_000 &&
+      last.sourceTurns.length < 8
+    ) {
+      merged[merged.length - 1] = {
+        ...last,
+        group: {
+          ...last.group,
+          parts: [...last.group.parts, ...item.group.parts],
+        },
+        sourceTurns: [...last.sourceTurns, ...item.sourceTurns],
+      }
+      continue
+    }
+    previous =
+      result?.kind && Number.isFinite(timestamp)
+        ? { source: result.source, kind: result.kind, timestamp }
+        : undefined
+    merged.push(item)
+  }
+  return merged
+}
+
 const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
   group,
   dimmed = false,
@@ -1548,7 +1600,13 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
   // A user group is one turn; it is what "edit" names.
   const editTurn =
     group.role === "user" && sourceTurns?.length ? sourceTurns[0] : null
-  const canEdit = !!onEditUserTurn && editable && !dimmed && editTurn !== null
+  const groupedResults = group.role === "user" && (sourceTurns?.length ?? 0) > 1
+  const canEdit =
+    !!onEditUserTurn &&
+    editable &&
+    !dimmed &&
+    editTurn !== null &&
+    !groupedResults
 
   return (
     // Dimmed while the message is on its way (not yet stored); it brightens
@@ -1593,6 +1651,11 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
               <CollapsibleUserMessage
                 parts={group.parts}
                 timestamp={sourceTurns?.[0]?.timestamp}
+                resultTimestamps={
+                  groupedResults
+                    ? sourceTurns?.map((turn) => turn.timestamp)
+                    : undefined
+                }
               />
             </MessageContent>
           </div>
@@ -2040,9 +2103,11 @@ export function MessageListView({
     // Compaction dividers are deduped FIRST: the live and persisted copies of
     // one compaction arrive under different ids, and only one of them should
     // reach the merge.
-    const items = mergeConsecutiveAssistantTurns(
-      dedupeCompactionItems(rawItems),
-      mergedRunCache
+    const items = mergeAdjacentSessionResults(
+      mergeConsecutiveAssistantTurns(
+        dedupeCompactionItems(rawItems),
+        mergedRunCache
+      )
     )
 
     // Compute showStats, isRoleTransition, and previousUserIndex for each turn.
@@ -2434,8 +2499,9 @@ export function MessageListView({
     for (let i = 0; i < threadItems.length; i++) {
       const item = threadItems[i]
       if (item.kind === "turn" && item.group.role === "user") {
-        count += 1
+        count += item.sourceTurns.length
         threadIndexByTurnId.set(item.group.id, i)
+        for (const turn of item.sourceTurns) threadIndexByTurnId.set(turn.id, i)
       }
     }
     return { count, threadIndexByTurnId }

@@ -3,7 +3,7 @@ export const sessionMessageHeader =
 const automaticReplyHeader =
   /^\[Automatic reply from session (\d+)(?:; replying to ([\da-f-]{36}))?\]\r?\n\r?\n/
 const legacyResultHeader =
-  /^\[Result from conversation (\d+); turn [\da-f-]{36}; stop_reason [\w-]+\]\r?\n\r?\n/
+  /^\[Result from conversation (\d+); turn ([\da-f-]{36}); stop_reason ([\w-]+)\]\r?\n\r?\n/
 const batchHeader =
   /^\[Codeg delegation results; count (\d+); messages ([\da-f-]{36}(?:, [\da-f-]{36})*)\]\r?\n\r?\n/
 const batchItemHeader =
@@ -17,6 +17,12 @@ export type SessionMessageAnchor = {
 export type SessionMessageSourceItem = {
   source: string
   text: string
+  kind?: "delegation" | "reply"
+  messageId?: string
+  turnId?: string
+  stopReason?: string
+  bytes?: number
+  anchor?: SessionMessageAnchor
 }
 
 /**
@@ -29,7 +35,7 @@ export type SessionMessageSourceItem = {
 export function parseSessionMessageBatch(text: string): {
   items: SessionMessageSourceItem[]
 } | null {
-  text = text.replaceAll("\r\n", "\n")
+  text = text.replace(/\r\n/g, "\n")
   const envelope = text.match(batchHeader)
   if (!envelope) return null
   const count = Number(envelope[1])
@@ -64,14 +70,14 @@ export function parseSessionMessageBatch(text: string): {
         .every((byte, position) => byte === payload[position])
     )
       return null
-    // Same display rule as the single-message path: the `[Result from …]`
-    // header is protocol framing, so the item shows plain text.
-    const result = body.match(legacyResultHeader)
+    const result = parseSessionMessageText(body)
     items.push({
+      ...result,
       source: header[1]!,
-      text: body
-        .slice(result?.[0].length ?? 0)
-        .replace(/^(?:[^\S\r\n]*\r?\n)+/, ""),
+      text: result?.text ?? body,
+      kind: "delegation",
+      messageId: header[2]!,
+      bytes: bodyLength,
     })
     offset = bodyEnd
     if (index + 1 < count) {
@@ -86,30 +92,35 @@ export function parseSessionMessageBatch(text: string): {
 
 /** The message ids a merged batch carries, for jump-to-message matching. */
 export function batchMessageIds(text: string): string[] {
-  const envelope = text.match(batchHeader)
-  return envelope && parseSessionMessageBatch(text)
-    ? envelope[2]!.split(", ")
-    : []
+  return (
+    parseSessionMessageBatch(text)?.items.flatMap(
+      (item) => item.messageId ?? []
+    ) ?? []
+  )
 }
 
-export function parseSessionMessageText(text: string): {
-  source: string
+export function parseSessionMessageText(
   text: string
-  anchor?: SessionMessageAnchor
-} | null {
+): SessionMessageSourceItem | null {
   const source = text.match(sessionMessageHeader)
   const body = text.slice(source?.[0].length ?? 0)
   const reply = body.match(automaticReplyHeader)
-  const result = body.match(legacyResultHeader)
+  const afterReply = body.slice(reply?.[0].length ?? 0)
+  const result = afterReply.match(legacyResultHeader)
   const match = source ?? reply ?? result
   if (!match) return null
 
-  const messageId = (reply ?? match)[2]
+  const anchorId = reply ? reply[2] : source?.[2]
   return {
     source: match[1]!,
-    text: body
-      .slice((reply ?? result)?.[0].length ?? 0)
+    text: afterReply
+      .slice(result?.[0].length ?? 0)
       .replace(/^(?:[^\S\r\n]*\r?\n)+/, ""),
-    ...(messageId && { anchor: { kind: reply ? "reply" : "send", messageId } }),
+    ...(reply ? { kind: "reply" } : result ? { kind: "delegation" } : {}),
+    ...(source?.[2] && { messageId: source[2] }),
+    ...(result && { turnId: result[2], stopReason: result[3] }),
+    ...(anchorId && {
+      anchor: { kind: reply ? "reply" : "send", messageId: anchorId },
+    }),
   }
 }

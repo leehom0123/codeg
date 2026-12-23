@@ -3,219 +3,127 @@
 import { memo, useMemo } from "react"
 import { useLocale, useTranslations } from "next-intl"
 import { ChevronDown, ChevronUp } from "lucide-react"
-
 import { cn } from "@/lib/utils"
 import type { AdaptedContentPart } from "@/lib/adapters/ai-elements-adapter"
 import { useCollapsibleOverflow } from "@/hooks/use-collapsible-overflow"
-import { useOptionalWorkbenchRoute } from "@/contexts/workbench-route-context"
-import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
-import { useTabActions } from "@/stores/tab-store"
-import { formatConversationTitle } from "@/lib/conversation-title"
 import {
   parseSessionMessageBatch,
   parseSessionMessageText,
-  type SessionMessageAnchor,
+  type SessionMessageSourceItem,
 } from "@/lib/session-message-text"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
-
 import { ContentPartsRenderer } from "./content-parts-renderer"
-import { useSessionMessageJump } from "./session-message-anchor"
+import {
+  SessionMessageSource,
+  SessionResultCards,
+} from "./session-result-cards"
 
-function SessionMessageSource({
-  id,
-  anchor,
-}: {
-  id: string
-  anchor?: SessionMessageAnchor
-}) {
-  const t = useTranslations("Folder.chat.messageList")
-  const conversation = useAppWorkspaceStore((state) =>
-    state.conversations.find((candidate) => candidate.id === Number(id))
-  )
-  const { openTab } = useTabActions()
-  const route = useOptionalWorkbenchRoute()
-  const title = formatConversationTitle(conversation?.title).trim() || `#${id}`
-  const label = t("sessionMessageSource", { session: title })
-  if (!conversation) {
-    return <span className="text-xs text-muted-foreground">{label}</span>
-  }
-
-  return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            className="min-w-0 cursor-pointer truncate text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-            onClick={() => {
-              useSessionMessageJump.setState({
-                pending: anchor
-                  ? { conversationId: conversation.id, anchor }
-                  : null,
-              })
-              route?.openConversations()
-              openTab(
-                conversation.folder_id,
-                conversation.id,
-                conversation.agent_type,
-                true,
-                conversation.title ?? undefined
-              )
-            }}
-          >
-            {label}
-          </button>
-        </TooltipTrigger>
-        <TooltipContent className="max-w-80 break-words">
-          {title}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  )
-}
-
-export function splitSessionMessageSource(parts: AdaptedContentPart[]): {
-  source: string | null
-  anchor?: SessionMessageAnchor
-  batch?: { start: number; sources: string[] }
-  parts: AdaptedContentPart[]
-} {
-  const index = parts.findIndex((part) => part.type === "text")
-  const part = parts[index]
-  if (!part || part.type !== "text") return { source: null, parts }
-
-  const batch = parseSessionMessageBatch(part.text)
-  if (batch && batch.items.length > 0) {
-    // Keep the positions of the result blocks among any other content parts.
-    const cleaned = parts.slice()
-    cleaned.splice(
-      index,
-      1,
-      ...batch.items.map((item) => ({ ...part, text: item.text }))
-    )
-    return {
-      source: null,
-      batch: { start: index, sources: batch.items.map((item) => item.source) },
-      parts: cleaned,
-    }
-  }
-
-  const message = parseSessionMessageText(part.text)
-  if (!message) return { source: null, parts }
-
-  const { source, text, anchor } = message
-  const cleaned = parts.slice()
-  cleaned[index] = { ...part, text }
-  return { source, parts: cleaned, ...(anchor && { anchor }) }
-}
-
-/**
- * Caps a user message's rendered height (mirrors Codex desktop) and reveals a
- * "Show more"/"Show less" toggle once it's actually clipped. Assistant
- * messages are out of scope by design — this is only ever used from the
- * `group.role === "user"` branch in `HistoricalMessageGroup`, so `role` isn't
- * a prop here.
- */
-export const CollapsibleUserMessage = memo(function CollapsibleUserMessage({
+function PlainUserMessage({
   parts,
+  item,
   timestamp,
 }: {
   parts: AdaptedContentPart[]
+  item?: SessionMessageSourceItem
   timestamp?: string
 }) {
   const locale = useLocale()
   const t = useTranslations("Folder.chat.messageList")
-  const message = useMemo(() => splitSessionMessageSource(parts), [parts])
-  const batch = message.batch
-  const receivedAt =
-    (message.source || batch) && timestamp ? Date.parse(timestamp) : NaN
+  const receivedAt = item && timestamp ? Date.parse(timestamp) : NaN
   const { contentRef, contentId, isOverflowing, expanded, toggle } =
-    useCollapsibleOverflow<HTMLDivElement>(message.parts)
-
-  const clipped = !expanded
-
+    useCollapsibleOverflow<HTMLDivElement>(parts)
   return (
     <>
-      {(message.source || Number.isFinite(receivedAt)) && (
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          {message.source && (
-            <SessionMessageSource id={message.source} anchor={message.anchor} />
-          )}
-          {Number.isFinite(receivedAt) && (
-            <time
-              dateTime={timestamp}
-              title={new Intl.DateTimeFormat(locale, {
-                dateStyle: "medium",
-                timeStyle: "medium",
-              }).format(receivedAt)}
-              className="shrink-0 text-xs text-muted-foreground tabular-nums"
-            >
-              {new Intl.DateTimeFormat(locale, {
-                timeStyle: "medium",
-              }).format(receivedAt)}
-            </time>
-          )}
-        </div>
-      )}
       <div
         ref={contentRef}
         id={contentId}
         data-testid="collapsible-user-message-content"
         className={cn(
           "min-w-0",
-          clipped && "max-h-60 overflow-hidden",
-          clipped && isOverflowing && "collapsed-content-fade"
+          !expanded && "max-h-60 overflow-hidden",
+          !expanded && isOverflowing && "collapsed-content-fade"
         )}
       >
-        {batch ? (
-          <>
-            <ContentPartsRenderer
-              parts={message.parts.slice(0, batch.start)}
-              role="user"
-            />
-            {batch.sources.map((source, index) => (
-              <div key={index} className="min-w-0">
-                <SessionMessageSource id={source} />
-                <ContentPartsRenderer
-                  parts={message.parts.slice(
-                    batch.start + index,
-                    batch.start + index + 1
-                  )}
-                  role="user"
-                />
-              </div>
-            ))}
-            <ContentPartsRenderer
-              parts={message.parts.slice(batch.start + batch.sources.length)}
-              role="user"
-            />
-          </>
-        ) : (
-          <ContentPartsRenderer parts={message.parts} role="user" />
-        )}
+        <ContentPartsRenderer parts={parts} role="user" />
       </div>
-      {isOverflowing && (
-        <button
-          type="button"
-          data-testid="collapsible-user-message-toggle"
-          onClick={toggle}
-          aria-expanded={expanded}
-          aria-controls={contentId}
-          className="flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-        >
-          {expanded ? t("showLess") : t("showMore")}
-          {expanded ? (
-            <ChevronUp className="size-3.5 shrink-0" />
-          ) : (
-            <ChevronDown className="size-3.5 shrink-0" />
+      {(item || isOverflowing) && (
+        <div className="flex min-w-0 items-baseline justify-end gap-2 text-muted-foreground">
+          {item && <SessionMessageSource item={item} />}
+          {Number.isFinite(receivedAt) && (
+            <time dateTime={timestamp} className="text-xs tabular-nums">
+              {new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(
+                receivedAt
+              )}
+            </time>
           )}
-        </button>
+          {isOverflowing && (
+            <button
+              type="button"
+              data-testid="collapsible-user-message-toggle"
+              className="flex shrink-0 items-center gap-1 text-xs hover:text-foreground"
+              onClick={toggle}
+              aria-expanded={expanded}
+              aria-controls={contentId}
+            >
+              {expanded ? t("showLess") : t("showMore")}
+              {expanded ? (
+                <ChevronUp className="size-3.5" />
+              ) : (
+                <ChevronDown className="size-3.5" />
+              )}
+            </button>
+          )}
+        </div>
       )}
     </>
+  )
+}
+
+export const CollapsibleUserMessage = memo(function CollapsibleUserMessage({
+  parts,
+  timestamp,
+  resultTimestamps,
+}: {
+  parts: AdaptedContentPart[]
+  timestamp?: string
+  resultTimestamps?: readonly (string | undefined)[]
+}) {
+  const ordinary = useMemo(() => {
+    const index = parts.findIndex((part) => part.type === "text")
+    const part = parts[index]
+    if (part?.type !== "text" || resultTimestamps) return { index }
+    return {
+      index,
+      batch: parseSessionMessageBatch(part.text),
+      single: parseSessionMessageText(part.text),
+    }
+  }, [parts, resultTimestamps])
+
+  if (resultTimestamps) {
+    const items = parts.flatMap((part, index) => {
+      if (part.type !== "text") return []
+      const item = parseSessionMessageText(part.text)
+      return item ? [{ ...item, timestamp: resultTimestamps[index] }] : []
+    })
+    return <SessionResultCards items={items} />
+  }
+
+  const { index, batch, single } = ordinary
+  const results = batch?.items ?? (single?.kind ? [single] : null)
+  if (results) {
+    return (
+      <>
+        <ContentPartsRenderer parts={parts.slice(0, index)} role="user" />
+        <SessionResultCards
+          items={results.map((item) => ({ ...item, timestamp }))}
+        />
+        <ContentPartsRenderer parts={parts.slice(index + 1)} role="user" />
+      </>
+    )
+  }
+  if (!single) return <PlainUserMessage parts={parts} />
+  const cleaned = parts.slice()
+  cleaned[index] = { type: "text", text: single.text }
+  return (
+    <PlainUserMessage parts={cleaned} item={single} timestamp={timestamp} />
   )
 })

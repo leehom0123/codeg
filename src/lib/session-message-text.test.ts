@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   batchMessageIds,
   parseSessionMessageBatch,
+  parseSessionMessageText,
 } from "./session-message-text"
 
 const bytes = (text: string) => new TextEncoder().encode(text).length
@@ -34,10 +35,17 @@ describe("parseSessionMessageBatch", () => {
         ),
       ]
     )
-    expect(parseSessionMessageBatch(text)).toEqual({
+    expect(parseSessionMessageBatch(text)).toMatchObject({
       items: [
-        { source: "10", text: "answer one" },
-        { source: "11", text: "answer two" },
+        { source: "10", text: "answer one", messageId: ID_A, bytes: 10 },
+        {
+          source: "11",
+          text: "answer two",
+          messageId: ID_B,
+          kind: "delegation",
+          stopReason: "end_turn",
+          turnId: "432cc712-0e53-4257-9536-1fe5fee8943d",
+        },
       ],
     })
     expect(batchMessageIds(text)).toEqual([ID_A, ID_B])
@@ -49,7 +57,7 @@ describe("parseSessionMessageBatch", () => {
       [ID_A, ID_B],
       [item(10, ID_A, tricky), item(11, ID_B, "plain")]
     )
-    expect(parseSessionMessageBatch(text)).toEqual({
+    expect(parseSessionMessageBatch(text)).toMatchObject({
       items: [
         { source: "10", text: tricky },
         { source: "11", text: "plain" },
@@ -67,7 +75,7 @@ describe("parseSessionMessageBatch", () => {
     const crlf = envelope(
       [ID_A, ID_B],
       [item(10, ID_A, "一\n二"), item(11, ID_B, "末")]
-    ).replaceAll("\n", "\r\n")
+    ).replace(/\n/g, "\r\n")
     expect(parseSessionMessageBatch(crlf)?.items[0]?.text).toBe("一\n二")
   })
 
@@ -94,5 +102,34 @@ describe("parseSessionMessageBatch", () => {
     // A single message is not a batch.
     expect(parseSessionMessageBatch(single)).toBeNull()
     expect(batchMessageIds(single)).toEqual([])
+  })
+})
+
+it("reads reply, result, and navigation IDs from the delivered message", () => {
+  const result =
+    "[Result from conversation 42; turn 432cc712-0e53-4257-9536-1fe5fee8943d; stop_reason cancelled]\n\nanswer"
+  expect(parseSessionMessageText(result)).toMatchObject({
+    source: "42",
+    kind: "delegation",
+    stopReason: "cancelled",
+    text: "answer",
+  })
+  const reply = `[Codeg message from conversation 42; message ${ID_A}]\n\n[Automatic reply from session 42; replying to ${ID_B}]\n\n${result}`
+  expect(parseSessionMessageText(reply)).toMatchObject({
+    source: "42",
+    kind: "reply",
+    messageId: ID_A,
+    stopReason: "cancelled",
+    text: "answer",
+    anchor: { kind: "reply", messageId: ID_B },
+  })
+  expect(
+    parseSessionMessageText(
+      '[Codeg message from conversation 42 ("Sender") to you, conversation 22 ("Receiver")]\n\n[Automatic reply from session 42]\n\nanswer'
+    )
+  ).toMatchObject({
+    source: "42",
+    kind: "reply",
+    text: "answer",
   })
 })

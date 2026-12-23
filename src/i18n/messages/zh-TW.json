@@ -4053,7 +4053,16 @@
         "showMore": "展開",
         "showLess": "收合",
         "resizeWidth": "拖曳調整聊天區域寬度 · 雙擊恢復預設",
-        "sessionMessageSource": "來自工作階段：{session}"
+        "sessionMessageSource": "來自工作階段：{session}",
+        "sessionDelegationResult": "委派結果",
+        "sessionDirectedReply": "定向回覆",
+        "sessionResultCount": "收到 {count} 個委派結果",
+        "sessionReplyCount": "收到 {count} 則定向回覆",
+        "sessionExpandAll": "全部展開",
+        "sessionCollapseAll": "全部收合",
+        "sessionResultCompleted": "完成",
+        "sessionResultInterrupted": "中斷",
+        "sessionResultFailed": "失敗"
       },
       "liveTurnStats": {
         "elapsedHours": "{value} 小時",

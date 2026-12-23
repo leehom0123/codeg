@@ -751,13 +751,25 @@ fn split_result_body(row: &session_message::Model, message: &str) -> Option<usiz
 const EMPTY_RESULT: &str = "The delegated turn returned no text.";
 
 fn render_single(row: &session_message::Model) -> String {
-    let mut body = row.message.as_str();
-    if let Some(offset) = split_result_body(row, body) {
-        body = &body[offset..];
-        if body.trim().is_empty() {
-            body = EMPTY_RESULT;
+    let message = row.message.as_str();
+    let reply_header_length = if message.starts_with("[Automatic reply from session ") {
+        message.split_once("]\n\n").map_or(0, |(header, _)| header.len() + 3)
+    } else {
+        0
+    };
+    let result = &message[reply_header_length..];
+    let body = match split_result_body(row, result) {
+        Some(offset) => {
+            let head = if row.mode == queue::DELEGATION_RESULT_MODE || reply_header_length > 0 {
+                &message[..reply_header_length + offset]
+            } else {
+                ""
+            };
+            let text = &result[offset..];
+            format!("{head}{}", if text.trim().is_empty() { EMPTY_RESULT } else { text })
         }
-    }
+        None => message.to_owned(),
+    };
     let reply_instruction = if row.reply_back {
         "Your final answer is sent back automatically. Put your result there once. Send a separate message only for an early handoff or a blocker requiring attention.\n\n"
     } else {

@@ -4053,7 +4053,16 @@
         "showMore": "Mostrar más",
         "showLess": "Mostrar menos",
         "resizeWidth": "Arrastra para cambiar el ancho del chat · doble clic para restablecer",
-        "sessionMessageSource": "De la sesión: {session}"
+        "sessionMessageSource": "De la sesión: {session}",
+        "sessionDelegationResult": "Resultado delegado",
+        "sessionDirectedReply": "Respuesta directa",
+        "sessionResultCount": "{count, plural, one {# resultado delegado recibido} other {# resultados delegados recibidos}}",
+        "sessionReplyCount": "{count, plural, one {# respuesta directa recibida} other {# respuestas directas recibidas}}",
+        "sessionExpandAll": "Expandir todo",
+        "sessionCollapseAll": "Contraer todo",
+        "sessionResultCompleted": "Completado",
+        "sessionResultInterrupted": "Interrumpido",
+        "sessionResultFailed": "Fallido"
       },
       "liveTurnStats": {
         "elapsedHours": "{value} h",

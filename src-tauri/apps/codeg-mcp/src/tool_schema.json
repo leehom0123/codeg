@@ -2747,7 +2747,7 @@
   },
   {
     "name": "project_todo",
-    "description": "The project checklist: small items to track and dispatch, not the work-task board. list returns every item, add creates one (plan_id links a knowledge plan), update patches text / done / blocked_by (items that must be done first), delete removes, reorder puts the given ids first.",
+    "description": "Project checklist for small dispatchable items. list returns all. add can link a knowledge plan via plan_id. update patches text, done or blocked_by prerequisites. delete removes. reorder puts given IDs first.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2792,7 +2792,7 @@
   },
   {
     "name": "project_knowledge",
-    "description": "Shared notes and Markdown plans across this project's sessions. Record confirmed decisions and findings (supersede in place); search before creating. Big work: keep one '## Steps' plan, check steps off, record board task IDs on steps. list finds and reports repoMode (true: entries live in .codeg/knowledge/ and travel with git), read gets the body, save with an id updates, delete needs the previous body as expected, set_repo_mode moves entries in or copies them back.",
+    "description": "Shared project notes and Markdown plans. Search before creating. Update confirmed decisions and findings in place. For big work, keep one '## Steps' plan, check off steps and record board task IDs. On plan save, put 'Status: todo' (or doing/done/dropped) or '状态：待执行' on the first nonblank line after '# Title', with either colon. list reports repoMode (.codeg/knowledge/ in git). read returns the body. save with id updates. delete requires expected (previous body). set_repo_mode moves entries in or copies them back.",
     "inputSchema": {
       "type": "object",
       "properties": {

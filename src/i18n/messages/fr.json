@@ -15274,6 +15274,12 @@
     "brief": "Notes de passation"
   },
   "ProjectKnowledge": {
+    "planState": {
+      "todo": "À faire",
+      "doing": "En cours",
+      "done": "Terminé",
+      "dropped": "Abandonné"
+    },
     "title": "Connaissances du projet",
     "notes": "Notes",
     "plans": "Plans",

@@ -15274,6 +15274,12 @@
     "brief": "接手筆記"
   },
   "ProjectKnowledge": {
+    "planState": {
+      "todo": "待執行",
+      "doing": "執行中",
+      "done": "已完成",
+      "dropped": "已廢棄"
+    },
     "title": "專案知識",
     "notes": "筆記",
     "plans": "計畫",

@@ -15274,6 +15274,12 @@
     "brief": "引き継ぎノート"
   },
   "ProjectKnowledge": {
+    "planState": {
+      "todo": "未着手",
+      "doing": "進行中",
+      "done": "完了",
+      "dropped": "破棄"
+    },
     "title": "プロジェクトナレッジ",
     "notes": "ノート",
     "plans": "計画",

@@ -15274,6 +15274,12 @@
     "brief": "Übergabevermerk"
   },
   "ProjectKnowledge": {
+    "planState": {
+      "todo": "Ausstehend",
+      "doing": "In Arbeit",
+      "done": "Abgeschlossen",
+      "dropped": "Verworfen"
+    },
     "title": "Projektwissen",
     "notes": "Notizen",
     "plans": "Pläne",

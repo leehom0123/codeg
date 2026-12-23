@@ -15274,6 +15274,12 @@
     "brief": "Takeover notes"
   },
   "ProjectKnowledge": {
+    "planState": {
+      "todo": "To do",
+      "doing": "In progress",
+      "done": "Done",
+      "dropped": "Dropped"
+    },
     "title": "Project Knowledge",
     "notes": "Notes",
     "plans": "Plans",

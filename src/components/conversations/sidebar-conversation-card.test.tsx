@@ -1287,7 +1287,8 @@ describe("SidebarConversationCard F2 rename", () => {
     expect(
       screen.queryByText(enMessages.Folder.conversationCard.renameConversation)
     ).toBeNull()
-
+  })
+})
 
 describe("SidebarConversationCard F2 rename shortcut", () => {
   afterEach(cleanup)

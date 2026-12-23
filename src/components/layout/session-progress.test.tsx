@@ -68,8 +68,8 @@ describe("SessionProgress", () => {
 
   it("collapses and expands the takeover notes", () => {
     const { container } = show()
-    const details = container.querySelector("details")
-    const summary = within(details as Element).getByText("Takeover notes")
+    const details = container.querySelector("details") as HTMLElement
+    const summary = within(details).getByText("Takeover notes")
     expect(details).not.toHaveAttribute("open")
     fireEvent.click(summary)
     expect(details).toHaveAttribute("open")

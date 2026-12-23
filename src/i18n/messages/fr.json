@@ -2463,8 +2463,7 @@
       "sectionAssistants": "Assistants",
       "timeGroupPrioritiesTooltip": "Comprend les sessions actuellement en cours d'exécution",
       "recentGroupingModeTime": "Passer au regroupement par date",
-      "recentGroupingModeFlat": "Passer à la liste plate",
-      "sectionBtw": "Questions annexes"
+      "recentGroupingModeFlat": "Passer à la liste plate"
     },
     "conversation": {
       "reloadFailed": "Échec du rechargement de la conversation : {message}",

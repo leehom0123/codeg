@@ -132,7 +132,7 @@ export function formatRelative(iso: string, now: number): string {
  * - Recent's and Chat's own rows read `updated_at`. Both sections order by
  *   last activity whatever `sortMode` says (see
  *   {@link selectRecentConversationsWithReuse} and
- *   {@link selectUnpinnedConversationsByKind}). A Chat row is recognised by what
+ *   {@link selectUnpinnedChatConversations}). A Chat row is recognised by what
  *   that bucket admits: a chat-kind conversation that is not pinned (a pinned
  *   one sits in Pinned instead).
  * - Every other row follows `sortMode`: the Folders rows, which are sorted by
@@ -281,17 +281,16 @@ export function selectPinnedWithReuse(
   return arraysShallowEqual(prev, next) ? prev : next
 }
 
-/** Select a flat sidebar section by conversation kind, most recently updated first. */
-export function selectUnpinnedConversationsByKind(
+/** Select unpinned chats, most recently updated first. */
+export function selectUnpinnedChatConversations(
   conversations: readonly DbConversationSummary[],
-  kind: "chat" | "btw",
   showCompleted: boolean,
   prev: DbConversationSummary[]
 ): DbConversationSummary[] {
   const next: DbConversationSummary[] = []
   for (const conv of conversations) {
     if (conv.pinned_at != null) continue
-    if (conv.kind !== kind) continue
+    if (conv.kind !== "chat") continue
     if (!showCompleted && conv.status === "completed") continue
     next.push(conv)
   }
@@ -1295,7 +1294,7 @@ function pushConversationRow(
  *
  * Structure (top to bottom): the "Pinned" section (when present) is always
  * first; the "Folders", "Chat" and "Recent" sections follow in the order set by
- * `sectionOrder` (default Folders → Chat → btw → Recent). Each section's own
+ * `sectionOrder` (default Folders → Chat → Recent). Each section's own
  * presence/expansion rules are unchanged by that order:
  * - The "Pinned" section header + its conversations appear only when `pinned`
  *   is non-empty, and its rows only when `pinnedExpanded`.
@@ -1336,8 +1335,6 @@ export function buildRows(args: {
   folderTotalCounts: Map<number, number>
   foldersExpanded: boolean
   chatConversations: readonly DbConversationSummary[]
-  btwConversations: readonly DbConversationSummary[]
-  btwExpanded: boolean
   chatsExpanded: boolean
   /** The flat "Recent" bucket — every reachable conversation, folder-bound and
    *  chat alike (or just one kind, under the user's filter), most recently
@@ -1433,8 +1430,6 @@ export function buildRows(args: {
     folderTotalCounts,
     foldersExpanded,
     chatConversations,
-    btwConversations,
-    btwExpanded,
     chatsExpanded,
     recentConversations = EMPTY_CONVERSATIONS,
     recentExpanded = true,
@@ -1610,21 +1605,16 @@ export function buildRows(args: {
     if (rows.length === rowsBefore) rows.push({ kind: "folders-empty" })
   }
 
-  const pushChatSection = (
-    section: "chats" | "btw",
-    conversations: readonly DbConversationSummary[],
-    expanded: boolean
-  ) => {
-    if (section === "btw" && conversations.length === 0) return
+  const pushChats = () => {
     rows.push({
       kind: "section",
-      section,
-      expanded,
-      count: conversations.length,
+      section: "chats",
+      expanded: chatsExpanded,
+      count: chatConversations.length,
     })
-    if (!expanded) return
-    if (conversations.length === 0) rows.push({ kind: "chats-empty" })
-    for (const conv of conversations) {
+    if (!chatsExpanded) return
+    if (chatConversations.length === 0) rows.push({ kind: "chats-empty" })
+    for (const conv of chatConversations) {
       pushConversationRow(
         rows,
         conv,
@@ -1729,10 +1719,7 @@ export function buildRows(args: {
       })
       if (assistants.expanded) rows.push({ kind: "assistants" })
     } else if (section === "folders") pushFolders()
-    else if (section === "chats")
-      pushChatSection(section, chatConversations, chatsExpanded)
-    else if (section === "btw")
-      pushChatSection(section, btwConversations, btwExpanded)
+    else if (section === "chats") pushChats()
     else if (section === "recent" && showRecent) pushRecent()
   }
 

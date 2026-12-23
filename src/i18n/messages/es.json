@@ -2463,8 +2463,7 @@
       "sectionAssistants": "Asistentes",
       "timeGroupPrioritiesTooltip": "Incluye sesiones actualmente en ejecución",
       "recentGroupingModeTime": "Cambiar a agrupación por fecha",
-      "recentGroupingModeFlat": "Cambiar a lista plana",
-      "sectionBtw": "Preguntas aparte"
+      "recentGroupingModeFlat": "Cambiar a lista plana"
     },
     "conversation": {
       "reloadFailed": "No se pudo recargar la conversación: {message}",

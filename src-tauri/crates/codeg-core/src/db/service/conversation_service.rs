@@ -185,11 +185,8 @@ pub async fn create_btw_fork(
     Ok(model.insert(conn).await?)
 }
 
-/// Promote a `/btw` row to an ordinary conversation: the lineage clears with
-/// the kind (one row cannot both live in the folder's btw section and stand on
-/// its own), and `btw_promoted` arms the promotion frame for the next user
-/// prompt. Root-only by construction: the caller has just verified the row is
-/// `kind = btw`.
+/// Promote a `/btw` row to an ordinary root conversation: clear the parent link
+/// and set `btw_promoted` to arm the promotion frame for the next user prompt.
 pub async fn promote_btw(
     conn: &DatabaseConnection,
     conversation_id: i32,
@@ -1962,8 +1959,6 @@ async fn fill_child_counts(
         .column_as(conversation::Column::Id.count(), "cnt")
         .filter(conversation::Column::ParentId.is_in(ids))
         .filter(conversation::Column::DeletedAt.is_null())
-        // `/btw` rows appear in their own section. Mirror `list_children`.
-        .filter(conversation::Column::Kind.ne(ConversationKind::Btw))
         .group_by(conversation::Column::ParentId)
         .into_tuple()
         .all(conn)
@@ -2235,10 +2230,10 @@ pub async fn list_by_folder(
 /// When `folder_ids` is provided, results are scoped to that set. Otherwise
 /// returns conversations across every non-deleted folder (open or not).
 ///
-/// `include_children` controls visibility of delegation sub-sessions. When
+/// `include_children` controls visibility of sub-sessions. When
 /// `false` (the default for the top-level list), rows whose `parent_id` is
-/// non-null are filtered out — they belong to their parent's tool-call view,
-/// not the workspace conversation list. Rows with `kind = 'loop'` are always
+/// non-null are filtered out and loaded through their parent's child list.
+/// Rows with `kind = 'loop'` are always
 /// excluded — they belong to the loops workbench.
 #[codeg_macros::boxed_async]
 pub async fn list_all(
@@ -2259,16 +2254,7 @@ pub async fn list_all(
     query = query.filter(conversation::Column::Kind.ne(ConversationKind::Personal));
 
     if !include_children {
-        // `btw` is the one kind that carries a `parent_id` yet is NOT a
-        // subtree child: it has no chevron path (counted out of
-        // `list_children`/`child_count` below) and the sidebar shows it in the
-        // folder's "btw" section instead, so the workspace list must return
-        // it like any other root row.
-        query = query.filter(
-            sea_orm::Condition::any()
-                .add(conversation::Column::ParentId.is_null())
-                .add(conversation::Column::Kind.eq(ConversationKind::Btw)),
-        );
+        query = query.filter(conversation::Column::ParentId.is_null());
     }
 
     match folder_ids {
@@ -2490,6 +2476,9 @@ pub async fn count_unread_finished(
     Ok(counts)
 }
 
+/// List a parent's direct, non-deleted children newest first for the sidebar.
+/// `inject_delegation_meta` also reads these rows and keys them by
+/// `parent_tool_use_id`.
 pub async fn list_children(
     conn: &DatabaseConnection,
     parent_conversation_id: i32,
@@ -2497,7 +2486,6 @@ pub async fn list_children(
     let rows = conversation::Entity::find()
         .filter(conversation::Column::ParentId.eq(parent_conversation_id))
         .filter(conversation::Column::DeletedAt.is_null())
-        .filter(conversation::Column::Kind.ne(ConversationKind::Btw))
         .order_by_desc(conversation::Column::CreatedAt)
         // Explicit id tie-break so same-timestamp siblings are deterministic and
         // match the frontend re-sort (which tie-breaks id DESC): the raw fetch
@@ -5330,11 +5318,8 @@ mod tests {
         (parent.id, btw)
     }
 
-    /// The btw section's data path end to end at the row level: the fork is
-    /// born a sidebar root despite its lineage, invisible to the parent's
-    /// child affordances, and promotion moves it out of both.
     #[tokio::test]
-    async fn btw_row_is_a_root_for_the_list_and_invisible_to_child_queries() {
+    async fn btw_row_is_listed_under_its_parent() {
         let db = fresh_in_memory_db().await;
         let folder = seed_folder(&db, "/tmp/codeg-btw-row-shape").await;
         let (parent_id, btw) = seed_parent_with_btw(&db.conn, folder).await;
@@ -5344,23 +5329,13 @@ mod tests {
         let rows = list_all(&db.conn, None, None, None, None, None, false)
             .await
             .expect("list");
-        let ids: Vec<i32> = rows.iter().map(|r| r.id).collect();
-        assert!(
-            ids.contains(&btw.id),
-            "a btw row must be a list root despite its parent_id: {ids:?}"
-        );
+        assert!(!rows.iter().any(|r| r.id == btw.id));
         let parent_row = rows.iter().find(|r| r.id == parent_id).expect("parent row");
-        assert_eq!(
-            parent_row.child_count, 0,
-            "child_count counts delegation children only"
-        );
-        assert!(
-            list_children(&db.conn, parent_id)
-                .await
-                .expect("children")
-                .is_empty(),
-            "the parent's expander must not claim a btw fork as its child"
-        );
+        assert_eq!(parent_row.child_count, 1);
+        let children = list_children(&db.conn, parent_id).await.expect("children");
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].id, btw.id);
+        assert_eq!(children[0].parent_id, Some(parent_id));
     }
 
     #[tokio::test]
@@ -5390,9 +5365,12 @@ mod tests {
             .await
             .expect("pending read"));
 
-        // Promoted out of the btw section into ordinary root rows; the parent
-        // keeps nothing of it.
-        let _ = parent_id;
+        let roots = list_all(&db.conn, None, None, None, None, None, false)
+            .await
+            .expect("list");
+        assert!(roots.iter().any(|r| r.id == btw.id));
+        let parent_row = roots.iter().find(|r| r.id == parent_id).expect("parent row");
+        assert_eq!(parent_row.child_count, 0);
     }
 
     /// Promotion is kind-filtered: a regular row's id must not get its

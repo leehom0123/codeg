@@ -43,7 +43,6 @@ export const SIDEBAR_SECTION_IDS = [
   "assistants",
   "folders",
   "chats",
-  "btw",
   "recent",
 ] as const
 
@@ -67,7 +66,7 @@ export type SidebarSectionKey = (typeof SIDEBAR_SECTION_KEYS)[number]
  */
 export type SidebarSectionOrder = readonly SidebarSectionId[]
 
-/** The assistants, then Folders, then Chat, then btw and Recent. */
+/** The assistants, then Folders, then Chat, then Recent. */
 export const DEFAULT_SECTION_ORDER: SidebarSectionOrder = SIDEBAR_SECTION_IDS
 
 /** Collapsed state of the top-level sidebar sections. Absent key = expanded
@@ -77,7 +76,6 @@ export interface SidebarSectionCollapsed {
   assistants?: boolean
   folders?: boolean
   chats?: boolean
-  btw?: boolean
   recent?: boolean
 }
 

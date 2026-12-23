@@ -2463,8 +2463,7 @@
       "sectionAssistants": "助手",
       "timeGroupPrioritiesTooltip": "包含当前正在执行的任务",
       "recentGroupingModeTime": "切换为时间分组",
-      "recentGroupingModeFlat": "切换为平铺列表",
-      "sectionBtw": "侧问"
+      "recentGroupingModeFlat": "切换为平铺列表"
     },
     "conversation": {
       "reloadFailed": "会话重新加载失败：{message}",

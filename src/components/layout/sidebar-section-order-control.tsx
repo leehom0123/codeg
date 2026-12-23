@@ -83,9 +83,7 @@ export function SidebarSectionOrderControl({
         ? t("sectionFolders")
         : id === "chats"
           ? t("sectionChats")
-          : id === "btw"
-            ? t("sectionBtw")
-            : t("sectionRecent")
+          : t("sectionRecent")
 
   const move = (id: SidebarSectionId, delta: number, viaKeyboard: boolean) => {
     if (viaKeyboard) pendingFocusRef.current = id

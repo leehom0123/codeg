@@ -2463,8 +2463,7 @@
       "sectionAssistants": "Assistants",
       "timeGroupPrioritiesTooltip": "Includes active sessions currently running",
       "recentGroupingModeTime": "Switch to time grouping",
-      "recentGroupingModeFlat": "Switch to flat list",
-      "sectionBtw": "Btw"
+      "recentGroupingModeFlat": "Switch to flat list"
     },
     "conversation": {
       "reloadFailed": "Failed to reload conversation: {message}",

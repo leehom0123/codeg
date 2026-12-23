@@ -2463,8 +2463,7 @@
       "sectionAssistants": "어시스턴트",
       "timeGroupPrioritiesTooltip": "현재 실행 중인 세션이 포함됩니다",
       "recentGroupingModeTime": "시간별 그룹으로 전환",
-      "recentGroupingModeFlat": "일반 목록으로 전환",
-      "sectionBtw": "부가 질문"
+      "recentGroupingModeFlat": "일반 목록으로 전환"
     },
     "conversation": {
       "reloadFailed": "대화 다시 불러오기 실패: {message}",

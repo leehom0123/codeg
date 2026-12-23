@@ -17,7 +17,7 @@
 | feat/session-messaging | 独立会话创建、通信、运行时选项；协作关联已删除 | [#1207](https://github.com/spacering-net/codeg/pull/1207) open | 已合入，默认开启通信，复用 ACP 投递回执；conversation_collaborator 整链移除 b9801f736 |
 | feat/session-history | 分页和关键词查询历史 | [#1313](https://github.com/spacering-net/codeg/pull/1313) 草稿 | 独立交付，已合入 |
 | feat/delegation-delivery-core | 委派结果持久回投和持续上报 | [#1302](https://github.com/spacering-net/codeg/pull/1302) 草稿 | 已合入，依赖 #1207。由 feat/delegation-result-delivery 接续演进 |
-| feat/delegation-result-delivery | 回投持久化重写、会话进度区 | [#1302](https://github.com/spacering-net/codeg/pull/1302) 草稿 | custom 0.50.1 合入；含旧 delivery-core 与 stacked 的重写；独立协作关联已随 b9801f736 移除；结果合批待做 |
+| feat/delegation-result-delivery | 回投持久化重写、会话进度区 | [#1302](https://github.com/spacering-net/codeg/pull/1302) 草稿 | custom 0.50.1 合入；含旧 delivery-core 与 stacked 的重写；独立协作关联已随 b9801f736 移除；结果合批与回投卡片渲染已完成，随 c607557d0 合入 release/custom |
 | feat/session-progress-stacked | 会话 Brief、Digest（原手动协作关联已删） | [#1303](https://github.com/spacering-net/codeg/pull/1303) 草稿 | 已合入，依赖 #1302。0.50.1 起 Brief/Digest 并入协作页签；关联 UI 移除、组件更名 SessionProgress（9534661be） |
 | feat/delegation-model-options | 委派时指定模型和推理档位 | [#1304](https://github.com/spacering-net/codeg/pull/1304) 草稿 | 已合入，依赖 #1302，复用 list_agent_options 与 ACP 启动配置 |
 | fix/personal-agent-aux-path | Windows 兼容的个人助理侧栏目录 | 无 | 已随上游同步合入 |

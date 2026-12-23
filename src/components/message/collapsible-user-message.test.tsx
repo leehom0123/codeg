@@ -149,7 +149,7 @@ describe("splitSessionMessageSource", () => {
       [item(10, first, bodyA), item(11, second, bodyB)].join("\n\n---\n\n")
     expect(splitSessionMessageSource([{ type: "text", text }])).toEqual({
       source: null,
-      batch: ["10", "11"],
+      batch: { start: 0, sources: ["10", "11"] },
       parts: [
         { type: "text", text: bodyA },
         { type: "text", text: bodyB },

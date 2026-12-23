@@ -58,12 +58,16 @@ pub async fn enqueue(
     Ok(id)
 }
 
-async fn ensure_live<C: ConnectionTrait>(db: &C, id: i32) -> Result<(), DbErr> {
-    let row = conversation::Entity::find_by_id(id)
+pub(crate) async fn is_live<C: ConnectionTrait>(db: &C, id: i32) -> Result<bool, DbErr> {
+    Ok(conversation::Entity::find_by_id(id)
         .filter(conversation::Column::DeletedAt.is_null())
         .one(db)
-        .await?;
-    if row.is_none() {
+        .await?
+        .is_some())
+}
+
+async fn ensure_live<C: ConnectionTrait>(db: &C, id: i32) -> Result<(), DbErr> {
+    if !is_live(db, id).await? {
         return Err(DbErr::Custom(format!(
             "conversation {id} not found or deleted"
         )));
@@ -121,27 +125,54 @@ pub async fn queued(db: &DatabaseConnection) -> Result<Vec<session_message::Mode
         .await
 }
 
-/// Compare-and-set prevents competing dispatchers from accepting the same row.
 /// Rows a delegation result wrote. `deliver_in_tx` stamps them so batched
 /// dispatch can tell a delegation result from a directed reply (also
 /// result-bearing) and from user messages without a schema change.
 pub const DELEGATION_RESULT_MODE: &str = "delegation_result";
 
+/// Compare-and-set prevents competing dispatchers from accepting the same row.
 pub async fn claim(db: &DatabaseConnection, row: &session_message::Model) -> Result<bool, DbErr> {
-    claim_in_tx(db, row, "in_flight").await
+    claim_in_tx(db, row, None).await
 }
 
-/// CAS a queued row (matched by id and `updated_at`) to `to` on any connection.
+/// Claim the observed queued row and, for a new prompt, attach it atomically.
 pub(crate) async fn claim_in_tx<C: ConnectionTrait>(
     db: &C,
     row: &session_message::Model,
-    to: &str,
+    turn_id: Option<&str>,
 ) -> Result<bool, DbErr> {
-    let result = transition_update(row.id, "queued", to, None)
-        .filter(session_message::Column::UpdatedAt.eq(row.updated_at))
+    use sea_orm::sea_query::Expr;
+    let result = queued_snapshot_update(row, "in_flight", None)
+        .col_expr(session_message::Column::RecipientTurnId, Expr::value(turn_id))
         .exec(db)
         .await?;
     Ok(result.rows_affected == 1)
+}
+
+fn queued_snapshot_update(
+    row: &session_message::Model,
+    to: &str,
+    error: Option<String>,
+) -> sea_orm::UpdateMany<session_message::Entity> {
+    transition_update(row.id, "queued", to, error)
+        .filter(session_message::Column::ConversationId.eq(row.conversation_id))
+        .filter(session_message::Column::SenderConversationId.eq(row.sender_conversation_id))
+        .filter(session_message::Column::RecipientTurnId.is_null())
+        .filter(session_message::Column::UpdatedAt.eq(row.updated_at))
+}
+
+pub async fn fail_queued_delivery(
+    db: &DatabaseConnection,
+    rows: &[session_message::Model],
+    reason: &str,
+) -> Result<(), DbErr> {
+    let txn = begin_write(db).await?;
+    for row in rows {
+        queued_snapshot_update(row, "failed", Some(reason.into()))
+            .exec(&txn)
+            .await?;
+    }
+    txn.commit().await
 }
 
 pub async fn transition(
@@ -194,6 +225,7 @@ pub async fn defer_as_queue(db: &DatabaseConnection, id: i32) -> Result<(), DbEr
         )
         .filter(session_message::Column::Id.eq(id))
         .filter(session_message::Column::Status.eq("in_flight"))
+        .filter(session_message::Column::RecipientTurnId.is_null())
         .exec(db)
         .await?;
     Ok(())

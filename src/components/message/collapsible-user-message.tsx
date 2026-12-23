@@ -82,7 +82,7 @@ function SessionMessageSource({
 export function splitSessionMessageSource(parts: AdaptedContentPart[]): {
   source: string | null
   anchor?: SessionMessageAnchor
-  batch?: string[]
+  batch?: { start: number; sources: string[] }
   parts: AdaptedContentPart[]
 } {
   const index = parts.findIndex((part) => part.type === "text")
@@ -91,8 +91,7 @@ export function splitSessionMessageSource(parts: AdaptedContentPart[]): {
 
   const batch = parseSessionMessageBatch(part.text)
   if (batch && batch.items.length > 0) {
-    // One bubble: every sender labeled in the header, the bodies rendered in
-    // order where the envelope stood.
+    // Keep the positions of the result blocks among any other content parts.
     const cleaned = parts.slice()
     cleaned.splice(
       index,
@@ -101,7 +100,7 @@ export function splitSessionMessageSource(parts: AdaptedContentPart[]): {
     )
     return {
       source: null,
-      batch: batch.items.map((item) => item.source),
+      batch: { start: index, sources: batch.items.map((item) => item.source) },
       parts: cleaned,
     }
   }
@@ -132,8 +131,9 @@ export const CollapsibleUserMessage = memo(function CollapsibleUserMessage({
   const locale = useLocale()
   const t = useTranslations("Folder.chat.messageList")
   const message = useMemo(() => splitSessionMessageSource(parts), [parts])
+  const batch = message.batch
   const receivedAt =
-    (message.source || message.batch) && timestamp ? Date.parse(timestamp) : NaN
+    (message.source || batch) && timestamp ? Date.parse(timestamp) : NaN
   const { contentRef, contentId, isOverflowing, expanded, toggle } =
     useCollapsibleOverflow<HTMLDivElement>(message.parts)
 
@@ -141,17 +141,10 @@ export const CollapsibleUserMessage = memo(function CollapsibleUserMessage({
 
   return (
     <>
-      {(message.source || message.batch) && (
+      {(message.source || Number.isFinite(receivedAt)) && (
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          {message.batch ? (
-            message.batch.map((source, index) => (
-              <SessionMessageSource key={index} id={source} />
-            ))
-          ) : (
-            <SessionMessageSource
-              id={message.source!}
-              anchor={message.anchor}
-            />
+          {message.source && (
+            <SessionMessageSource id={message.source} anchor={message.anchor} />
           )}
           {Number.isFinite(receivedAt) && (
             <time
@@ -179,7 +172,32 @@ export const CollapsibleUserMessage = memo(function CollapsibleUserMessage({
           clipped && isOverflowing && "collapsed-content-fade"
         )}
       >
-        <ContentPartsRenderer parts={message.parts} role="user" />
+        {batch ? (
+          <>
+            <ContentPartsRenderer
+              parts={message.parts.slice(0, batch.start)}
+              role="user"
+            />
+            {batch.sources.map((source, index) => (
+              <div key={index} className="min-w-0">
+                <SessionMessageSource id={source} />
+                <ContentPartsRenderer
+                  parts={message.parts.slice(
+                    batch.start + index,
+                    batch.start + index + 1
+                  )}
+                  role="user"
+                />
+              </div>
+            ))}
+            <ContentPartsRenderer
+              parts={message.parts.slice(batch.start + batch.sources.length)}
+              role="user"
+            />
+          </>
+        ) : (
+          <ContentPartsRenderer parts={message.parts} role="user" />
+        )}
       </div>
       {isOverflowing && (
         <button

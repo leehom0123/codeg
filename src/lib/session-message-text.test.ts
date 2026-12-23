@@ -64,6 +64,11 @@ describe("parseSessionMessageBatch", () => {
       [item(10, ID_A, tricky), item(11, ID_B, "b")]
     )
     expect(parseSessionMessageBatch(text)?.items[0]?.text).toBe(tricky)
+    const crlf = envelope(
+      [ID_A, ID_B],
+      [item(10, ID_A, "一\n二"), item(11, ID_B, "末")]
+    ).replaceAll("\n", "\r\n")
+    expect(parseSessionMessageBatch(crlf)?.items[0]?.text).toBe("一\n二")
   })
 
   it("rejects a malformed batch so the text renders plain", () => {
@@ -78,12 +83,14 @@ describe("parseSessionMessageBatch", () => {
       [item(10, ID_B, "x"), item(11, ID_A, "y")]
     )
     expect(parseSessionMessageBatch(swapped)).toBeNull()
+    expect(batchMessageIds(swapped)).toEqual([])
     // A byte count that cuts mid-body.
     const lying =
       `[Codeg delegation results; count 2; messages ${ID_A}, ${ID_B}]\n\n` +
       `[Codeg message from conversation 10; message ${ID_A}; bytes 999]\n\nshort\n\n---\n\n` +
       item(11, ID_B, "y")
     expect(parseSessionMessageBatch(lying)).toBeNull()
+    expect(batchMessageIds(lying)).toEqual([])
     // A single message is not a batch.
     expect(parseSessionMessageBatch(single)).toBeNull()
     expect(batchMessageIds(single)).toEqual([])

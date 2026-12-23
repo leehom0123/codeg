@@ -28,7 +28,7 @@ pub struct MessageProvenance {
 /// `mode`: delegation results take part in batched dispatch, directed replies
 /// answer one specific message and always ship alone.
 #[derive(Clone, Copy)]
-pub enum ResultDeliveryKind {
+enum ResultDeliveryKind {
     Delegation,
     DirectedReply,
 }
@@ -116,28 +116,25 @@ async fn begin_with_state(
     let mut batch_head: Option<&session_message::Model> = None;
     if let TurnInputs::Queued(rows) = inputs {
         let mut ids = std::collections::HashSet::new();
+        if !queue::is_live(&txn, conversation_id).await? {
+            txn.rollback().await?;
+            return Ok(None);
+        }
         for row in rows {
             if !ids.insert(row.id) {
                 return Err(DbErr::Custom("duplicate row in one batch".into()));
             }
-            if row.conversation_id != conversation_id {
+            if row.conversation_id != conversation_id
+                || !queue::is_live(&txn, row.sender_conversation_id).await?
+            {
                 txn.rollback().await?;
                 return Ok(None);
             }
-            let bound = queue::claim_in_tx(&txn, row, "in_flight").await?;
+            let bound = queue::claim_in_tx(&txn, row, Some(&turn_id)).await?;
             if !bound {
                 txn.rollback().await?;
                 return Ok(None);
             }
-            session_message::Entity::update_many()
-                .col_expr(
-                    session_message::Column::RecipientTurnId,
-                    Expr::value(turn_id.clone()),
-                )
-                .filter(session_message::Column::Id.eq(row.id))
-                .filter(session_message::Column::Status.eq("in_flight"))
-                .exec(&txn)
-                .await?;
             if batch_head.map_or(true, |head| {
                 (row.hop, row.id) > (head.hop, head.id)
             }) {
@@ -226,6 +223,29 @@ pub async fn delegation_result(
 
 /// Transition at the connection's actual prompt boundary, before CLI delivery.
 pub async fn activate(db: &DatabaseConnection, turn_id: &str) -> Result<(), DbErr> {
+    activate_in_tx(db, turn_id).await
+}
+
+pub async fn activate_queued(
+    db: &DatabaseConnection,
+    turn_id: &str,
+    conversation_id: i32,
+) -> Result<(), DbErr> {
+    let txn = queue::begin_write(db).await?;
+    activate_in_tx(&txn, turn_id).await?;
+    conversation::Entity::update_many()
+        .col_expr(
+            conversation::Column::Status,
+            Expr::value(conversation::ConversationStatus::InProgress),
+        )
+        .col_expr(conversation::Column::UpdatedAt, Expr::value(Utc::now()))
+        .filter(conversation::Column::Id.eq(conversation_id))
+        .exec(&txn)
+        .await?;
+    txn.commit().await
+}
+
+async fn activate_in_tx<C: ConnectionTrait>(db: &C, turn_id: &str) -> Result<(), DbErr> {
     let updated = conversation_turn::Entity::update_many()
         .col_expr(conversation_turn::Column::State, Expr::value("in_flight"))
         .filter(conversation_turn::Column::TurnId.eq(turn_id))
@@ -248,6 +268,25 @@ pub async fn release_admitted_delivery(
     reason: &str,
 ) -> Result<(), DbErr> {
     let txn = queue::begin_write(db).await?;
+    if let Some(turn) = conversation_turn::Entity::find_by_id(turn_id).one(&txn).await? {
+        if delegation_delivery::Entity::find_by_id(turn.conversation_id)
+            .one(&txn)
+            .await?
+            .is_some_and(|policy| policy.first_turn_id == turn_id)
+        {
+            return txn.rollback().await;
+        }
+    }
+    release_admitted_in_tx(&txn, turn_id, reason, None).await?;
+    txn.commit().await
+}
+
+async fn release_admitted_in_tx<C: ConnectionTrait>(
+    txn: &C,
+    turn_id: &str,
+    reason: &str,
+    observed_ids: Option<&[i32]>,
+) -> Result<(), DbErr> {
     let turned = conversation_turn::Entity::update_many()
         .col_expr(conversation_turn::Column::State, Expr::value("interrupted"))
         .col_expr(
@@ -256,13 +295,12 @@ pub async fn release_admitted_delivery(
         )
         .filter(conversation_turn::Column::TurnId.eq(turn_id))
         .filter(conversation_turn::Column::State.eq("admitted"))
-        .exec(&txn)
+        .exec(txn)
         .await?;
     if turned.rows_affected != 1 {
-        txn.rollback().await?;
         return Ok(());
     }
-    session_message::Entity::update_many()
+    let mut release = session_message::Entity::update_many()
         .col_expr(session_message::Column::Status, Expr::value("queued"))
         .col_expr(
             session_message::Column::RecipientTurnId,
@@ -270,10 +308,12 @@ pub async fn release_admitted_delivery(
         )
         .col_expr(session_message::Column::UpdatedAt, Expr::value(Utc::now()))
         .filter(session_message::Column::RecipientTurnId.eq(turn_id))
-        .filter(session_message::Column::Status.eq("in_flight"))
-        .exec(&txn)
-        .await?;
-    txn.commit().await
+        .filter(session_message::Column::Status.eq("in_flight"));
+    if let Some(ids) = observed_ids {
+        release = release.filter(session_message::Column::Id.is_in(ids.iter().copied()));
+    }
+    release.exec(txn).await?;
+    Ok(())
 }
 
 pub async fn active<C: ConnectionTrait>(
@@ -547,7 +587,7 @@ async fn deliver_in_tx<C: ConnectionTrait>(
 #[derive(Clone)]
 pub struct RecoverySnapshot {
     turns: Vec<String>,
-    messages: Vec<i32>,
+    messages: Vec<(i32, chrono::DateTime<Utc>)>,
 }
 
 pub async fn capture_recovery(
@@ -564,12 +604,12 @@ pub async fn capture_recovery(
         .map(|turn| turn.turn_id)
         .collect();
     let messages = session_message::Entity::find()
-        .filter(session_message::Column::Status.eq("in_flight"))
+        .filter(session_message::Column::Status.is_in(["dispatching", "in_flight", "received"]))
         .filter(session_message::Column::UpdatedAt.lte(before))
         .all(&txn)
         .await?
         .into_iter()
-        .map(|message| message.id)
+        .map(|message| (message.id, message.updated_at))
         .collect();
     txn.commit().await?;
     Ok(RecoverySnapshot { turns, messages })
@@ -591,75 +631,91 @@ pub async fn recover_captured(
     for turn in finished {
         complete(db, &turn.turn_id, "end_turn", "").await?;
     }
-    if !snapshot.turns.is_empty() {
-        // An `admitted` turn whose rows a restart found bound (a batch whose
-        // prompt never reached the connection loop) releases whole: its rows
-        // were never outside this process. `in_flight` turns may have crossed
-        // the CLI boundary and stay interrupted. A delegation's first admitted
-        // turn is held by a live prompt's `pending_delivery`, so it stays
-        // interrupted too.
-        let first_turns: std::collections::HashSet<String> = delegation_delivery::Entity::find()
-            .all(db)
+    let txn = queue::begin_write(db).await?;
+    let observed: std::collections::HashMap<_, _> =
+        snapshot.messages.into_iter().collect();
+    let rows = if observed.is_empty() {
+        Vec::new()
+    } else {
+        session_message::Entity::find()
+            .filter(session_message::Column::Id.is_in(observed.keys().copied()))
+            .all(&txn)
             .await?
-            .into_iter()
-            .map(|policy| policy.first_turn_id)
-            .collect();
-        let snapshot_set: std::collections::HashSet<&String> =
-            snapshot.turns.iter().collect();
-        let admitted: Vec<String> = conversation_turn::Entity::find()
-            .all(db)
+    };
+    // A retry can see the same message ID in a new delivery attempt.
+    let rows: Vec<_> = rows
+        .into_iter()
+        .filter(|row| observed.get(&row.id) == Some(&row.updated_at))
+        .collect();
+    let turns = if snapshot.turns.is_empty() {
+        Vec::new()
+    } else {
+        conversation_turn::Entity::find()
+            .filter(conversation_turn::Column::TurnId.is_in(snapshot.turns))
+            .filter(conversation_turn::Column::State.is_in(["admitted", "in_flight"]))
+            .all(&txn)
             .await?
-            .into_iter()
-            .filter(|turn| {
-                turn.state == "admitted"
-                    && snapshot_set.contains(&turn.turn_id)
-                    && !first_turns.contains(&turn.turn_id)
-            })
-            .map(|turn| turn.turn_id)
-            .collect();
-        let interrupt: Vec<String> = snapshot
-            .turns
+    };
+    let mut released = std::collections::HashSet::new();
+    for turn in turns {
+        let ids: Vec<_> = rows
             .iter()
-            .filter(|id| !admitted.contains(id))
-            .cloned()
+            .filter(|row| {
+                row.status == "in_flight"
+                    && row.recipient_turn_id.as_deref() == Some(turn.turn_id.as_str())
+            })
+            .map(|row| row.id)
             .collect();
-        if !interrupt.is_empty() {
+        // Replaying a first prompt would orphan the durable delegation policy.
+        let can_release = turn.state == "admitted" && !ids.is_empty()
+            && delegation_delivery::Entity::find_by_id(turn.conversation_id)
+                .one(&txn)
+                .await?
+                .is_none_or(|policy| policy.first_turn_id != turn.turn_id);
+        if can_release {
+            release_admitted_in_tx(
+                &txn,
+                &turn.turn_id,
+                "delivery_not_activated_after_restart",
+                Some(&ids),
+            )
+            .await?;
+            released.extend(ids);
+        } else {
             conversation_turn::Entity::update_many()
                 .col_expr(conversation_turn::Column::State, Expr::value("interrupted"))
                 .col_expr(
                     conversation_turn::Column::StopReason,
                     Expr::value("delivery_unconfirmed_after_restart"),
                 )
-                .filter(conversation_turn::Column::TurnId.is_in(interrupt))
-                .filter(conversation_turn::Column::State.is_in(["admitted", "in_flight"]))
-                .exec(db)
-                .await?;
-        }
-        for turn_id in admitted {
-            release_admitted_delivery(db, &turn_id, "delivery_not_activated_after_restart")
+                .filter(conversation_turn::Column::TurnId.eq(turn.turn_id))
+                .exec(&txn)
                 .await?;
         }
     }
-    if !snapshot.messages.is_empty() {
-        let txn = db.begin().await?;
-        session_message::Entity::update_many()
-            .col_expr(session_message::Column::Status, Expr::value("queued"))
-            .col_expr(session_message::Column::RecipientTurnId, Expr::value(None::<String>))
+    for row in rows.into_iter().filter(|row| !released.contains(&row.id)) {
+        let (status, error) = match row.status.as_str() {
+            "dispatching" => ("queued", None),
+            "in_flight" | "received" => (
+                "interrupted",
+                Some("delivery unconfirmed: CLI may have accepted it before Codeg stopped; not automatically replayed"),
+            ),
+            _ => continue,
+        };
+        let mut update = session_message::Entity::update_many()
+            .col_expr(session_message::Column::Status, Expr::value(status))
+            .col_expr(session_message::Column::Error, Expr::value(error))
             .col_expr(session_message::Column::UpdatedAt, Expr::value(Utc::now()))
-            .filter(session_message::Column::Id.is_in(snapshot.messages.iter().copied()))
-            .filter(session_message::Column::Status.eq("dispatching"))
-            .exec(&txn)
-            .await?;
-        session_message::Entity::update_many()
-            .col_expr(session_message::Column::Status, Expr::value("interrupted"))
-            .col_expr(session_message::Column::Error, Expr::value("delivery unconfirmed: CLI may have accepted it before Codeg stopped; not automatically replayed"))
-            .col_expr(session_message::Column::UpdatedAt, Expr::value(Utc::now()))
-            .filter(session_message::Column::Id.is_in(snapshot.messages))
-            .filter(session_message::Column::Status.is_in(["in_flight", "received"]))
-            .exec(&txn)
-            .await?;
-        txn.commit().await?;
+            .filter(session_message::Column::Id.eq(row.id));
+        if status == "queued" {
+            update = update.col_expr(
+                session_message::Column::RecipientTurnId,
+                Expr::value(None::<String>),
+            );
+        }
+        update.exec(&txn).await?;
     }
+    txn.commit().await?;
     Ok(())
 }
 
@@ -670,6 +726,87 @@ mod tests {
         db::test_helpers::{fresh_in_memory_db, seed_conversation, seed_folder},
         models::AgentType,
     };
+
+    async fn queue_two(
+        db: &DatabaseConnection,
+        sender: i32,
+        recipient: i32,
+    ) -> Vec<session_message::Model> {
+        for body in ["first", "second"] {
+            queue::enqueue(db, sender, recipient, body.into(), "queue".into(), false)
+                .await
+                .unwrap();
+        }
+        queue::queued(db).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn queued_admission_rolls_back_when_the_second_claim_loses() {
+        let db = fresh_in_memory_db().await;
+        let folder = seed_folder(&db, "/tmp/queued-admission-cas").await;
+        let sender = seed_conversation(&db, folder, AgentType::Codex).await;
+        let recipient = seed_conversation(&db, folder, AgentType::ClaudeCode).await;
+        let rows = queue_two(&db.conn, sender, recipient).await;
+        assert!(queue::claim(&db.conn, &rows[1]).await.unwrap());
+        assert_eq!(admit_queued(&db.conn, recipient, &rows).await.unwrap(), None);
+        assert_eq!(queue::queued(&db.conn).await.unwrap(), rows[..1]);
+        let claimed = session_message::Entity::find_by_id(rows[1].id)
+            .one(&db.conn).await.unwrap().unwrap();
+        assert_eq!(claimed.status, "in_flight");
+        assert!(claimed.recipient_turn_id.is_none());
+        assert!(conversation_turn::Entity::find().all(&db.conn).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn recovery_releases_admitted_inputs_without_touching_a_new_attempt() {
+        let db = fresh_in_memory_db().await;
+        let folder = seed_folder(&db, "/tmp/queued-recovery").await;
+        let sender = seed_conversation(&db, folder, AgentType::Codex).await;
+        let recipient = seed_conversation(&db, folder, AgentType::ClaudeCode).await;
+        let rows = queue_two(&db.conn, sender, recipient).await;
+        let first = admit_queued(&db.conn, recipient, &rows).await.unwrap().unwrap();
+        let old = capture_recovery(&db.conn, Utc::now()).await.unwrap();
+        recover_captured(&db.conn, old.clone()).await.unwrap();
+        let queued = queue::queued(&db.conn).await.unwrap();
+        assert_eq!(queued.len(), 2);
+        assert!(queued.iter().all(|row| row.recipient_turn_id.is_none()));
+        let second = admit_queued(&db.conn, recipient, &queued).await.unwrap().unwrap();
+        release_admitted_delivery(&db.conn, &first, "late_release").await.unwrap();
+        recover_captured(&db.conn, old).await.unwrap();
+        let rows = session_message::Entity::find().all(&db.conn).await.unwrap();
+        assert!(rows.iter().all(|row| row.status == "in_flight"
+            && row.recipient_turn_id.as_deref() == Some(second.as_str())));
+        activate_queued(&db.conn, &second, recipient).await.unwrap();
+        recover(&db.conn).await.unwrap();
+        assert!(session_message::Entity::find().all(&db.conn).await.unwrap()
+            .iter().all(|row| row.status == "interrupted"));
+    }
+
+    #[tokio::test]
+    async fn recovery_does_not_release_a_delegations_first_prompt() {
+        let db = fresh_in_memory_db().await;
+        let folder = seed_folder(&db, "/tmp/queued-first-prompt").await;
+        let parent = seed_conversation(&db, folder, AgentType::Codex).await;
+        let child = seed_conversation(&db, folder, AgentType::ClaudeCode).await;
+        let rows = queue_two(&db.conn, parent, child).await;
+        assert!(queue::claim(&db.conn, &rows[0]).await.unwrap());
+        let turn = admit(&db.conn, child, Some(&rows[0].message_id), Some(&DeliveryPolicy {
+            parent_conversation_id: parent, notify_mode: "deliver".into(), follow: true,
+        })).await.unwrap();
+        release_admitted_delivery(&db.conn, &turn, "not_a_queue_admission").await.unwrap();
+        assert_eq!(
+            delegation_result(&db.conn, child).await.unwrap().unwrap().state,
+            "admitted"
+        );
+        recover(&db.conn).await.unwrap();
+        let recorded = delegation_result(&db.conn, child).await.unwrap().unwrap();
+        assert_eq!(recorded.turn_id, turn);
+        assert_eq!(recorded.state, "interrupted");
+        let input = session_message::Entity::find_by_id(rows[0].id)
+            .one(&db.conn).await.unwrap().unwrap();
+        assert_eq!(input.status, "interrupted");
+        assert_eq!(queue::queued(&db.conn).await.unwrap(), rows[1..]);
+    }
 
     #[tokio::test]
     async fn three_deliver_tasks_queue_results_after_parent_turn_ends() {
@@ -702,7 +839,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reconcile_committed_first_result_repairs_missing_message_once() {        let db = fresh_in_memory_db().await;
+    async fn reconcile_committed_first_result_repairs_missing_message_once() {
+        let db = fresh_in_memory_db().await;
         let folder = seed_folder(&db, "/tmp/reconcile-delivery").await;
         let parent = seed_conversation(&db, folder, AgentType::ClaudeCode).await;
         let child = seed_conversation(&db, folder, AgentType::Codex).await;

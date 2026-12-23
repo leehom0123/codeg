@@ -744,11 +744,10 @@ function computeLineDiff(
 function extractUserMessage(turn: MessageTurn): string {
   for (const block of turn.blocks) {
     if (block.type === "text" && block.text) {
-      // A merged batch previews by its first result body; a single message by
-      // its stripped body.
+      // Use only result text for the same bounded preview as a single prompt.
       const batch = parseSessionMessageBatch(block.text)
       const raw =
-        (batch ? batch.items[0]?.text : undefined) ??
+        batch?.items.map((item) => item.text).join("\n\n") ??
         parseSessionMessageText(block.text)?.text ??
         block.text
       const text = raw.trim()

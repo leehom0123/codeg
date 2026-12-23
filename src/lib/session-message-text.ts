@@ -29,24 +29,41 @@ export type SessionMessageSourceItem = {
 export function parseSessionMessageBatch(text: string): {
   items: SessionMessageSourceItem[]
 } | null {
+  text = text.replaceAll("\r\n", "\n")
   const envelope = text.match(batchHeader)
   if (!envelope) return null
   const count = Number(envelope[1])
   const ids = envelope[2]!.split(", ")
-  if (!Number.isInteger(count) || count < 2 || ids.length !== count) return null
+  if (
+    !Number.isInteger(count) ||
+    count < 2 ||
+    count > 8 ||
+    ids.length !== count ||
+    new Set(ids).size !== count
+  )
+    return null
   const encoder = new TextEncoder()
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
   const bytes = encoder.encode(text.slice(envelope[0].length))
   const separator = encoder.encode("\n\n---\n\n")
   const items: SessionMessageSourceItem[] = []
   let offset = 0
   for (let index = 0; index < count; index++) {
-    const rest = new TextDecoder().decode(bytes.subarray(offset))
+    const rest = decoder.decode(bytes.subarray(offset))
     const header = rest.match(batchItemHeader)
     if (!header || header[2] !== ids[index]) return null
     const bodyStart = offset + encoder.encode(header[0]).length
-    const bodyEnd = bodyStart + Number(header[3])
-    const body = new TextDecoder().decode(bytes.subarray(bodyStart, bodyEnd))
-    if (encoder.encode(body).length !== Number(header[3])) return null
+    const bodyLength = Number(header[3])
+    const bodyEnd = bodyStart + bodyLength
+    if (!Number.isSafeInteger(bodyLength) || bodyEnd > bytes.length) return null
+    const payload = bytes.subarray(bodyStart, bodyEnd)
+    const body = decoder.decode(payload)
+    if (
+      !encoder
+        .encode(body)
+        .every((byte, position) => byte === payload[position])
+    )
+      return null
     // Same display rule as the single-message path: the `[Result from …]`
     // header is protocol framing, so the item shows plain text.
     const result = body.match(legacyResultHeader)
@@ -59,7 +76,7 @@ export function parseSessionMessageBatch(text: string): {
     offset = bodyEnd
     if (index + 1 < count) {
       const next = bytes.subarray(offset, offset + separator.length)
-      if (new TextDecoder().decode(next) !== "\n\n---\n\n") return null
+      if (decoder.decode(next) !== "\n\n---\n\n") return null
       offset += separator.length
     }
   }
@@ -70,7 +87,9 @@ export function parseSessionMessageBatch(text: string): {
 /** The message ids a merged batch carries, for jump-to-message matching. */
 export function batchMessageIds(text: string): string[] {
   const envelope = text.match(batchHeader)
-  return envelope ? envelope[2]!.split(", ") : []
+  return envelope && parseSessionMessageBatch(text)
+    ? envelope[2]!.split(", ")
+    : []
 }
 
 export function parseSessionMessageText(text: string): {

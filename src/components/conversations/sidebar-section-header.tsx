@@ -110,10 +110,10 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
   /**
    * When provided on the "folders" section, renders a sort menu as the LEFTMOST
    * action of the cluster: how the folder rows are ordered (the stored manual
-   * order or by last conversation time) and in which direction. Like the recent
-   * filter's "⋯", the trigger stays visible while a non-default mode is active,
-   * so an auto-sorted list never looks silently reordered. Must be referentially
-   * stable to preserve the memo.
+   * order or by last conversation time) and in which direction. The trigger
+   * shows and hides exactly like the rest of the cluster (hover/focus/touch) in
+   * every mode — no always-on state, so the section heads stay uniform. Must be
+   * referentially stable to preserve the memo.
    */
   folderSortMode?: SidebarFolderSortMode
   onFolderSortChange?: (mode: SidebarFolderSortMode) => void
@@ -390,15 +390,10 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
                     data-folder-sort-mode={folderSortMode ?? "manual"}
                     className={cn(
                       actionButtonClassName,
-                      // The modal menu kills the row hover; keep the trigger
-                      // visible under its own open menu.
-                      "data-[state=open]:opacity-100",
-                      // An active auto-sort is state the user must be able to
-                      // see without hovering; only "manual" (the default) hides
-                      // with the rest of the cluster.
-                      folderSortMode != null &&
-                        folderSortMode !== "manual" &&
-                        "opacity-100 text-sidebar-foreground/80"
+                      // The modal menu sets `pointer-events: none` on <body>
+                      // while open, which drops the row's hover — without this
+                      // the hover-revealed trigger fades out under its own menu.
+                      "data-[state=open]:opacity-100"
                     )}
                   >
                     <ArrowUpDown className="h-[0.875rem] w-[0.875rem]" />

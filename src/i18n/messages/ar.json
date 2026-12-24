@@ -184,7 +184,8 @@
       "sectionDescription": "المسافة بين لوحات مساحة العمل، مثل المحادثات والملفات والطرفية.",
       "options": {
         "compact": "مضغوط",
-        "roomy": "واسع"
+        "roomy": "واسع",
+        "medium": "متوسط"
       }
     },
     "chatAnimations": {
@@ -3818,7 +3819,8 @@
         "mentionGroupAssistant": "المساعدون",
         "mentionManageAssistants": "إدارة المساعدين…",
         "promptSuggestionHint": "المسافة للاستخدام",
-        "btwDescription": "اطرح سؤالاً جانبياً في نسخة من هذه المحادثة"
+        "btwDescription": "اطرح سؤالاً جانبياً في نسخة من هذه المحادثة",
+        "writeWhileOffline": "اكتب الآن وأرسل بعد الاتصال"
       },
       "messageQueue": {
         "addToQueue": "إضافة للقائمة",
@@ -6231,7 +6233,20 @@
     "versionChangedDescription": "لا تزال هذه الصفحة على الإصدار {version}. أعد تحميلها لاستخدام إصدار الخادم.",
     "reloadPage": "إعادة التحميل",
     "relayRefusedTitle": "رُفض الاتصال",
-    "relayRefusedDescription": "رفض Codeg على الحاسوب هذا الجهاز. أعد تحميل الصفحة للاتصال مجددًا؛ وإذا استمر الرفض، فاربط هذا الجهاز من جديد من الحاسوب."
+    "relayRefusedDescription": "رفض Codeg على الحاسوب هذا الجهاز. أعد تحميل الصفحة للاتصال مجددًا؛ وإذا استمر الرفض، فاربط هذا الجهاز من جديد من الحاسوب.",
+    "addAgain": "الإضافة من جديد",
+    "computerOffline": "{name} غير متصل",
+    "computerUnreachable": "تعذر الوصول إلى {name}",
+    "connecting": "جارٍ الاتصال…",
+    "deviceOffline": "هذا الجهاز غير متصل بالشبكة",
+    "phoneOffline": "الهاتف غير متصل بالشبكة",
+    "phoneRemovedDescription": "لم يعد الحاسوب يقبل هذا الهاتف. أضف الحاسوب من جديد لمتابعة استخدامه هنا.",
+    "phoneRemovedTitle": "تمت إزالة هذا الهاتف",
+    "reconnecting": "جارٍ إعادة الاتصال…",
+    "retry": "إعادة المحاولة",
+    "retrying": "جارٍ المحاولة…",
+    "serverUnreachable": "تعذر الوصول إلى الخادم",
+    "theComputer": "الحاسوب"
   },
   "RelayApp": {
     "uploadTooLarge": "لا يمكن رفع ملفات أكبر من 512 ميغابايت عند الوصول عبر المُرحِّل."
@@ -14750,7 +14765,10 @@
         "autoAnswerHint": "يسمح لهذا الامتداد بالرد على طلبات أذونات الوكلاء نيابةً عنك (يُحتسب خطافه و⁦permissions/respond⁩ كلاهما). عند الإيقاف لا تسري ردوده أبدًا وتصلك الطلبات كالمعتاد. يوفّره ⁦Codeg⁩.",
         "autoAnswerFailed": "تعذّر تغيير الرد التلقائي على الأذونات",
         "noOtherSettings": "لا توجد إعدادات أخرى.",
-        "fromCodeg": "مقدَّم من Codeg"
+        "fromCodeg": "مقدَّم من Codeg",
+        "keepPages": "إبقاء الصفحات مفتوحة في الخلفية",
+        "keepPagesFailed": "تعذّر تغيير إبقاء الصفحات مفتوحة",
+        "keepPagesHint": "عند الانتقال إلى صفحة أخرى تبقى صفحات هذا الامتداد كما تركتها، وتستمر في العمل واستخدام الذاكرة. عند الإيقاف تُغلق الصفحة فور مغادرتها ويُعاد تحميلها عند عودتك."
       },
       "logs": {
         "runtimeWithPid": "{runtime} · ⁦pid {pid}⁩",

@@ -2566,7 +2566,7 @@
   },
   {
     "name": "list_agent_options",
-    "description": "List a local agent's models, their reasoning levels, and permission modes. Use model_option_id / reasoning_option_id (or the plain slugs) when creating or delegating sessions.",
+    "description": "List a local agent's models, their reasoning levels, and permission modes, for creating or delegating sessions.",
     "inputSchema": {
       "type": "object",
       "required": ["agent_type"],
@@ -2664,7 +2664,7 @@
         "mode_id": {
           "type": "string",
           "pattern": "\\S",
-          "description": "A permission mode the target agent offers."
+          "description": "Permission mode the target offers; omit for same-agent (it inherits yours)."
         },
         "config_values": {
           "type": "object",
@@ -2841,7 +2841,7 @@
   },
   {
     "name": "read_session_history",
-    "description": "Read older turns of a codeg://session/<id> conversation without changing it: newest matching turns, chronological, with transcript IDs; page back with before=oldest_id. query is a literal case-insensitive match. IDs die if the transcript rewrites.",
+    "description": "Read older turns of a conversation without changing it: newest matching turns, chronological, with transcript IDs; page back with before=oldest_id. query is a literal case-insensitive match. IDs die if the transcript rewrites.",
     "inputSchema": {
       "type": "object",
       "required": ["session_id"],
@@ -2880,7 +2880,7 @@
   },
   {
     "name": "session_brief",
-    "description": "Your persistent session brief (max 12000 chars; shown in get_current_session and to children). Write it once the assignment is clear; after a changed turn update goal, decisions, status, blockers, next steps; re-read after compaction. edit: each oldText matches exactly once.",
+    "description": "Your persistent session brief (max 12000 chars; shown in get_current_session and to children). Write it once the assignment is clear; after a changed turn update goal, decisions, status, blockers, next steps; re-read after compaction. edit: each oldText matches once.",
     "inputSchema": {
       "type": "object",
       "properties": {

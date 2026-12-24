@@ -15311,6 +15311,12 @@
     "brief": "接手笔记"
   },
   "ProjectKnowledge": {
+    "planState": {
+      "todo": "待执行",
+      "doing": "执行中",
+      "done": "已完成",
+      "dropped": "已废弃"
+    },
     "title": "项目知识",
     "notes": "笔记",
     "plans": "计划",

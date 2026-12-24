@@ -2,7 +2,7 @@
 
 开发基准、冲突处理和发布版本规则见 [AGENTS.md](../AGENTS.md#分支与发布)。`origin` 指上游 `spacering-net/codeg`，`fork` 指 `leehom0123/codeg`。
 
-状态截至 2026-12-22（已同步上游 v0.57.0/v0.58.0/v0.58.1 并发 custom 0.58.2）。"自有提交"指不属于上游 main 的提交数。
+状态截至 2026-12-24（已同步上游 v0.59.0；custom 0.58.3 已发布，0.59.1 打包中）。"自有提交"指不属于上游 main 的提交数。2026-12-24 全部功能分支重切到上游 0.59.0（基底 61ad987e4）：diff 只含各自功能；协作线四个拆分 PR（#1207/#1302/#1303/#1304）关闭，合并为新 PR #1575。
 
 ### 已合入 release/custom
 
@@ -14,13 +14,13 @@
 | fix/sidebar-subsession-disclosure | 子会话折叠箭头配色修复 | [#1122](https://github.com/spacering-net/codeg/pull/1122) open | 已合入 custom；上游 PR 仍开着 |
 | feat/aux-collapsed-tab-rail | 辅助面板折叠 tab 栏 | [#1258](https://github.com/spacering-net/codeg/pull/1258) open | 已合入共享侧栏按钮更新 |
 | feat/project-knowledge | 共享项目笔记与计划；M1 知识进仓库、M2 项目待办 | [#1299](https://github.com/spacering-net/codeg/pull/1299) open | 已合入，知识页签共用侧栏按钮；M1/M2 在 8be8e19a2/bc4f784c8，MCP 工具表瘦身 360bef51f |
-| feat/session-messaging | 独立会话创建、通信、运行时选项；协作关联已删除 | [#1207](https://github.com/spacering-net/codeg/pull/1207) open | 已合入，默认开启通信，复用 ACP 投递回执；conversation_collaborator 整链移除 b9801f736 |
-| feat/session-history | 分页和关键词查询历史 | [#1313](https://github.com/spacering-net/codeg/pull/1313) 草稿 | 独立交付，已合入 |
-| feat/delegation-delivery-core | 委派结果持久回投和持续上报 | [#1302](https://github.com/spacering-net/codeg/pull/1302) 草稿 | 已合入，依赖 #1207。由 feat/delegation-result-delivery 接续演进 |
-| feat/delegation-result-delivery | 回投持久化重写、会话进度区 | [#1302](https://github.com/spacering-net/codeg/pull/1302) 草稿 | custom 0.50.1 合入；含旧 delivery-core 与 stacked 的重写；独立协作关联已随 b9801f736 移除；结果合批与回投卡片渲染已完成，随 c607557d0 合入 release/custom |
-| feat/session-progress-stacked | 会话 Brief、Digest（原手动协作关联已删） | [#1303](https://github.com/spacering-net/codeg/pull/1303) 草稿 | 已合入，依赖 #1302。0.50.1 起 Brief/Digest 并入协作页签；关联 UI 移除、组件更名 SessionProgress（9534661be） |
-| feat/delegation-model-options | 委派时指定模型和推理档位 | [#1304](https://github.com/spacering-net/codeg/pull/1304) 草稿 | 已合入，依赖 #1302，复用 list_agent_options 与 ACP 启动配置 |
-| feat/sidebar-folder-sort | 文件夹区排序菜单（手动/按最后会话时间，正倒序）与远端服务器行 | 无 | 已合入 c7ec1b615；含 F2 重命名快捷键与侧栏视口立即初始化修复 32e9dee70 |
+| feat/session-messaging | 独立会话创建、通信、运行时选项；协作关联已删除；重切后并入 pr/session-messaging 全家桶 | [#1575](https://github.com/spacering-net/codeg/pull/1575) open（取代 [#1207](https://github.com/spacering-net/codeg/pull/1207) closed） | 已合入，默认开启通信，复用 ACP 投递回执；conversation_collaborator 整链移除 b9801f736 |
+| feat/session-history | 分页和关键词查询历史 | [#1313](https://github.com/spacering-net/codeg/pull/1313) 草稿 | 独立交付，已合入；重切至 0.59.0 后 4 提交 |
+| feat/delegation-delivery-core | 委派结果持久回投和持续上报 | ~~#1302~~ closed，并入 #1575 | 已合入，依赖 #1207。由 feat/delegation-result-delivery 接续演进 |
+| feat/delegation-result-delivery | 回投持久化重写、会话进度区 | ~~#1302~~ closed，并入 #1575 | custom 0.50.1 合入；含旧 delivery-core 与 stacked 的重写；独立协作关联已随 b9801f736 移除；结果合批与回投卡片渲染已完成，随 c607557d0 合入 release/custom |
+| feat/session-progress-stacked | 会话 Brief、Digest（原手动协作关联已删） | ~~#1303~~ closed，并入 #1575 | 已合入，依赖 #1302。0.50.1 起 Brief/Digest 并入协作页签；关联 UI 移除、组件更名 SessionProgress（9534661be） |
+| feat/delegation-model-options | 委派时指定模型和推理档位 | ~~#1304~~ closed，并入 #1575 | 已合入，依赖 #1302，复用 list_agent_options 与 ACP 启动配置 |
+| feat/sidebar-folder-sort | 文件夹区排序菜单（手动/按最后会话时间，正倒序）与远端服务器行 | 无 | 已合入 c7ec1b615；含 F2 重命名快捷键与侧栏视口立即初始化修复 32e9dee70；排序按钮取消常亮改统一悬停显隐 e7bb37096 |
 | fix/personal-agent-aux-path | Windows 兼容的个人助理侧栏目录 | 无 | 已随上游同步合入 |
 | feat/windows-server-self-update | Windows 服务器版原地自更新（rename 交换 + spawn 重启 + 端口交接） | [#1462](https://github.com/spacering-net/codeg/pull/1462) 已合并 | 已并入上游 0.55.0（含上游后续的回滚加固），fork 分支已删；自 custom 0.54.1 起 Windows 服务器版可原地自更新 |
 

@@ -1,0 +1,79 @@
+name: Watch upstream release
+
+# Reports (never merges) a new upstream release: an issue carrying the upstream
+# notes and the upstream-changed files that overlap the custom-line files, so a
+# human decides when to integrate. Integrating = merge upstream/main into
+# release/custom, rebase the feature branches, push (build-custom.yml packages
+# on push).
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: watch-upstream-release
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: github.repository == 'leehom0123/codeg' && github.ref == 'refs/heads/release/custom'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: release/custom
+          fetch-depth: 0
+      - name: Report a newer upstream release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream=spacering-net/codeg
+          tag="$(gh api "repos/$upstream/releases/latest" --jq .tag_name)"
+          git fetch --no-tags "https://github.com/$upstream.git" "+refs/tags/v*:refs/tags/u-*"
+
+          # Newest upstream release whose commit is already in this branch's
+          # history (u-* mirrors upstream tags; --merged is the inclusion test).
+          known="$(git tag --merged HEAD -l 'u-v*' --sort=-v:refname | head -1)"
+          known="${known#u-v}"
+          [[ -n "$known" ]] || known=0.0.0
+
+          if [[ "$(printf '%s\n%s\n' "${tag#v}" "$known" | sort -V | tail -1)" != "${tag#v}" ]]; then
+            echo "upstream ${tag} is not newer than the merged v${known}"
+            exit 0
+          fi
+
+          # Files the release changed that our custom lines also own — the
+          # review surface for "absorbed? conflicting? retire our branch?".
+          overlap="$(git diff --name-only "refs/tags/u-v${known}..refs/tags/u-${tag#v}" 2>/dev/null |
+            grep -E 'src/components/(chat/message-input|conversations/)|src/stores/app-workspace-store|src-tauri/src/commands/(btw|session_info|project_)|src-tauri/crates/codeg-(acp/src/acp/(session_messages|fork|delegation)|core/src/(commands/project_|db/service/conversation_service)|protocol/src/acp/delegation)|apps/(codeg-mcp/src/(companion|tool_schema)|codeg-mcp/src/(companion|tool_schema))' || true)"
+
+          notes="$(gh api "repos/$upstream/releases/tags/$tag" --jq .body | head -c 4000)"
+          {
+            echo "## Upstream $tag"
+            echo
+            "状态：待执行"
+            echo
+            echo "定制线已并入的最新上游：v${known}。评估后集成：merge upstream/main 进 release/custom、重切功能分支、推送打包（build-custom.yml 自动出包）。"
+            echo
+            echo "### 与定制文件重叠的上游改动（重点评估区）"
+            echo '```'
+            echo "${overlap:-（无重叠）}"
+            echo '```'
+            echo
+            echo "<details><summary>上游发布说明</summary>"
+            echo
+            echo "$notes"
+            echo
+            echo "</details>"
+          } > body.md
+          gh issue create --repo leehom0123/codeg \
+            --title "Upstream $tag detected" \
+            --label upstream-release \
+            --body-file body.md

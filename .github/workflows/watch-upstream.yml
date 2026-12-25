@@ -44,7 +44,7 @@ jobs:
           known="${known#u-v}"
           [[ -n "$known" ]] || known=0.0.0
 
-          if [[ "$(printf '%s\n%s\n' "${tag#v}" "$known" | sort -V | tail -1)" != "${tag#v}" ]]; then
+          if [[ "${tag#v}" == "$known" ]] || [[ "$(printf '%s\n%s\n' "${tag#v}" "$known" | sort -V | tail -1)" != "${tag#v}" ]]; then
             echo "upstream ${tag} is not newer than the merged v${known}"
             exit 0
           fi
@@ -58,7 +58,7 @@ jobs:
           {
             echo "## Upstream $tag"
             echo
-            "状态：待执行"
+            echo "状态：待执行"
             echo
             echo "定制线已并入的最新上游：v${known}。评估后集成：merge upstream/main 进 release/custom、重切功能分支、推送打包（build-custom.yml 自动出包）。"
             echo

@@ -27,6 +27,7 @@
 | fix/mcp-tool-contracts | MCP 工具参数说明、任务长度校验和提问结果 | [#1592](https://github.com/spacering-net/codeg/pull/1592) open | 已合入 custom，独立上游修复基于 b024e43d8 |
 | fix/custom-mcp-contracts | 独立会话、消息回执、项目知识写入校验和工具清单 | 无 | 已合入 custom，包含上游修复分支 |
 | fix/custom-release-notes | 按版本读取仓库中的中文发布说明 | 无 | 已合入 custom，发布时读取 docs/releases/版本号.md |
+| fix/custom-updater-key | 桌面版验证定制版安装包签名 | 无 | 已合入 custom，桌面和服务器使用同一把定制版公钥 |
 
 ### 未合入 release/custom
 
@@ -37,7 +38,7 @@
 | feat/codeg-static-dir | CODEG_STATIC_DIR 加载 web 静态目录 | [#829](https://github.com/spacering-net/codeg/pull/829) open | 2 | 已淘汰：上游 main 已自行实现同一环境变量（bin/codeg_server.rs），fork 远端分支已删 |
 | feat/rename-session | MCP 重命名当前/子会话 | 无 | 1 | 已淘汰：内容已随 session-messaging 进 custom（补丁等价），fork 远端分支已删 |
 | fix/steer-turn-settings | Codex 转向/设置变更后的回合重启 | [#1298](https://github.com/spacering-net/codeg/pull/1298) closed 未合并 | 2 | 已淘汰：0.53 上游重写 steering/准入，补丁落点已不存在，fork 远端分支已删 |
-| feat/aux-subagent-panel-two-column | 子智能体面板双列布局 | 无 | 4 | 淘汰候选：2026-09-20 后无更新，未进 custom；确认不要双列布局后删 |
+| feat/aux-subagent-panel-two-column | 子智能体面板双列布局 | [#784](https://github.com/spacering-net/codeg/pull/784) 已关闭 | 4 | 已淘汰，未合入 custom。本地分支已删除，停止同步 |
 | pr/render-page | MCP 渲染可应答页面卡片 | [#1061](https://github.com/spacering-net/codeg/pull/1061) open | 3 | 贡献分支，不合即淘汰 |
 | integration/long-task | 长程协作联调 | 无 | — | 已淘汰：14 个独有提交全是被正式分支覆盖的中间版本，fork 远端分支已删 |
 

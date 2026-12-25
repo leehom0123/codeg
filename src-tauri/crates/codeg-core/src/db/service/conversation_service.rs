@@ -159,6 +159,9 @@ pub async fn create_with_delegation(
 }
 
 /// Create a side question with a locked title and the fork's existing session id.
+/// The row is a top-level conversation: the fork copies the parent's history,
+/// but the sidebar lists it among the folder's own conversations, not under
+/// the conversation the question came from.
 #[allow(clippy::too_many_arguments)]
 pub async fn create_btw_fork(
     conn: &DatabaseConnection,
@@ -168,7 +171,6 @@ pub async fn create_btw_fork(
     git_branch: Option<String>,
     parent_model: Option<String>,
     external_id: String,
-    parent_id: i32,
 ) -> Result<conversation::Model, DbError> {
     let mut model = new_conversation(
         folder_id,
@@ -180,7 +182,6 @@ pub async fn create_btw_fork(
     model.title_locked = Set(true);
     model.model = Set(parent_model);
     model.external_id = Set(Some(external_id));
-    model.parent_id = Set(Some(parent_id));
     model.status = Set(conversation::ConversationStatus::InProgress);
     Ok(model.insert(conn).await?)
 }
@@ -5311,7 +5312,6 @@ mod tests {
             None,
             Some("opus".into()),
             "fork-external-1".into(),
-            parent.id,
         )
         .await
         .expect("btw fork");
@@ -5319,23 +5319,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn btw_row_is_listed_under_its_parent() {
+    async fn btw_row_lists_as_its_own_conversation() {
         let db = fresh_in_memory_db().await;
         let folder = seed_folder(&db, "/tmp/codeg-btw-row-shape").await;
         let (parent_id, btw) = seed_parent_with_btw(&db.conn, folder).await;
         assert!(btw.title_locked, "the question is the name — no auto-retitle");
         assert_eq!(btw.kind, ConversationKind::Btw);
+        assert_eq!(btw.parent_id, None, "a side question is not a child row");
 
         let rows = list_all(&db.conn, None, None, None, None, None, false)
             .await
             .expect("list");
-        assert!(!rows.iter().any(|r| r.id == btw.id));
+        assert!(rows.iter().any(|r| r.id == btw.id));
         let parent_row = rows.iter().find(|r| r.id == parent_id).expect("parent row");
-        assert_eq!(parent_row.child_count, 1);
-        let children = list_children(&db.conn, parent_id).await.expect("children");
-        assert_eq!(children.len(), 1);
-        assert_eq!(children[0].id, btw.id);
-        assert_eq!(children[0].parent_id, Some(parent_id));
+        assert_eq!(parent_row.child_count, 0);
     }
 
     #[tokio::test]

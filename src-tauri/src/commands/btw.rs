@@ -77,7 +77,7 @@ pub async fn btw_create_core(
         })?;
     // The command's two ids come from the client: a connection already linked
     // to a DIFFERENT conversation would fork that conversation's history and
-    // parent it under the row this call names (the strip, the subtree and the
+    // attach the answer to the row this call names (the question and the
     // answer would disagree from day one). Unlinked connections (resumed, not
     // yet prompted) carry no history anyone could be misled about — allowed.
     if let Some(bound) = launch.conversation_id {
@@ -108,7 +108,6 @@ pub async fn btw_create_core(
         parent.git_branch.clone(),
         parent.model.clone(),
         forked_session_id.clone(),
-        parent.id,
     )
     .await
     .map_err(AppCommandError::db)?;
@@ -130,7 +129,7 @@ pub async fn btw_create_core(
     {
         Ok(env) => env,
         Err(e) => {
-            roll_back_btw_row(db, manager, emitter, row.id, parent.id).await;
+            roll_back_btw_row(db, manager, emitter, row.id).await;
             return Err(AppCommandError::task_execution_failed(format!(
                 "btw child env failed: {e}"
             )));
@@ -154,7 +153,7 @@ pub async fn btw_create_core(
     let spawn = match spawn {
         Ok(spawn) => spawn,
         Err(e) => {
-            roll_back_btw_row(db, manager, emitter, row.id, parent.id).await;
+            roll_back_btw_row(db, manager, emitter, row.id).await;
             return Err(e);
         }
     };
@@ -174,12 +173,11 @@ pub async fn btw_create_core(
         )
         .await
     {
-        roll_back_btw_row(db, manager, emitter, row.id, parent.id).await;
+        roll_back_btw_row(db, manager, emitter, row.id).await;
         return Err(map_btw_send_error(e));
     }
 
     emit_conversation_upsert(emitter, &db.conn, row.id).await;
-    emit_conversation_upsert(emitter, &db.conn, parent.id).await;
     Ok(BtwCreateResult {
         conversation_id: row.id,
         connection_id: spawn,
@@ -233,7 +231,6 @@ async fn roll_back_btw_row(
     manager: &ConnectionManager,
     emitter: &EventEmitter,
     conversation_id: i32,
-    parent_id: i32,
 ) {
     // The child may already own an agent-side turn the prompt failed on mid-
     // send; disconnect ends it, the soft delete hides the row, and the deleted
@@ -245,7 +242,6 @@ async fn roll_back_btw_row(
         return;
     }
     emit_conversation_deleted(emitter, conversation_id);
-    emit_conversation_upsert(emitter, &db.conn, parent_id).await;
 }
 
 /// The side conversation's title — the question itself. The title

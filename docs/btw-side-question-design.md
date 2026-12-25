@@ -75,17 +75,17 @@ drawer is holding an unsent question, the fork opens in a conversation tab.
 
 ### The sidebar
 
-Expand a conversation in the sidebar to see its side questions alongside its
-other direct children, newest first. The side question's row offers promote
-and delete.
+A side question is a top-level conversation: it lists in its folder like any
+other conversation, newest first. The row offers promote and delete.
 
 ### Endings
 
 - **Destroy**: delete the conversation row, close its connection, clear the
   parent's panel state. The parent is untouched.
 - **Promote**: one transaction sets `kind = regular` and clears `parent_id`
+  (rows forked before the top-level change still carry the link)
   and arms `btw_promoted` (migration `m20261121_000001_conversation_btw_promoted`).
-  The row moves out from under its parent into the normal list. The
+  The row keeps its list place; the kind badge and the promote action leave it. The
   next user message carries the current side-session instructions once.
   The upgrade also sets this flag on existing side conversations to replace
   the older instructions.

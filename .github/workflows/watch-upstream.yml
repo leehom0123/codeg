@@ -36,12 +36,12 @@ jobs:
           set -euo pipefail
           upstream=spacering-net/codeg
           tag="$(gh api "repos/$upstream/releases/latest" --jq .tag_name)"
-          git fetch --no-tags "https://github.com/$upstream.git" "+refs/tags/v*:refs/tags/u-*"
+          git fetch --no-tags "https://github.com/$upstream.git" "+refs/tags/v*:refs/tags/up-v*"
 
           # Newest upstream release whose commit is already in this branch's
           # history (u-* mirrors upstream tags; --merged is the inclusion test).
-          known="$(git tag --merged HEAD -l 'u-v*' --sort=-v:refname | head -1)"
-          known="${known#u-v}"
+          known="$(git tag --merged HEAD -l 'up-v*' --sort=-v:refname | head -1)"
+          known="${known#up-v}"
           [[ -n "$known" ]] || known=0.0.0
 
           if [[ "${tag#v}" == "$known" ]] || [[ "$(printf '%s\n%s\n' "${tag#v}" "$known" | sort -V | tail -1)" != "${tag#v}" ]]; then
@@ -51,7 +51,7 @@ jobs:
 
           # Files the release changed that our custom lines also own — the
           # review surface for "absorbed? conflicting? retire our branch?".
-          overlap="$(git diff --name-only "refs/tags/u-v${known}..refs/tags/u-${tag#v}" 2>/dev/null |
+          overlap="$(git diff --name-only "refs/tags/up-v${known}..refs/tags/up-v${tag#v}" 2>/dev/null |
             grep -E 'src/components/(chat/message-input|conversations/)|src/stores/app-workspace-store|src-tauri/src/commands/(btw|session_info|project_)|src-tauri/crates/codeg-(acp/src/acp/(session_messages|fork|delegation)|core/src/(commands/project_|db/service/conversation_service)|protocol/src/acp/delegation)|apps/(codeg-mcp/src/(companion|tool_schema)|codeg-mcp/src/(companion|tool_schema))' || true)"
 
           notes="$(gh api "repos/$upstream/releases/tags/$tag" --jq .body | head -c 4000)"

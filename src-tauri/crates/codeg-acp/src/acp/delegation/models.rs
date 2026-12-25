@@ -56,7 +56,7 @@ fn choices(option: &SessionConfigOptionInfo) -> Vec<&SessionConfigSelectOptionIn
     }
 }
 
-pub(super) fn current_model(options: &[SessionConfigOptionInfo]) -> Option<&str> {
+pub(crate) fn current_model(options: &[SessionConfigOptionInfo]) -> Option<&str> {
     match &options.iter().find(|option| is_model(option))?.kind {
         SessionConfigKindInfo::Select(select) => Some(&select.current_value),
         SessionConfigKindInfo::Boolean(_) => None,
@@ -157,7 +157,7 @@ pub struct AgentOptions {
     pub modes: Vec<PermissionMode>,
 }
 
-pub(super) fn permission_modes(
+pub(crate) fn permission_modes(
     snapshot: &crate::acp::types::AgentOptionsSnapshot,
 ) -> Vec<PermissionMode> {
     if let Some(option) = snapshot.config_options.iter().find(|option| {
@@ -189,14 +189,25 @@ pub(crate) fn validate_create_option_ids(
 ) -> Result<(), String> {
     let model = options.iter().find(|option| is_model(option));
     let reasoning = options.iter().find(|option| is_reasoning(option));
-    match (model, reasoning) {
-        (Some(model), Some(reasoning)) if model.id != reasoning.id
-            && values.len() == 2 && values.contains_key(&model.id) && values.contains_key(&reasoning.id) => Ok(()),
-        _ => Err(format!(
-            "expected model option {:?} and reasoning option {:?}; query list_agent_options for this agent",
-            model.map(|option| &option.id), reasoning.map(|option| &option.id)
-        )),
+    let expected: Vec<_> = [model, reasoning].into_iter().flatten().collect();
+    if expected.len() != values.len()
+        || expected.iter().any(|option| !values.contains_key(&option.id))
+    {
+        let ids = expected.iter().map(|option| option.id.as_str()).collect::<Vec<_>>();
+        return Err(format!(
+            "Use these config_values keys: {ids:?}. Get the model slug and reasoning level from list_agent_options."
+        ));
     }
+    for option in expected {
+        let value = &values[&option.id];
+        if !choices(option).iter().any(|choice| &choice.value == value) {
+            return Err(format!(
+                "Invalid {}={value:?}. Available options: {}",
+                option.id, available(option)
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn available(option: &SessionConfigOptionInfo) -> String {
@@ -299,6 +310,20 @@ mod tests {
         assert!(error.contains("Alpha"));
         assert!(error.contains("a"));
         assert!(error.contains("b"));
+    }
+
+    #[test]
+    fn create_accepts_only_the_options_the_agent_exposes() {
+        let mut options = options();
+        let model = BTreeMap::from([("provider/model".into(), "a".into())]);
+        assert!(validate_create_option_ids(&options, &model).is_err());
+        options.pop();
+        assert!(validate_create_option_ids(&options, &model).is_ok());
+        assert!(validate_create_option_ids(&options, &BTreeMap::new()).is_err());
+        assert!(validate_create_option_ids(&[], &BTreeMap::new()).is_ok());
+        assert!(validate_create_option_ids(&[], &model).is_err());
+        let invalid = BTreeMap::from([("provider/model".into(), "missing".into())]);
+        assert!(validate_create_option_ids(&options, &invalid).is_err());
     }
 
     #[test]

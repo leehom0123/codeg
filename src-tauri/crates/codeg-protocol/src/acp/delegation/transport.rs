@@ -948,18 +948,16 @@ impl BrokerCreateSessionRequest {
         if self.title.trim().is_empty() || self.message.trim().is_empty() {
             return Err("title and message must not be empty");
         }
-        if !self
-            .mode_id
-            .as_deref()
-            .is_some_and(|mode| !mode.trim().is_empty())
-        {
-            return Err("create_session requires mode_id");
+        if self.mode_id.as_deref().is_some_and(|mode| mode.trim().is_empty()) {
+            return Err("mode_id must be non-empty when supplied");
         }
-        if self.config_values.len() != 2 {
-            return Err("create_session requires one model and one reasoning option in config_values");
+        if self.config_values.len() > 2 {
+            return Err("config_values accepts only the model and reasoning options");
         }
-        if self.config_values.values().any(|value| value.trim().is_empty()) {
-            return Err("config_values must not contain empty values");
+        if self.config_values.iter().any(|(key, value)| {
+            key.trim().is_empty() || value.trim().is_empty()
+        }) {
+            return Err("config_values must not contain empty keys or values");
         }
         Ok(())
     }

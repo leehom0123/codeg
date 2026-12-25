@@ -478,8 +478,14 @@ fn plan_state(body: &str, kind: Kind) -> (Option<&'static str>, Option<&str>) {
 }
 
 fn check_expected(path: &Path, expected: Option<&str>) -> std::io::Result<()> {
+    let expected = expected.ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Update and delete require expected: the previous body returned by read.",
+        )
+    })?;
     let (body, _) = read(path)?;
-    if expected.is_some_and(|expected| expected != body) {
+    if expected != body {
         return Err(std::io::Error::other(
             "This entry changed. Read the latest version before editing.",
         ));
@@ -617,6 +623,20 @@ mod tests {
         let id = saved["id"].as_str().unwrap().parse().unwrap();
         let file = directory.path().join("plans").join(format!("{id}.md"));
         assert_eq!(fs::read_to_string(&file).unwrap(), body);
+        for request in [
+            Request::Save {
+                kind: Kind::Plan,
+                id: Some(id),
+                title: None,
+                body: "Overwritten".into(),
+                expected: None,
+            },
+            Request::Delete { kind: Kind::Plan, id, expected: None },
+        ] {
+            let err = execute(directory.path(), repo.path(), request).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+            assert_eq!(fs::read_to_string(&file).unwrap(), body);
+        }
         assert!(execute(
             other.path(),
             other_repo.path(),

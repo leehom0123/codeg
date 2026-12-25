@@ -185,7 +185,7 @@ impl SessionCreator {
                     .as_deref()
                     .is_some_and(|requested| Some(requested) != current)
                 {
-                    return Err("same-agent sessions inherit the current permission mode; omit mode_id".into());
+                    return Err("Same-agent sessions inherit the current permission mode. Omit mode_id.".into());
                 }
                 current.map(str::to_owned)
             } else {
@@ -194,10 +194,8 @@ impl SessionCreator {
             (sender, agent_type, mode)
         };
         let mut defaults = agent_defaults.get(&agent_type).cloned().unwrap_or_default();
-        if mode.is_some() {
-            defaults.mode_id.clone_from(&mode);
-            defaults.config_values.remove("mode");
-        }
+        defaults.mode_id.clone_from(&mode);
+        defaults.config_values.remove("mode");
         let source = live_conversation(&self.db, sender)
             .await
             .map_err(|error| error.to_string())?
@@ -229,7 +227,7 @@ impl SessionCreator {
             crate::commands::acp::build_session_runtime_env(&db, agent_type, None, &self.data_dir)
                 .await
                 .map_err(|error| error.to_string())?;
-        use super::delegation::models::{is_model, validate_create_option_ids};
+        use super::delegation::models::{is_model, permission_modes, validate_create_option_ids};
         let probe = |values| {
             self.manager.probe_agent_options(
                 agent_type,
@@ -241,29 +239,30 @@ impl SessionCreator {
         let options = probe(Default::default())
             .await
             .map_err(|error| error.to_string())?;
-        if let Err(error) =
-            validate_create_option_ids(&options.config_options, &request.config_values)
-        {
-            // Some models add or replace the reasoning selector when selected.
-            // Send only the confirmed model key until both keys are known.
-            let (id, model) = options
-                .config_options
-                .iter()
-                .find(|option| is_model(option))
-                .and_then(|option| request.config_values.get_key_value(&option.id))
-                .ok_or(error)?;
-            let selected = probe(std::collections::BTreeMap::from([(
-                id.clone(),
-                model.clone(),
-            )]))
-            .await
-            .map_err(|error| error.to_string())?;
+        // Select the model first when it can change the reasoning selector.
+        let model = options.config_options.iter().find(|option| is_model(option));
+        let selection = model.and_then(|option| request.config_values.get_key_value(&option.id));
+        let current = super::delegation::models::current_model(&options.config_options);
+        let options = if let Some((id, value)) = selection.filter(|(_, v)| Some(v.as_str()) != current) {
+            let selected = probe(std::collections::BTreeMap::from([(id.clone(), value.clone())]))
+                .await
+                .map_err(|error| error.to_string())?;
             if selected.unapplied_config_ids.contains(id) {
                 return Err(format!(
-                    "could not select model {model:?}; query list_agent_options for this agent"
+                    "could not select model {value:?}; query list_agent_options for this agent"
                 ));
             }
-            validate_create_option_ids(&selected.config_options, &request.config_values)?;
+            selected
+        } else {
+            options
+        };
+        validate_create_option_ids(&options.config_options, &request.config_values)?;
+        let modes = permission_modes(&options);
+        if !modes.is_empty()
+            && !modes.iter().any(|m| Some(m.mode_id.as_str()) == mode.as_deref())
+        {
+            let ids: Vec<_> = modes.iter().map(|m| &m.mode_id).collect();
+            return Err(format!("Choose a mode_id from list_agent_options: {ids:?}"));
         }
         defaults.config_values.extend(request.config_values.clone());
         let git_branch = if folder.kind == FolderKind::Chat {
@@ -369,13 +368,16 @@ impl SessionCreator {
             true,
         )
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| format!("Session {conversation_id} was created but the first message could not be queued: {error}"))?;
         let message = session_message::Entity::find()
             .filter(session_message::Column::MessageId.eq(message_id.clone()))
             .one(&self.db)
             .await
-            .map_err(|error| error.to_string())?
-            .ok_or("initial message was not saved")?;
+            .map_err(|error| format!("Session {conversation_id} was created. Check message {message_id} before retrying: {error}"))?
+            .ok_or_else(|| format!("Session {conversation_id} was created but message {message_id} was not found"))?;
+        if let Some(error) = &message.error {
+            return Err(format!("Session {conversation_id} was created but message {message_id} failed: {error}"));
+        }
         dispatch(
             &self.db,
             &self.manager,
@@ -385,7 +387,7 @@ impl SessionCreator {
             None,
         )
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| format!("Session {conversation_id} was created. Check message {message_id} before retrying: {error}"))?;
         Ok((conversation_id, message_id))
     }
 }

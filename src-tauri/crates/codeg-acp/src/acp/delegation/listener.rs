@@ -151,7 +151,7 @@ pub struct TokenStats {
 const SESSION_READ_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
 const SESSION_READ_CAPACITY: usize = 256;
 const WAIT_FOR_REPLY: &str =
-    "An automatic reply is scheduled. If nothing else is actionable, end this turn and resume when it arrives.";
+    "A successful turn with text will reply here. End this turn to receive it.";
 
 #[derive(Default)]
 struct RecentSessionReads {
@@ -1083,13 +1083,34 @@ impl DelegationListener {
             .create(&entry.parent_connection_id, req, &config.agent_defaults, &self.broker)
             .await
         {
-            Ok((conversation_id, message_id)) => serde_json::json!({
-                "conversation_id": conversation_id,
-                "message_id": message_id,
-                "automatic_reply": true,
-                "note": WAIT_FOR_REPLY,
-            }),
+            Ok((conversation_id, message_id)) => {
+                let mut result = self.message_receipt(&creator.db, &message_id).await;
+                result["conversation_id"] = serde_json::json!(conversation_id);
+                if result["error"].is_null() {
+                    result["automatic_reply"] = serde_json::json!(true);
+                    result["note"] = serde_json::json!(WAIT_FOR_REPLY);
+                }
+                result
+            }
             Err(error) => serde_json::json!({"error": error}),
+        }
+    }
+
+    async fn message_receipt(&self, db: &sea_orm::DatabaseConnection, message_id: &str) -> Value {
+        use crate::db::entities::session_message;
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+        match session_message::Entity::find()
+            .filter(session_message::Column::MessageId.eq(message_id))
+            .one(db)
+            .await
+        {
+            Ok(Some(row)) => serde_json::json!({
+                "message_id": message_id, "status": row.status, "error": row.error
+            }),
+            _ => serde_json::json!({
+                "message_id": message_id, "status": "unknown",
+                "error": "Message was queued but its status is unavailable. Check the session before retrying."
+            }),
         }
     }
 
@@ -1112,20 +1133,7 @@ impl DelegationListener {
         match crate::db::service::session_message_service::enqueue(
             db, sender, req.conversation_id, req.message, req.mode, req.reply,
         ).await {
-            Ok(message_id) => {
-                use crate::db::entities::session_message;
-                use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-                match session_message::Entity::find()
-                    .filter(session_message::Column::MessageId.eq(message_id.clone()))
-                    .one(db)
-                    .await
-                {
-                    Ok(Some(row)) => {
-                        serde_json::json!({"message_id": message_id, "status": row.status, "error": row.error})
-                    }
-                    _ => serde_json::json!({"message_id": message_id}),
-                }
-            }
+            Ok(message_id) => self.message_receipt(db, &message_id).await,
             Err(error) => serde_json::json!({"error": error.to_string()}),
         }
     }

@@ -83,7 +83,12 @@ function die(msg) {
 }
 
 function parseArgs(argv) {
-  const args = { target: null, withServer: false, speech: false, speechFrom: null }
+  const args = {
+    target: null,
+    withServer: false,
+    speech: false,
+    speechFrom: null,
+  }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === "--target" && argv[i + 1]) {

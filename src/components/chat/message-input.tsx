@@ -2288,7 +2288,7 @@ export function MessageInput({
     }
 
     // Prompting mode: enqueue instead of sending
-    if (now.isPrompting && onEnqueue) {
+    if (isPrompting && onEnqueue) {
       onEnqueue(draft, showModeSelector ? effectiveModeId : null)
       resetComposer()
       return

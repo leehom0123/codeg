@@ -26,6 +26,7 @@
 
 | fix/mcp-tool-contracts | MCP 工具参数说明、任务长度校验和提问结果 | [#1592](https://github.com/spacering-net/codeg/pull/1592) open | 已合入 custom，独立上游修复基于 b024e43d8 |
 | fix/custom-mcp-contracts | 独立会话、消息回执、项目知识写入校验和工具清单 | 无 | 已合入 custom，包含上游修复分支 |
+| fix/custom-release-notes | 按版本读取仓库中的中文发布说明 | 无 | 已合入 custom，发布时读取 docs/releases/版本号.md |
 
 ### 未合入 release/custom
 

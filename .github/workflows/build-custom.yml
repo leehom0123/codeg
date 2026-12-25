@@ -242,20 +242,28 @@ jobs:
             mv next.json latest.json
           done
 
+          # Read the notes from the same checkout as the packages.
+          notes="docs/releases/${version}.md"
           if [[ -z "$release_status" ]]; then
-            previous_tag="$(git describe --first-parent --tags --match 'custom-*' --exclude "$tag" --abbrev=0 "$SOURCE_SHA" 2>/dev/null || true)"
-            {
-              printf '%s\n' 'Windows x64 desktop and server packages are published first. The Linux x64 server package is added after its build succeeds. macOS packages are not built.'
-              if [[ -n "$previous_tag" ]]; then
-                printf '\n## Changes since %s\n\n' "$previous_tag"
-                git log --first-parent --format='- %s (%h)' "${previous_tag}..${SOURCE_SHA}"
-                printf '\n[Full changelog](https://github.com/%s/compare/%s...%s)\n' "$GITHUB_REPOSITORY" "$previous_tag" "$tag"
-              fi
-            } > release-notes.md
+            if [[ ! -s "$notes" ]]; then
+              notes=release-notes.md
+              previous_tag="$(git describe --first-parent --tags --match 'custom-*' --exclude "$tag" --abbrev=0 "$SOURCE_SHA" 2>/dev/null || true)"
+              {
+                printf '%s\n' 'Windows x64 desktop and server packages are published first. The Linux x64 server package is added after its build succeeds. macOS packages are not built.'
+                if [[ -n "$previous_tag" ]]; then
+                  printf '\n## Changes since %s\n\n' "$previous_tag"
+                  git log --first-parent --format='- %s (%h)' "${previous_tag}..${SOURCE_SHA}"
+                  printf '\n[Full changelog](https://github.com/%s/compare/%s...%s)\n' "$GITHUB_REPOSITORY" "$previous_tag" "$tag"
+                fi
+              } > "$notes"
+            fi
             gh release create "$tag" --target "$SOURCE_SHA" --title "Codeg custom ${build_id}" \
-              --notes-file release-notes.md \
+              --notes-file "$notes" \
               --draft
-          elif [[ "$PLATFORM" == windows-x64 ]]; then
+          elif [[ "$PLATFORM" == windows-x64 && -s "$notes" ]]; then
+            gh release edit "$tag" --draft --notes-file "$notes"
+          fi
+          if [[ "$PLATFORM" == windows-x64 ]]; then
             gh release view "$tag" --json body --jq .body > release-notes.md
           fi
           # The updater dialog shows the manifest's `notes`; the Linux pass

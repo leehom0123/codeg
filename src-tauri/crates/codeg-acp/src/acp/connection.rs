@@ -902,10 +902,8 @@ pub fn is_antigravity_auth_method(method_id: &str) -> bool {
 /// every thread it starts, resumes or forks.
 const CODEX_CONFIG_ENV: &str = "CODEX_CONFIG";
 
-/// How long codex keeps a thread loaded after its last subscriber leaves, for
-/// codeg's sessions: codex's own default up to 0.163 (see
-/// [`apply_codex_env_policy`]).
-const CODEX_THREAD_UNLOAD_DELAY_SECS: u64 = 60;
+/// Unload an idle Codex thread as soon as its last subscriber leaves.
+const CODEX_THREAD_UNLOAD_DELAY_SECS: u64 = 0;
 
 /// `current` (the `CODEX_CONFIG` the agent would get) with
 /// `thread_unload_delay_secs` added, or `None` to leave it as it is: when it
@@ -959,17 +957,11 @@ fn apply_codex_env_policy(
     merged.retain(|(k, _)| k != key);
     merged.push((key.to_string(), "true".to_string()));
 
-    // Keep a closed thread's lock as short as codeg's fork expects. When a
-    // fork closes its parent (`close_forked_parent`), codex holds the parent
-    // until `thread_unload_delay_secs` pass, and only then can the parent's
-    // own row open it again (the `session_busy` banner says so). codex 0.164
-    // raised that default from 60 s to 30 min, so 60 is set here, through the
-    // config codex-acp hands every thread it starts, resumes or forks
-    // (`CODEX_CONFIG`); codex reads the delay per thread from 0.164 on.
-    // Measured on codex-acp 2.3.0: a sibling's `session/load` of the closed
-    // parent still met the lock 65 s after the close without this, and
-    // succeeded with it. Applies to codeg's sessions only, never to the
-    // Codex CLI or app, and merges into a `CODEX_CONFIG` the user set.
+    // session/close unsubscribes the thread, but its writer lock stays until
+    // Codex unloads it. /btw closes the copy on the original app-server and
+    // immediately resumes it on a new one. The unload delay must be set when
+    // the fork is created, so pass it via CODEX_CONFIG to codex-acp, which
+    // applies it when starting, resuming or forking a thread.
     let current = merged
         .iter()
         .rev()
@@ -1210,6 +1202,9 @@ pub enum SteerOutcome {
 pub enum ConnectionCommand {
     Prompt {
         blocks: Vec<PromptInputBlock>,
+        /// The durable turn belongs to this command, independent of any
+        /// pending identity staged by another prompt.
+        queued_delivery: Option<super::session_messages::QueuedDelivery>,
         /// Pre-projected cross-client user-message broadcast (`message_id` +
         /// user blocks), computed by the manager under the prompt lock. The
         /// loop emits it as `AcpEvent::UserMessage` right before issuing the
@@ -1330,6 +1325,21 @@ pub enum ConnectionCommand {
         reply:
             tokio::sync::oneshot::Sender<Result<crate::acp::types::ForkProtocolResult, AcpError>>,
     },
+    /// The `/btw` copy fork (see `commands::btw`): `session/fork` at the tail
+    /// that answers with the forked id and LEAVES THIS SESSION ALONE — no
+    /// re-point, no sibling row, no loop exit. Handled by both the idle
+    /// dispatch and the mid-turn command select: every adapter codeg ships
+    /// accepts `session/fork` during a streaming turn (the copy takes only the
+    /// settled prefix — see `docs/btw-side-question-design.md`), so a side
+    /// question asked while the parent answers is served NOW, not queued.
+    /// Unlike [`Self::Fork`], no `turn_in_flight` gate before it: the parent's
+    /// live pointer never moves, so an in-flight turn has nothing to be
+    /// stranded by. Codex keeps the forking connection subscribed to its fork,
+    /// so the roundtrip helper also closes the forked session on this
+    /// connection (best-effort) to leave it free for the child's load.
+    ForkCopy {
+        reply: oneshot::Sender<Result<String, AcpError>>,
+    },
     /// Inject a live-feedback message using the negotiated native channel
     /// (`_session/steering` or a concurrent `session/prompt`; see
     /// `manager::submit_feedback`). Carries the same `PromptInputBlock`s a
@@ -1349,6 +1359,7 @@ pub enum ConnectionCommand {
     Steer {
         admitted_turns_completed: u64,
         blocks: Vec<PromptInputBlock>,
+        message_delivery: Option<super::session_messages::SessionMessageDelivery>,
         expect_turns_completed: Option<u64>,
         /// The frames the steer's admission produced (plan §7.3), appended
         /// after `blocks` on the `_session/steering` wire only, the way a
@@ -3409,6 +3420,11 @@ pub async fn spawn_agent_connection(
         None, // folder_id 由后续 prompt handler 在首次 send 时绑定 (Phase 2)
     );
 
+    initial_state.turn_database = selection
+        .as_ref()
+        .and_then(|selection| selection.db())
+        .cloned();
+
     // Install the SessionStarted dedup signal BEFORE wrapping into Arc so the
     // first event (StatusChanged{Connecting} below) doesn't race with the
     // installer. The receiver is returned to `spawn_agent`, which holds the
@@ -3798,10 +3814,9 @@ pub async fn spawn_agent_connection(
             selection.finalize(&conn_id, &state_clone).await;
         }
 
-        // Revoke the per-launch token + cascade cancel any still-pending
-        // delegations AND questions owned by this parent connection. All are
-        // best-effort: a missing token entry is a no-op, and both
-        // `cancel_by_parent` calls are safe on an empty pending map.
+        // Revoke per-launch access and forget this driver's tool identities.
+        // Delegation tasks and results belong to the conversation and keep
+        // running after an ordinary disconnect; parked questions are declined.
         if let Some(inj) = delegation_for_cleanup {
             let token = {
                 let snap = state_clone.read().await;
@@ -3812,7 +3827,7 @@ pub async fn spawn_agent_connection(
                 // Extension seam (§7.7): the launch's tool bindings go with it.
                 crate::acp::ext_tools::release_launch_tools(&tok);
             }
-            inj.broker.cancel_by_parent(&conn_id).await;
+            inj.broker.detach_parent(&conn_id).await;
             // Reclaim a parked `ask_user_question` instead of waiting for the
             // companion's ask socket to close (which a reparented/hard-killed
             // agent may never do); the dropped sender declines the tool cleanly.
@@ -5611,6 +5626,18 @@ fn map_session_config_select_option(
         value: option.value.to_string(),
         name: option.name.clone(),
         description: option.description.clone(),
+        context_window: of_model
+            .then(|| {
+                let meta = option.meta.as_ref()?;
+                ["contextWindow", "context_window", "totalContextTokens"]
+                    .into_iter()
+                    .find_map(|key| {
+                        meta.get(key)
+                            .and_then(|value| value.as_u64())
+                            .filter(|size| *size > 0)
+                    })
+            })
+            .flatten(),
         reasoning_efforts: of_model
             .then(|| air_model_reasoning_efforts(option.meta.as_ref()))
             .flatten(),
@@ -6465,6 +6492,7 @@ fn build_grok_effort_option(
                 .clone()
                 .or_else(|| grok_effort_description(id).map(str::to_string)),
             reasoning_efforts: None,
+            context_window: None,
         })
         .collect();
     if let Some(def) = &spec.default {
@@ -6478,6 +6506,7 @@ fn build_grok_effort_option(
                     // switchable list, so it has no grok description — supply ours.
                     description: grok_effort_description(def).map(str::to_string),
                     reasoning_efforts: None,
+                    context_window: None,
                 },
             );
         }
@@ -6543,6 +6572,7 @@ const GROK_MODELS_UPDATE_METHOD: &str = "_x.ai/models/update";
 /// [`fold_grok_catalog_into_picker`].
 fn parse_grok_model_catalog(params: &serde_json::Value) -> Option<GrokModelCatalog> {
     let entries = params.get("availableModels")?.as_array()?;
+    let specs = parse_grok_model_specs(Some(params));
     let mut models: Vec<SessionConfigSelectOptionInfo> = Vec::new();
     for entry in entries {
         let Some(model_id) = entry
@@ -6565,15 +6595,13 @@ fn parse_grok_model_catalog(params: &serde_json::Value) -> Option<GrokModelCatal
             name: name.to_string(),
             description: None,
             reasoning_efforts: None,
+            context_window: specs.get(model_id).and_then(|spec| spec.context_window),
         });
     }
     if models.is_empty() {
         return None;
     }
-    Some(GrokModelCatalog {
-        models,
-        specs: parse_grok_model_specs(Some(params)),
-    })
+    Some(GrokModelCatalog { models, specs })
 }
 
 /// Fold a catalog broadcast's specs into the session's.
@@ -6697,6 +6725,7 @@ fn kept_select_row(
             name: name(),
             description: description.map(str::to_string),
             reasoning_efforts: None,
+            context_window: None,
         })
 }
 
@@ -6764,6 +6793,7 @@ fn synthesize_grok_config_options(
                 .and_then(|v| v.as_str())
                 .map(str::to_string),
             reasoning_efforts: None,
+            context_window: None,
         });
     }
 
@@ -6775,10 +6805,15 @@ fn synthesize_grok_config_options(
                     name: id.to_string(),
                     description: None,
                     reasoning_efforts: None,
+                    context_window: None,
                 });
             }
             model_current = Some(id.to_string());
         }
+    }
+
+    for model in &mut model_opts {
+        model.context_window = specs.get(&model.value).and_then(|spec| spec.context_window);
     }
 
     let mut result: Vec<SessionConfigOptionInfo> = Vec::new();
@@ -6955,6 +6990,7 @@ fn session_model_state_option(
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_string),
                 reasoning_efforts: None,
+                context_window: None,
             })
         })
         .collect();
@@ -7045,6 +7081,7 @@ fn mode_state_option(
             name: mode.name.clone(),
             description: mode.description.clone(),
             reasoning_efforts: None,
+            context_window: None,
         })
         .collect();
     if options.is_empty() {
@@ -7122,6 +7159,7 @@ fn kiro_thinking_option(reasoning: &KiroReasoning) -> Option<SessionConfigOption
         name: value.to_string(),
         description: None,
         reasoning_efforts: None,
+        context_window: None,
     };
     Some(SessionConfigOptionInfo {
         id: KIRO_THINKING_OPTION_ID.to_string(),
@@ -7167,6 +7205,7 @@ fn kiro_effort_option(reasoning: &KiroReasoning) -> Option<SessionConfigOptionIn
                     name: level.clone(),
                     description: None,
                     reasoning_efforts: None,
+                    context_window: None,
                 })
                 .collect(),
             groups: Vec::new(),
@@ -7821,6 +7860,7 @@ fn trae_max_mode_option(on: bool, max_context_window: Option<u64>) -> SessionCon
         name: name.to_string(),
         description: None,
         reasoning_efforts: None,
+        context_window: None,
     };
     let description = match max_context_window {
         Some(tokens) => format!(
@@ -10580,9 +10620,15 @@ fn is_executable_file(path: &Path) -> bool {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct CompanionFeatureFlags {
     delegation: bool,
+    session_messaging: bool,
     feedback: bool,
     ask: bool,
     sessions: bool,
+    project_knowledge: bool,
+    /// `project_todo`, riding the same gate: the checklist is the task layer
+    /// of the same feature, and a session that can see plans that can be
+    /// checked off should be able to see the list they check off into.
+    project_todo: bool,
     /// Per-spawn (task-engine launches only), not a settings toggle — on its own
     /// it still injects the companion so a task session always has its reporting
     /// tools.
@@ -10625,6 +10671,9 @@ fn companion_features_arg(flags: CompanionFeatureFlags) -> Option<String> {
     if flags.delegation {
         features.push("delegation");
     }
+    if flags.session_messaging {
+        features.push("session_messaging");
+    }
     if flags.feedback {
         features.push("feedback");
     }
@@ -10633,6 +10682,12 @@ fn companion_features_arg(flags: CompanionFeatureFlags) -> Option<String> {
     }
     if flags.sessions {
         features.push("sessions");
+    }
+    if flags.project_knowledge {
+        features.push("project_knowledge");
+    }
+    if flags.project_todo {
+        features.push("project_todo");
     }
     if flags.tasks {
         features.push("tasks");
@@ -10784,7 +10839,8 @@ where
     // withholds this group too. The other groups stay: they surface codeg's own
     // state (feedback, ask, session info, task reporting), not arbitrary file
     // or command execution on the user's machine.
-    let delegation_configured = injection.broker.config_snapshot().await.enabled;
+    let config = injection.broker.config_snapshot().await;
+    let delegation_configured = config.enabled;
     let delegation_enabled = delegation_configured && host_tools.hosts_channels();
     if delegation_configured && !delegation_enabled {
         // The one combination that looks like a bug from the settings UI: the
@@ -10813,12 +10869,15 @@ where
     };
     let flags = CompanionFeatureFlags {
         delegation: delegation_enabled,
+        session_messaging: config.session_messaging_enabled && host_tools.hosts_channels(),
         // The personal agent takes the owner's words only as queued messages
         // its engine delivers; a live-feedback note has no way in, and the
         // tool would only leave empty checks in its replies.
         feedback: feedback_enabled && !groups.personal_agent,
         ask: injection.ask.is_enabled().await,
         sessions: injection.sessions.is_enabled().await,
+        project_knowledge: host_tools.hosts_channels(),
+        project_todo: host_tools.hosts_channels(),
         tasks: groups.tasks,
         result: groups.result,
         automations: authoring.automations_enabled && !groups.personal_agent,
@@ -12069,6 +12128,19 @@ async fn run_connection(
             } else {
                 None
             };
+
+            // The `/btw` gate (see `SessionState::btw_supported`): a copy
+            // fork hands its child a SESSION, and only an agent that can load
+            // an existing session into a fresh connection can serve it.
+            // OpenCode's ACP mode is the live counter-example — it advertises
+            // `fork` but neither resume nor load, so its forks would strand.
+            {
+                let mut s = state.write().await;
+                s.btw_supported = supports_fork && supports_resume;
+                // The copy-fork arm runs deep in the command loop, which never
+                // saw this handshake's local — the state carries it instead.
+                s.session_close_supported = supports_close;
+            }
 
             // Emit fork support capability
             emit_with_state(
@@ -16785,9 +16857,8 @@ async fn handle_fork_or_exit(
     //     opening the sibling row fails with `session_busy`. Closing is
     //     `thread/unsubscribe`, which is also what codex's own TUI does to the
     //     thread it forks from. The app-server then unloads the thread, and
-    //     with it the lock, once it has gone `thread_unload_delay_secs` (60,
-    //     which codeg sets: codex 0.164 defaults to 30 min, see
-    //     `apply_codex_env_policy`) without a subscriber or a running turn.
+    //     with it the lock, when it has no subscriber or running turn and
+    //     its configured `thread_unload_delay_secs` has elapsed.
     //   * claude-agent-acp runs each session in a CLI process of its own, so
     //     an open parent is one more process per fork, still able to start a
     //     turn by itself (a background task finishing does) where nothing
@@ -16952,6 +17023,93 @@ fn close_forked_parent(cx: &ConnectionTo<Agent>, parent: &str, child: &str) {
         // Only when the connection is already going down, which ends the
         // session on the agent anyway.
         tracing::debug!(target: "codeg_lib::acp::connection", "[ACP] not closing session {parent}, left by a fork: {e}");
+    }
+}
+
+/// The `/btw` copy-fork roundtrip, shared by the idle dispatch and the
+/// mid-turn command select. Protocol-only and non-destructive: it asks the
+/// agent to fork at the tail, hands the forked id back to the manager, and
+/// leaves this connection's session, state, and event stream exactly as they
+/// were — no [`ForkExitInfo`], no loop exit.
+///
+/// Mid-turn is the interesting case and it is safe by adapter construction:
+/// codex-acp forks at a settled `lastTurnId`, claude-agent-acp copies the
+/// persisted JSONL prefix, and OpenCode's ACP takes the message table's max
+/// seq — none of them refuse, and none of them copy the half-written step. The
+/// deliberate absence of a `turn_in_flight` gate in the manager is documented
+/// at [`ConnectionCommand::ForkCopy`].
+///
+/// Codex's `thread/fork` leaves the FORK subscribed to the connection that
+/// made it (see codex-acp `SessionFork.ts`). The copy closes the fork on
+/// that connection so the app-server can release its writer lock before the
+/// child resumes it. Claude's fork never enters its adapter's
+/// session map (the child's resume goes cold off the file) and OpenCode has no
+/// resume to strand, so the close is scoped to Codex.
+async fn fork_copy_roundtrip(
+    cx: &ConnectionTo<Agent>,
+    sid: &SessionId,
+    agent_type: AgentType,
+    cwd: &str,
+    mcp_servers: &[McpServer],
+    claude: &ClaudeSessionOptions,
+    supports_close: bool,
+) -> Result<String, AcpError> {
+    let (fork_response, _models_raw) = crate::acp::fork::fork_session(
+        cx, sid, agent_type, cwd, mcp_servers, claude, None, None,
+    )
+    .await?;
+    let forked = fork_response.session_id.0.to_string();
+    if agent_type == AgentType::Codex && supports_close && forked != sid.0.as_ref() {
+        // Finish unsubscribing before the child attempts to resume. The
+        // fork inherits the immediate unload default from CODEX_CONFIG.
+        let request = CloseSessionRequest::new(SessionId::new(forked.clone()));
+        match cx.send_request_to(Agent, request).block_task().await {
+            Ok(_) => tracing::info!(target: "codeg_lib::acp::connection", "[ACP] copy fork closed {forked} on the parent"),
+            Err(e) => tracing::warn!(target: "codeg_lib::acp::connection", "[ACP] copy fork's close of {forked} failed: {e}"),
+        }
+    }
+    Ok(forked)
+}
+
+/// [`fork_copy_roundtrip`] on a task the connection owns, replying on `reply`
+/// when it finishes. Awaiting the roundtrip inside either command loop would
+/// stall that loop for the whole fork RPC — mid-turn especially, the parent's
+/// event pump stops forwarding the streaming turn's tokens until the side
+/// question's fork answered. Spawned, the loop keeps selecting, and the
+/// oneshot still resolves exactly once (a spawn failure — connection already
+/// going down — replies nothing, and the sender sees a closed channel).
+#[allow(clippy::too_many_arguments)] // the same request kit fork_copy_roundtrip needs, plus the reply
+fn spawn_fork_copy(
+    cx: &ConnectionTo<Agent>,
+    sid: SessionId,
+    agent_type: AgentType,
+    cwd: &str,
+    mcp_servers: &[McpServer],
+    claude: &ClaudeSessionOptions,
+    supports_close: bool,
+    reply: oneshot::Sender<Result<String, AcpError>>,
+) {
+    let request_cx = cx.clone();
+    let cwd = cwd.to_string();
+    let mcp_servers = mcp_servers.to_vec();
+    let claude = claude.clone();
+    let task = async move {
+        let result = fork_copy_roundtrip(
+            &request_cx,
+            &sid,
+            agent_type,
+            &cwd,
+            &mcp_servers,
+            &claude,
+            supports_close,
+        )
+        .await;
+        let _ = reply.send(result);
+        // Never an error: a spawned task that fails takes the connection down.
+        Ok(())
+    };
+    if let Err(e) = cx.spawn(task) {
+        tracing::debug!(target: "codeg_lib::acp::connection", "[ACP] not running copy fork: {e}");
     }
 }
 
@@ -17370,15 +17528,14 @@ fn classify_session_load_failure(
     //  * another Codex client — the Codex app, the CLI or an IDE extension —
     //    with the same session open (its lock can outlive the closed tab until
     //    that process unloads the thread);
-    //  * codeg itself, for about a minute after a fork: `session/fork`
+    //  * codeg itself, while the parent of an in-place fork unloads: `session/fork`
     //    never releases the PARENT's lock (codex-acp 1.8.0–2.1.x unsubscribe
     //    only the child, `threadUnsubscribe({threadId: response.thread.id})`,
     //    and 2.2.0 keeps the child subscribed too), so the sibling row codeg
     //    creates to keep the pre-fork history hits the lock until the forking
     //    connection lets the parent go. It closes the parent right after the
     //    step that resumes the child (`close_forked_parent`), and the
-    //    app-server unloads it `thread_unload_delay_secs` later (60, which
-    //    codeg sets for its sessions; codex 0.164's own default is 30 min).
+    //    app-server unloads it after the configured `thread_unload_delay_secs`.
     // codex-acp ≤2.0.x passes codex's raw "thread <id> already has an active
     // writer" through as a -32603 `data.details`; 2.1.0 (#564) answers -32600
     // with `data.reason: "thread_active_writer"`, which
@@ -18964,6 +19121,7 @@ async fn run_conversation_loop(
         match cmd {
             Some(ConnectionCommand::Prompt {
                 blocks,
+                queued_delivery,
                 user_message,
                 internal_suffix,
                 reply_token,
@@ -18971,6 +19129,15 @@ async fn run_conversation_loop(
                 extension_frames,
                 origin,
             }) => {
+                if let Some(delivery) = &queued_delivery {
+                    let mut session = state.write().await;
+                    if session.admission_cancels != delivery.admission_cancels {
+                        session.turn_in_flight = false;
+                        drop(session);
+                        delivery.release("delivery_stopped_before_activation").await;
+                        continue;
+                    }
+                }
                 // Fingerprint the outgoing prompt for the background watcher's
                 // foreground/out-of-turn classifier BEFORE the blocks are
                 // consumed: the transcript record this prompt becomes must
@@ -19115,6 +19282,82 @@ async fn run_conversation_loop(
                     )
                     .await;
                     cancel_agent_initiated_turn_asks(delegation_injection, conn_id).await;
+                }
+
+                if let Some(delivery) = queued_delivery {
+                    let mut attempts = 0u64;
+                    let activated = loop {
+                        let mut session = state.write().await;
+                        if session.admission_cancels != delivery.admission_cancels {
+                            session.turn_in_flight = false;
+                            break false;
+                        }
+                        match crate::db::service::turn_delivery_service::activate_queued(
+                            &delivery.db,
+                            &delivery.turn_id,
+                            delivery.conversation_id,
+                        )
+                        .await
+                        {
+                            Ok(()) => {
+                                session.turn_database = Some(delivery.db.clone());
+                                session.active_turn_id = Some(delivery.turn_id.clone());
+                                break true;
+                            }
+                            Err(error) => {
+                                drop(session);
+                                attempts += 1;
+                                if attempts == 1 || attempts.is_multiple_of(30) {
+                                    tracing::error!(target: "codeg_lib::acp::connection", %error, "queued prompt activation blocked on persistence");
+                                }
+                                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                            }
+                        }
+                    };
+                    if !activated {
+                        if turn_timing_prep.is_some() {
+                            cursor_turn_ord -= 1;
+                        }
+                        crate::acp::ext_launch::restore_pending_instructions(
+                            state, pending_instructions,
+                        )
+                        .await;
+                        delivery.release("delivery_stopped_before_activation").await;
+                        continue;
+                    }
+                    emit_with_state(
+                        state,
+                        emitter,
+                        AcpEvent::ConversationStatusChanged {
+                            conversation_id: delivery.conversation_id,
+                            status: crate::db::entities::conversation::ConversationStatus::InProgress,
+                        },
+                    )
+                    .await;
+                } else {
+                    let mut state = state.write().await;
+                    if let Some(turn_id) = state.pending_turn_id.take() {
+                        if let Some(db) = &state.turn_database {
+                            let mut attempts = 0u64;
+                            loop {
+                                match crate::db::service::turn_delivery_service::activate(
+                                    db, &turn_id,
+                                )
+                                .await
+                                {
+                                    Ok(()) => break,
+                                    Err(error) => {
+                                        attempts += 1;
+                                        if attempts == 1 || attempts.is_multiple_of(30) {
+                                            tracing::error!(target: "codeg_lib::acp::connection", %error, attempts, "prompt activation blocked on persistence");
+                                        }
+                                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                                    }
+                                }
+                            }
+                        }
+                        state.active_turn_id = Some(turn_id);
+                    }
                 }
 
                 // Kimi Code refuses this prompt until its own turn is over
@@ -19883,7 +20126,13 @@ async fn run_conversation_loop(
                                     // background work, and the next turn's
                                     // status polls still collect their results.
                                     if let Some(inj) = delegation_injection {
-                                        inj.broker.detach_parent_turn(conn_id).await;
+                                        let parent_conversation_id = {
+                                            let state = state.read().await;
+                                            state.conversation_id.or(state.selection_conversation_id)
+                                        };
+                                        inj.broker
+                                            .detach_parent_turn_for_conversation(conn_id, parent_conversation_id)
+                                            .await;
                                     }
                                     break;
                                 }
@@ -20169,7 +20418,13 @@ async fn run_conversation_loop(
                             // next turn's status polls.
                             if reason_str != "end_turn" {
                                 if let Some(inj) = delegation_injection {
-                                    inj.broker.detach_parent_turn(conn_id).await;
+                                    let parent_conversation_id = {
+                                        let state = state.read().await;
+                                        state.conversation_id.or(state.selection_conversation_id)
+                                    };
+                                    inj.broker
+                                        .detach_parent_turn_for_conversation(conn_id, parent_conversation_id)
+                                        .await;
                                 }
                             }
                             break;
@@ -20331,6 +20586,7 @@ async fn run_conversation_loop(
                                 Some(ConnectionCommand::Steer {
                                     admitted_turns_completed,
                                     blocks,
+                                    message_delivery,
                                     expect_turns_completed,
                                     extension_frames,
                                     reply,
@@ -20389,16 +20645,42 @@ async fn run_conversation_loop(
                                     if let Some(inj) = delegation_injection {
                                         inj.questions.cancel_questions_by_parent(conn_id).await;
                                     }
+                                    // Kimi-style concurrent-prompt steering has no
+                                    // `_session/steering` round-trip to confirm a
+                                    // session-message binding against, so the bind
+                                    // waits for the `_session/steering` path below.
                                     if let Some(NativeSteering::MidTurnPrompt(adapter)) = native_steering {
                                         let submission = mid_turn_prompts::Submission { blocks, extension_frames, reply, recorded };
                                         mid_turn.send(adapter, &cx, &sid, submission, agent_type, prompt_ledger).await;
                                         continue;
                                     }
+                                    let delivery_binding = if let Some(message) = message_delivery.as_ref() {
+                                        let turn_id = state.read().await.active_turn_id.clone();
+                                        let Some(turn_id) = turn_id else {
+                                            let _ = reply.send(Err(AcpError::NoActiveTurn));
+                                            continue;
+                                        };
+                                        let previous = match crate::db::service::turn_delivery_service::bind(&message.db, message.message_id, &turn_id).await {
+                                            Ok(previous) => previous,
+                                            Err(error) => {
+                                                let _ = reply.send(Err(AcpError::protocol(error.to_string())));
+                                                continue;
+                                            }
+                                        };
+                                        Some((message.db.clone(), message.message_id, previous))
+                                    } else { None };
                                     let wire_blocks = crate::acp::prompt_admission::steer_wire_blocks(
                                         &blocks,
                                         extension_frames,
                                     );
                                     let outcome = send_steer_request(&cx, &sid, &wire_blocks).await;
+                                    if !matches!(outcome, Ok(SteerOutcome::Injected)) {
+                                        if let Some((db, message_id, previous)) = delivery_binding {
+                                            if let Err(error) = crate::db::service::turn_delivery_service::unbind(&db, message_id, &previous).await {
+                                                tracing::error!(target: "codeg_lib::acp::connection", %error, "could not detach unaccepted session message from turn");
+                                            }
+                                        }
+                                    }
                                     // A steered message still lands in the
                                     // agent's OWN transcript: as a user record
                                     // when it runs as a turn of its own, and as
@@ -20559,18 +20841,24 @@ async fn run_conversation_loop(
                                     // (its task_id never reached the turn).
                                     // What still kills running ones:
                                     // cancel_delegation per task, an explicit
-                                    // stop of this connection's work, the
-                                    // connection teardown (cancel_by_parent
-                                    // at run_connection exit), and the child's
-                                    // own terminal turn. An explicit stop
-                                    // (`StopWork`) cancels them all here.
+                                    // stop (`StopWork`, cascading to the
+                                    // conversation's children right here), and
+                                    // the child's own terminal turn. A
+                                    // disconnect does not — the next driver of
+                                    // the conversation can still collect them.
                                     if let Some(inj) = delegation_injection {
+                                        let parent_conversation_id = {
+                                            let state = state.read().await;
+                                            state.conversation_id.or(state.selection_conversation_id)
+                                        };
                                         if stop_work {
                                             inj.broker
-                                                .cancel_children_of_parent(conn_id)
+                                                .cancel_by_parent_turn_for_conversation(conn_id, parent_conversation_id)
                                                 .await;
                                         } else {
-                                            inj.broker.detach_parent_turn(conn_id).await;
+                                            inj.broker
+                                                .detach_parent_turn_for_conversation(conn_id, parent_conversation_id)
+                                                .await;
                                         }
                                         // Reclaim any parked `ask_user_question` /
                                         // Grok `exit_plan_mode` approval owned by this
@@ -20689,6 +20977,39 @@ async fn run_conversation_loop(
                                         connection_id = %conn_id,
                                         "[ACP] in-turn Prompt DROPPED — the turn_in_flight gate should have rejected this"
                                     );
+                                }
+                                Some(ConnectionCommand::ForkCopy { reply }) => {
+                                    // The `/btw` case this arm exists for: a
+                                    // side question asked while this turn
+                                    // streams. Every adapter codeg ships takes
+                                    // `session/fork` mid-turn and copies only
+                                    // the settled prefix, so the answer arrives
+                                    // for the manager to bind to a child row
+                                    // while the parent keeps streaming (see
+                                    // `ConnectionCommand::ForkCopy`). Without
+                                    // this arm the command would fall into the
+                                    // swallowing `_` and drop its reply.
+                                    if !supports_fork {
+                                        let _ = reply.send(Err(AcpError::protocol(
+                                            "This agent does not support session/fork".to_string(),
+                                        )));
+                                    } else {
+                                        let cx = session.connection();
+                                        let sid = session.session_id().clone();
+                                        let claude = state.read().await.claude_session_options();
+                                        let supports_close =
+                                            state.read().await.session_close_supported;
+                                        spawn_fork_copy(
+                                            &cx,
+                                            sid,
+                                            agent_type,
+                                            cwd,
+                                            mcp_servers,
+                                            &claude,
+                                            supports_close,
+                                            reply,
+                                        );
+                                    }
                                 }
                                 _ => {}
                             }
@@ -20947,10 +21268,18 @@ async fn run_conversation_loop(
                 // delegation). An explicit stop (`StopWork`) cancels the
                 // children instead.
                 if let Some(inj) = delegation_injection {
+                    let parent_conversation_id = {
+                        let state = state.read().await;
+                        state.conversation_id.or(state.selection_conversation_id)
+                    };
                     if stop_work {
-                        inj.broker.cancel_children_of_parent(conn_id).await;
+                        inj.broker
+                            .cancel_by_parent_turn_for_conversation(conn_id, parent_conversation_id)
+                            .await;
                     } else {
-                        inj.broker.detach_parent_turn(conn_id).await;
+                        inj.broker
+                            .detach_parent_turn_for_conversation(conn_id, parent_conversation_id)
+                            .await;
                     }
                 }
                 if closed_agent_turn || closed_codex_turn || closed_kimi_turn {
@@ -21057,6 +21386,28 @@ async fn run_conversation_loop(
                         let _ = reply.send(Err(e));
                     }
                 }
+            }
+            Some(ConnectionCommand::ForkCopy { reply }) => {
+                if !supports_fork {
+                    let _ = reply.send(Err(AcpError::protocol(
+                        "This agent does not support session/fork".to_string(),
+                    )));
+                    continue;
+                }
+                let cx = session.connection();
+                let sid = session.session_id().clone();
+                let claude = state.read().await.claude_session_options();
+                let supports_close = state.read().await.session_close_supported;
+                spawn_fork_copy(
+                    &cx,
+                    sid,
+                    agent_type,
+                    cwd,
+                    mcp_servers,
+                    &claude,
+                    supports_close,
+                    reply,
+                );
             }
             Some(ConnectionCommand::Disconnect) | None => {
                 // Extension seam (§7.5): the connection is being let go, and
@@ -25136,9 +25487,10 @@ fn is_config_option_state_command(
 fn available_command_infos(
     agent_type: AgentType,
     commands: &[agent_client_protocol::schema::v1::AvailableCommand],
+    btw_supported: bool,
 ) -> Vec<AvailableCommandInfo> {
     let mut seen = HashSet::new();
-    commands
+    let mut infos: Vec<AvailableCommandInfo> = commands
         .iter()
         .filter(|cmd| !is_config_option_state_command(agent_type, cmd.meta.as_ref()))
         .filter(|cmd| {
@@ -25163,9 +25515,36 @@ fn available_command_infos(
                 input_hint,
                 skill: skill.is_some(),
                 skill_path: skill.flatten(),
+                client: false,
             }
         })
-        .collect()
+        .collect();
+    // `/btw` is codeg's own command, synthesized into the advertised list
+    // exactly where it can be served (fork AND resume — see
+    // `SessionState::btw_supported`), so the composer's menu needs no separate
+    // capability plumbing: the command is listed or it isn't. An agent that
+    // natively advertises `btw` owns the name (its row wins, and the composer
+    // forwards to it — it intercepts on the `client` flag below, not on the
+    // name). The
+    // description is a placeholder — the frontend replaces it with localized
+    // text for this name, the same courtesy it already extends advertised
+    // labels (see `localizedMessage`).
+    if btw_supported
+        && !seen
+            .iter()
+            .any(|name| name.trim().eq_ignore_ascii_case("btw"))
+    {
+        infos.push(AvailableCommandInfo {
+            name: "btw".to_string(),
+            description: "Ask a side question in a copy-fork of this conversation".to_string(),
+            input_hint: None,
+            skill: false,
+            skill_path: None,
+            // The composer intercepts on this flag (see AvailableCommandInfo::client).
+            client: true,
+        });
+    }
+    infos
 }
 
 /// Whether an advertised command is a skill, read off JetBrains AIR's command
@@ -27656,6 +28035,7 @@ fn kiro_available_commands(notif: &KiroCommandsAvailableNotification) -> Vec<Ava
                 input_hint,
                 skill: false,
                 skill_path: None,
+                client: false,
             })
         })
         .collect();
@@ -27684,6 +28064,7 @@ fn kiro_available_commands(notif: &KiroCommandsAvailableNotification) -> Vec<Ava
             input_hint: kiro_prompt_input_hint(prompt),
             skill: false,
             skill_path: None,
+            client: false,
         })
     }));
     // The composer sends a command named `$x` as `$x`, the token codex-acp
@@ -31235,8 +31616,38 @@ async fn open_grok_agent_turn(
     prompt_id: String,
     cb_state: &mut CodeBuddyLiveState,
 ) {
-    if !state.write().await.begin_agent_initiated_turn() {
-        return;
+    {
+        let mut state = state.write().await;
+        if !state.begin_agent_initiated_turn() {
+            return;
+        }
+        if let (Some(db), Some(conversation_id)) =
+            (state.turn_database.clone(), state.conversation_id)
+        {
+            let mut attempts = 0u64;
+            loop {
+                match crate::db::service::turn_delivery_service::begin(
+                    &db,
+                    conversation_id,
+                    None,
+                    None,
+                )
+                .await
+                {
+                    Ok(turn_id) => {
+                        state.active_turn_id = Some(turn_id);
+                        break;
+                    }
+                    Err(error) => {
+                        attempts += 1;
+                        if attempts == 1 || attempts.is_multiple_of(30) {
+                            tracing::error!(target: "codeg_lib::acp::connection", %error, attempts, "agent-initiated turn admission blocked on persistence");
+                        }
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    }
+                }
+            }
+        }
     }
     // The same one-turn scope a prompt's turn start resets (see there): a
     // prior turn's background sub-agent must not tick into this one.
@@ -33195,7 +33606,8 @@ async fn emit_conversation_update(
             emit_session_config_options_update(state, emitter, update.config_options).await;
         }
         SessionUpdate::AvailableCommandsUpdate(update) => {
-            let commands = available_command_infos(agent_type, &update.available_commands);
+            let btw_supported = state.read().await.btw_supported;
+            let commands = available_command_infos(agent_type, &update.available_commands, btw_supported);
             emit_with_state(state, emitter, AcpEvent::AvailableCommands { commands }).await;
         }
         SessionUpdate::UsageUpdate(update) => {
@@ -36610,7 +37022,7 @@ mod tests {
 
     #[test]
     fn claude_skill_commands_carry_the_air_skill_mark() {
-        let read = available_command_infos(AgentType::ClaudeCode, &claude_0991_commands(false));
+        let read = available_command_infos(AgentType::ClaudeCode, &claude_0991_commands(false), false);
         assert_eq!(
             skill_marks(&read),
             vec![
@@ -36636,7 +37048,7 @@ mod tests {
         assert_eq!(read[3].input_hint.as_deref(), Some("[<target>]"));
 
         // Before the read only the skill found on disk is marked.
-        let first = available_command_infos(AgentType::ClaudeCode, &claude_0991_commands(true));
+        let first = available_command_infos(AgentType::ClaudeCode, &claude_0991_commands(true), false);
         assert_eq!(
             skill_marks(&first),
             vec![
@@ -36654,12 +37066,42 @@ mod tests {
         );
     }
 
+    /// `/btw` rides the advertised-command list itself (no separate capability
+    /// event): it appears exactly when the session can serve it, and an agent
+    /// that natively advertises the name keeps its own row — the frontend
+    /// distinguishes codeg's synthesis by the `client` flag, not the name.
+    #[test]
+    fn btw_is_synthesized_into_the_command_list_only_when_supported() {
+        let cmds = claude_0991_commands(false);
+        let off = available_command_infos(AgentType::ClaudeCode, &cmds, false);
+        assert!(off.iter().all(|c| c.name != "btw"));
+
+        let on = available_command_infos(AgentType::ClaudeCode, &cmds, true);
+        let btw = on.last().expect("the synthesized command appends last");
+        assert_eq!(btw.name, "btw");
+        assert!(btw.client);
+        assert!(on[..on.len() - 1].iter().all(|c| !c.client));
+
+        let mut native: Vec<agent_client_protocol::schema::v1::AvailableCommand> =
+            serde_json::from_value(serde_json::json!([
+                { "name": "btw", "description": "a native command of some agent", "input": null }
+            ]))
+            .unwrap();
+        native.extend(cmds);
+        let read = available_command_infos(AgentType::ClaudeCode, &native, true);
+        let rows: Vec<&AvailableCommandInfo> =
+            read.iter().filter(|c| c.name == "btw").collect();
+        assert_eq!(rows.len(), 1, "no duplicate under a native name");
+        assert!(!rows[0].client, "the native row is forwarded, not intercepted");
+        assert_eq!(rows[0].description, "a native command of some agent");
+    }
+
     /// A command nothing marks goes to the frontend exactly as before the
     /// marks existed (no `skill` / `skill_path` keys), so every other agent's
     /// list and every snapshot is unchanged; a marked one adds the two keys.
     #[test]
     fn skill_marks_stay_off_the_wire_for_unmarked_commands() {
-        let read = available_command_infos(AgentType::ClaudeCode, &claude_0991_commands(false));
+        let read = available_command_infos(AgentType::ClaudeCode, &claude_0991_commands(false), false);
         assert_eq!(
             serde_json::to_value(&read[4]).unwrap(),
             serde_json::json!({
@@ -36756,7 +37198,7 @@ mod tests {
             ]))
             .unwrap();
         assert_eq!(
-            skill_marks(&available_command_infos(AgentType::ClaudeCode, &commands)),
+            skill_marks(&available_command_infos(AgentType::ClaudeCode, &commands, false)),
             vec![("deploy", true, Some("/w/.claude/skills/deploy/SKILL.md"))]
         );
     }
@@ -36777,7 +37219,7 @@ mod tests {
             ]))
             .unwrap();
         let names = |agent_type| {
-            available_command_infos(agent_type, &commands)
+            available_command_infos(agent_type, &commands, false)
                 .into_iter()
                 .map(|command| command.name)
                 .collect::<Vec<_>>()
@@ -39699,8 +40141,7 @@ mod tests {
 
     /// After a codex fork, the sibling row codeg creates to keep the pre-fork
     /// history points at the PARENT thread — whose writer the forking process
-    /// holds until codex unloads the thread, about a minute after codeg closes
-    /// it, because `session/fork` never unsubscribes the parent. Opening it in
+    /// holds until codex unloads the thread after codeg closes it. Opening it in
     /// that window must stop with a banner, never fall through to
     /// `session/new`: that rebinds the row to a fresh empty session and
     /// destroys the only pointer to the history the row exists for.
@@ -41427,16 +41868,14 @@ mod tests {
             .collect()
     }
 
-    /// codex 0.164 holds a closed thread for 30 minutes; codeg's fork closes
-    /// its parent and tells the user the parent's row opens about a minute
-    /// later, so every codex launch asks for codex's old 60 s.
+    /// /btw resumes the fork on a separate app-server immediately after close.
     #[test]
-    fn codex_env_policy_keeps_a_closed_thread_for_a_minute() {
+    fn codex_env_policy_allows_immediate_handoff_after_close() {
         let mut env = vec![("PATH".to_string(), "/usr/bin".to_string())];
         apply_codex_env_policy(AgentType::Codex, &mut env, None, None);
         assert_eq!(
             codex_config_of(&env),
-            vec![serde_json::json!({"thread_unload_delay_secs": 60})]
+            vec![serde_json::json!({"thread_unload_delay_secs": 0})]
         );
 
         for agent in [AgentType::Grok, AgentType::ClaudeCode, AgentType::OpenCode] {
@@ -41459,7 +41898,7 @@ mod tests {
             vec![serde_json::json!({
                 "hooks": {"PreToolUse": []},
                 "model": "gpt-5.5",
-                "thread_unload_delay_secs": 60,
+                "thread_unload_delay_secs": 0,
             })]
         );
 
@@ -41470,7 +41909,7 @@ mod tests {
         apply_codex_env_policy(AgentType::Codex, &mut runtime, None, Some(hooks));
         assert_eq!(
             codex_config_of(&runtime),
-            vec![serde_json::json!({"model": "gpt-6", "thread_unload_delay_secs": 60})],
+            vec![serde_json::json!({"model": "gpt-6", "thread_unload_delay_secs": 0})],
             "the runtime env's value, replaced rather than duplicated"
         );
     }
@@ -41480,7 +41919,7 @@ mod tests {
         // The user's own delay stands, and a value that is not a JSON object
         // is not codeg's to rewrite (codex-acp parses it as written).
         for value in [
-            r#"{"thread_unload_delay_secs":0}"#,
+            r#"{"thread_unload_delay_secs":15}"#,
             "not json",
             "[1,2]",
             "42",
@@ -41508,7 +41947,7 @@ mod tests {
             apply_codex_env_policy(AgentType::Codex, &mut env, None, Some(r#"{"model":"x"}"#));
             assert_eq!(
                 codex_config_of(&env),
-                vec![serde_json::json!({"thread_unload_delay_secs": 60})],
+                vec![serde_json::json!({"thread_unload_delay_secs": 0})],
                 "{blank:?}"
             );
         }
@@ -46396,6 +46835,7 @@ mod tests {
                     receipt: None,
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the connection is running");
@@ -46417,6 +46857,7 @@ mod tests {
                     receipt: Some(receipt),
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the connection is running");
@@ -47533,6 +47974,7 @@ mod tests {
             name: "Opus".into(),
             description: None,
             reasoning_efforts: None,
+            context_window: None,
         };
         assert_eq!(
             serde_json::to_value(&plain).unwrap(),
@@ -47996,12 +48438,14 @@ mod tests {
                         name: "Thinking: off".to_string(),
                         description: None,
                         reasoning_efforts: None,
+                        context_window: None,
                     },
                     SessionConfigSelectOptionInfo {
                         value: "high".to_string(),
                         name: "Thinking: high".to_string(),
                         description: None,
                         reasoning_efforts: None,
+                        context_window: None,
                     },
                 ],
                 groups: vec![],
@@ -49535,12 +49979,14 @@ mod tests {
                         name: "Grok 4.5".to_string(),
                         description: None,
                         reasoning_efforts: None,
+                        context_window: None,
                     },
                     SessionConfigSelectOptionInfo {
                         value: "grok-composer-2.5-fast".to_string(),
                         name: "Composer 2.5".to_string(),
                         description: None,
                         reasoning_efforts: None,
+                        context_window: None,
                     },
                 ],
                 groups: Vec::new(),
@@ -56998,10 +57444,14 @@ mod tests {
     #[tokio::test]
     async fn inject_codeg_delegate_skipped_when_broker_disabled() {
         // No set_config call: broker carries its default config, which is
-        // `enabled: false` after the product-default flip. This is the
-        // exact state a fresh install reaches before the user touches the
-        // settings panel. Feedback is likewise disabled by default, so with
-        // BOTH features off the companion isn't injected at all.
+        // `enabled: false` after the product-default flip. Custom builds ship
+        // the session-messaging and project-knowledge groups on by default,
+        // and they ride the host-tools channel — so with the default policy
+        // the companion IS injected even while delegation stays off (it just
+        // carries no `delegate_to_agent`). The full no-injection case is an
+        // `agent` policy: the session-tool groups go dark with the channels,
+        // feedback is likewise disabled by default, and nothing is left to
+        // inject.
         let injection = test_delegation_injection(
             Arc::new(TestAllAgentsAvailable) as Arc<dyn AgentAvailabilityLookup>
         );
@@ -57013,7 +57463,7 @@ mod tests {
             "parent-conn",
             std::path::Path::new("/tmp"),
             LaunchGroups::default(),
-            HostToolsPolicy::Default,
+            HostToolsPolicy::Agent,
         )
         .await;
 
@@ -57281,9 +57731,12 @@ mod tests {
         assert_eq!(
             companion_features_arg(CompanionFeatureFlags {
                 delegation: true,
+                session_messaging: false,
                 feedback: true,
                 ask: true,
                 sessions: true,
+                project_knowledge: false,
+                project_todo: false,
                 tasks: true,
                 result: true,
                 automations: true,
@@ -58807,6 +59260,7 @@ mod tests {
                     receipt: None,
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the loop is running");
@@ -60473,6 +60927,7 @@ mod tests {
                     receipt: None,
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the loop is running");
@@ -60495,6 +60950,7 @@ mod tests {
                     admitted_turns_completed,
                     recorded: oneshot::channel().1,
                     blocks: vec![PromptInputBlock::Text { text: text.into() }],
+                    message_delivery: None,
                     expect_turns_completed: None,
                     extension_frames: Vec::new(),
                     reply,
@@ -60735,6 +61191,7 @@ mod tests {
                     receipt: None,
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the loop is running");
@@ -61125,6 +61582,7 @@ mod tests {
                     receipt: None,
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the loop is running");
@@ -61933,6 +62391,7 @@ mod tests {
                     receipt: None,
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the loop is running");
@@ -61974,6 +62433,7 @@ mod tests {
                     admitted_turns_completed,
                     recorded: oneshot::channel().1,
                     blocks: vec![PromptInputBlock::Text { text: text.into() }],
+                    message_delivery: None,
                     expect_turns_completed: expect,
                     extension_frames: Vec::new(),
                     reply,
@@ -62221,6 +62681,7 @@ mod tests {
                     receipt: None,
                     extension_frames: Vec::new(),
                     origin: None,
+                    queued_delivery: None,
                 })
                 .await
                 .expect("the loop is running");
@@ -62717,6 +63178,7 @@ mod tests {
                             name: "Opus".to_string(),
                             description: None,
                             reasoning_efforts: None,
+                            context_window: None,
                         }],
                         groups: Vec::new(),
                     }),
@@ -62978,6 +63440,7 @@ mod tests {
                         receipt: None,
                         extension_frames: Vec::new(),
                         origin: None,
+                        queued_delivery: None,
                     })
                     .await
                     .expect("the loop is running");
@@ -63104,6 +63567,7 @@ mod tests {
             receipt: None,
             extension_frames: Vec::new(),
             origin: None,
+            queued_delivery: None,
         }
     }
 
@@ -63986,6 +64450,7 @@ mod tests {
                     admitted_turns_completed: 0,
                     blocks: vec![PromptInputBlock::Text { text: text.into() }],
                     expect_turns_completed: None,
+                    message_delivery: None,
                     extension_frames: Vec::new(),
                     reply,
                     recorded,
@@ -64082,6 +64547,7 @@ mod tests {
                         admitted_turns_completed: 0,
                         blocks: vec![PromptInputBlock::Text { text: text.into() }],
                         expect_turns_completed: None,
+                        message_delivery: None,
                         extension_frames: Vec::new(),
                         reply,
                         recorded,
@@ -64266,6 +64732,7 @@ mod tests {
                 recorded: oneshot::channel().1,
                 blocks: vec![PromptInputBlock::Text { text: "steer".into() }],
                 expect_turns_completed: None,
+                message_delivery: None,
                 extension_frames: Vec::new(),
                 reply,
             })
@@ -64309,6 +64776,7 @@ mod tests {
                 admitted_turns_completed: 0,
                 blocks: vec![PromptInputBlock::Text { text: "fix".into() }],
                 expect_turns_completed: None,
+                message_delivery: None,
                 extension_frames: Vec::new(),
                 reply,
                 recorded,
@@ -66868,5 +67336,42 @@ mod trae_handshake_tests {
                 "{agent_type}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod durable_agent_turn_tests {
+    use super::*;
+    use crate::db::{service::turn_delivery_service as delivery, test_helpers};
+    use sea_orm::EntityTrait;
+
+    #[tokio::test]
+    async fn agent_initiated_continuation_gets_durable_identity_before_streaming() {
+        let db = test_helpers::fresh_in_memory_db().await;
+        let folder = test_helpers::seed_folder(&db, "/tmp/agent-turn-delivery").await;
+        let conversation = test_helpers::seed_conversation(&db, folder, AgentType::Grok).await;
+        let mut initial = SessionState::new(
+            "agent-turn".into(),
+            AgentType::Grok,
+            None,
+            "test".into(),
+            None,
+        );
+        initial.conversation_id = Some(conversation);
+        initial.turn_database = Some(db.conn.clone());
+        let state = Arc::new(RwLock::new(initial));
+        let mut live = CodeBuddyLiveState::default();
+        open_grok_agent_turn(&state, &EventEmitter::Noop, "native-turn".into(), &mut live).await;
+        let turn_id = state.read().await.active_turn_id.clone().unwrap();
+        let saved = crate::db::entities::conversation_turn::Entity::find_by_id(turn_id.clone())
+            .one(&db.conn)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.conversation_id, conversation);
+        assert_eq!(saved.state, "in_flight");
+        delivery::complete(&db.conn, &turn_id, "end_turn", "background answer")
+            .await
+            .unwrap();
     }
 }

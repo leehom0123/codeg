@@ -28,6 +28,7 @@ import {
 import {
   emitAttachFileToSession,
   emitAttachPageToSession,
+  emitAttachReferenceToSession,
   emitAttachSessionToSession,
 } from "@/lib/session-attachment-events"
 import type { DbConversationSummary } from "@/lib/types"
@@ -542,8 +543,10 @@ describe("MessageInput attach-to-chat insertion position", () => {
     composerHandle.current = null
   })
 
-  async function mountWithEditor() {
-    renderInput({ attachmentTabId: "tab-1" })
+  async function mountWithEditor(
+    onSend?: React.ComponentProps<typeof MessageInput>["onSend"]
+  ) {
+    renderInput({ attachmentTabId: "tab-1", ...(onSend && { onSend }) })
     await waitFor(
       () => expect(composerHandle.current?.getEditor()).toBeTruthy(),
       { timeout: 5000 }
@@ -602,6 +605,31 @@ describe("MessageInput attach-to-chat insertion position", () => {
     )
     assertBetweenHelloAndWorld(serializeDocToText(editor.state.doc), link)
   })
+
+  it.each(["note", "plan"])(
+    "sends the %s as a project knowledge reference",
+    async (kind) => {
+      const onSend = vi.fn()
+      const editor = await mountWithEditor(onSend)
+      const label =
+        "A long project knowledge title with the full description shown on hover"
+      const uri =
+        "codeg://knowledge/" + kind + "/335dcbfe-278d-4ffd-affa-5ddc68fd6148"
+      let accepted = false
+      act(() => {
+        accepted = emitAttachReferenceToSession({ tabId: "tab-1", label, uri })
+      })
+      expect(accepted).toBe(true)
+      expect(
+        await screen.findByRole("img", { name: "file: " + label })
+      ).toHaveAttribute("title", label)
+      fireEvent.keyDown(editor.view.dom, { key: "Enter" })
+      expect(onSend).toHaveBeenCalledTimes(1)
+      expect(onSend.mock.calls[0][0].blocks).toEqual([
+        { type: "text", text: "[" + label + "](" + uri + ")" },
+      ])
+    }
+  )
 
   // The built-in browser's "send to chat". The block is page content, so it
   // goes behind a badge rather than into the prose — but only where the agent
@@ -1151,6 +1179,38 @@ describe("MessageInput mid-turn send with no queue", () => {
     expect(toast.info).not.toHaveBeenCalled()
   })
 
+  it("steers the queue head on an empty-composer Enter while prompting", async () => {
+    const onSend = vi.fn()
+    const onSteerQueueHead = vi.fn()
+    render(tree({ onSend, isPrompting: true, onSteerQueueHead }))
+    await waitFor(
+      () => expect(composerHandle.current?.getEditor()).toBeTruthy(),
+      { timeout: 5000 }
+    )
+
+    pressEnter(composerHandle.current!.getEditor()!)
+
+    expect(onSteerQueueHead).toHaveBeenCalledTimes(1)
+    expect(onSend).not.toHaveBeenCalled()
+    expect(toast.info).not.toHaveBeenCalled()
+  })
+
+  it("leaves an empty-composer Enter inert when no queue head can be steered", async () => {
+    const onSend = vi.fn()
+    const onSteerQueueHead = vi.fn()
+    // Connected (not prompting): the host-gate is off, the keypress stays inert.
+    render(tree({ onSend, isPrompting: false, onSteerQueueHead }))
+    await waitFor(
+      () => expect(composerHandle.current?.getEditor()).toBeTruthy(),
+      { timeout: 5000 }
+    )
+
+    pressEnter(composerHandle.current!.getEditor()!)
+
+    expect(onSteerQueueHead).not.toHaveBeenCalled()
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
   it("still queues it where the surface has a queue", async () => {
     const onSend = vi.fn()
     const onEnqueue = vi.fn()
@@ -1166,6 +1226,166 @@ describe("MessageInput mid-turn send with no queue", () => {
     expect(onSend).not.toHaveBeenCalled()
     expect(toast.info).not.toHaveBeenCalled()
     expect(composerHandle.current?.getText()).toBe("")
+  })
+})
+
+// `/btw` is codeg's own command (the backend synthesizes it into the
+// advertised list where the session can serve it): the composer forks the
+// conversation and asks there, so the text must never reach the agent.
+describe("MessageInput /btw intercept", () => {
+  const DRAFT_KEY = "canvas-draft:btw-test"
+  const BTW_CMD = { name: "btw", description: "placeholder", client: true }
+  const NATIVE_BTW = { name: "btw", description: "the agent's own" }
+
+  afterEach(() => {
+    cleanup()
+    composerHandle.current = null
+    clearMessageInputDraftV2(DRAFT_KEY)
+    vi.clearAllMocks()
+  })
+
+  function pressEnter(editor: Editor) {
+    act(() => {
+      ;(editor.view.dom as HTMLElement).dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    })
+  }
+
+  async function mountTyped(
+    text: string,
+    props: Partial<React.ComponentProps<typeof MessageInput>>
+  ) {
+    saveMessageInputDraftV2(DRAFT_KEY, {
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+    })
+    render(
+      <NextIntlClientProvider locale="en" messages={enMessages}>
+        <MessageInput
+          onSend={vi.fn()}
+          promptCapabilities={CAPS}
+          onCancel={vi.fn()}
+          draftStorageKey={DRAFT_KEY}
+          availableCommands={[BTW_CMD]}
+          {...props}
+        />
+      </NextIntlClientProvider>
+    )
+    await waitFor(() => expect(composerHandle.current?.getText()).toBe(text), {
+      timeout: 5000,
+    })
+    const editor = composerHandle.current?.getEditor()
+    if (!editor) throw new Error("composer editor not mounted")
+    return editor
+  }
+
+  it("forks instead of sending, and clears once the fork was made", async () => {
+    const onSend = vi.fn()
+    const onBtw = vi.fn().mockResolvedValue(true)
+    const editor = await mountTyped("/btw what is this fn", { onSend, onBtw })
+
+    pressEnter(editor)
+
+    expect(onBtw).toHaveBeenCalledWith("what is this fn")
+    expect(onSend).not.toHaveBeenCalled()
+    await waitFor(() => expect(composerHandle.current?.getText()).toBe(""))
+  })
+
+  it("asks mid-turn, before the enqueue branch", async () => {
+    const onEnqueue = vi.fn()
+    const onBtw = vi.fn().mockResolvedValue(true)
+    const editor = await mountTyped("/btw side question", {
+      onBtw,
+      onEnqueue,
+      isPrompting: true,
+    })
+
+    pressEnter(editor)
+
+    expect(onBtw).toHaveBeenCalledWith("side question")
+    expect(onEnqueue).not.toHaveBeenCalled()
+  })
+
+  it("leaves a bare /btw and a native same-name command to the agent", async () => {
+    // No question to fork yet — the token behaves like any slash input (the
+    // open `/` menu accepts the highlighted row on Enter), and the fork is
+    // never made behind the user's back.
+    const onBtw = vi.fn()
+    const editor = await mountTyped("/btw", { onBtw, onSend: vi.fn() })
+    pressEnter(editor)
+    expect(onBtw).not.toHaveBeenCalled()
+    cleanup()
+
+    composerHandle.current = null
+    // A native `btw` (no `client` flag) keeps forwarding even with a question.
+    const nativeSend = vi.fn()
+    const nativeBtw = vi.fn()
+    const editor2 = await mountTyped("/btw hello", {
+      onBtw: nativeBtw,
+      onSend: nativeSend,
+      availableCommands: [NATIVE_BTW],
+    })
+    pressEnter(editor2)
+    expect(nativeBtw).not.toHaveBeenCalled()
+    expect(nativeSend).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps the question in the composer when the fork failed", async () => {
+    const editor = await mountTyped("/btw oops", {
+      onBtw: vi.fn().mockResolvedValue(false),
+    })
+
+    pressEnter(editor)
+
+    await Promise.resolve()
+    await waitFor(() =>
+      expect(composerHandle.current?.getText()).toBe("/btw oops")
+    )
+    expect(loadMessageInputDraftV2(DRAFT_KEY)).not.toBeNull()
+  })
+
+  it("makes one fork at a time while the first is still in flight", async () => {
+    // The fork RPC takes seconds and the text is only cleared once it lands,
+    // so Enter sits pressed again inside that window; a second intercept
+    // would fork the same prefix twice and stack a duplicate child row.
+    let resolveBtw: (v: boolean) => void = () => {}
+    const onBtw = vi
+      .fn()
+      .mockImplementation(() => new Promise<boolean>((r) => (resolveBtw = r)))
+    const editor = await mountTyped("/btw slow fork", { onBtw })
+
+    pressEnter(editor)
+    expect(composerHandle.current?.getText()).toBe("/btw slow fork")
+    pressEnter(editor)
+
+    expect(onBtw).toHaveBeenCalledTimes(1)
+    await act(async () => resolveBtw(true))
+    await waitFor(() => expect(composerHandle.current?.getText()).toBe(""))
+  })
+
+  it("keeps text typed while the fork is in flight", async () => {
+    // The composer still shows the submitted question while the RPC runs;
+    // text typed into it during that window is unsent and must survive the
+    // success cleanup (same guard the steer path uses).
+    let resolveBtw: (v: boolean) => void = () => {}
+    const onBtw = vi
+      .fn()
+      .mockImplementation(() => new Promise<boolean>((r) => (resolveBtw = r)))
+    const editor = await mountTyped("/btw slow fork", { onBtw })
+    pressEnter(editor)
+
+    act(() => {
+      editor.commands.insertContentAt(" /btw slow fork".length, " and more")
+    })
+    await act(async () => resolveBtw(true))
+
+    expect(composerHandle.current?.getText()).toBe("/btw slow fork and more")
+    expect(loadMessageInputDraftV2(DRAFT_KEY)).not.toBeNull()
   })
 })
 

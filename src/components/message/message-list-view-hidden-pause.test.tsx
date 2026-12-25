@@ -54,6 +54,9 @@ vi.mock("@/lib/api", () => ({
   readFileBase64: vi.fn(),
   readWorkspaceFileBase64: vi.fn(),
 }))
+vi.mock("@/components/chat/live-output-file-watcher", () => ({
+  LiveOutputFileWatcher: () => null,
+}))
 vi.mock("@/components/message/virtualized-message-thread", () => ({
   VirtualizedMessageThread: ({
     items,

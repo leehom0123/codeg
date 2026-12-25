@@ -83,13 +83,20 @@ function die(msg) {
 }
 
 function parseArgs(argv) {
-  const args = { target: null, speech: false, speechFrom: null }
+  const args = {
+    target: null,
+    withServer: false,
+    speech: false,
+    speechFrom: null,
+  }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === "--target" && argv[i + 1]) {
       args.target = argv[++i]
     } else if (a.startsWith("--target=")) {
       args.target = a.slice("--target=".length)
+    } else if (a === "--with-server") {
+      args.withServer = true
     } else if (a === "--speech") {
       args.speech = true
     } else if (a === "--speech-from" && argv[i + 1]) {
@@ -226,6 +233,7 @@ async function main() {
 
   const {
     target: cliTarget,
+    withServer,
     speech,
     speechFrom,
   } = parseArgs(process.argv.slice(2))
@@ -255,6 +263,32 @@ async function main() {
     ],
     { stdio: "inherit", cwd: SRC_TAURI }
   )
+
+  // Custom `--with-server`: also build the webserver binary so a single CI
+  // job produces the sidecars and codeg-server from one locked tree. The
+  // root package needs its server feature and no tauri defaults, hence a
+  // separate invocation — `--no-default-features` there would strip the
+  // helper's default executor feature.
+  if (withServer) {
+    execFileSync(
+      "cargo",
+      [
+        "build",
+        "--release",
+        "--locked",
+        "-p",
+        "codeg",
+        "--bin",
+        "codeg-server",
+        "--no-default-features",
+        "--features",
+        "server-bin",
+        "--target",
+        target,
+      ],
+      { stdio: "inherit", cwd: SRC_TAURI }
+    )
+  }
 
   // Cargo resolves CARGO_TARGET_DIR and build.target-dir (including relative
   // configuration paths). The binaries need not live under src-tauri/target.

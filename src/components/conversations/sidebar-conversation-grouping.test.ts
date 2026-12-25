@@ -17,9 +17,9 @@ import {
   RECENT_PAGE_SIZE,
   reuseSelected,
   reuseSet,
-  selectChatConversationsWithReuse,
   selectPinnedWithReuse,
   classifyRecentConversation,
+  selectUnpinnedChatConversations,
   selectRecentConversationsWithReuse,
   worktreeChildrenByParent,
   worktreeHeaderAlias,
@@ -863,7 +863,7 @@ describe("buildRows", () => {
   it("recurses into an expanded conversation's cached children at depth+1", () => {
     const parent = conv(1, 10, { child_count: 2 })
     const childA = conv(100, 10, { kind: "delegate", parent_id: 1 })
-    const childB = conv(101, 10, { kind: "delegate", parent_id: 1 })
+    const childB = conv(101, 10, { kind: "btw", parent_id: 1 })
     const rows = buildRows({
       pinned: [],
       pinnedExpanded: true,
@@ -886,7 +886,7 @@ describe("buildRows", () => {
 
   it("does not recurse when the conversation is collapsed", () => {
     const parent = conv(1, 10, { child_count: 2 })
-    const childA = conv(100, 10, { parent_id: 1 })
+    const childA = conv(100, 10, { kind: "btw", parent_id: 1 })
     const rows = buildRows({
       pinned: [],
       pinnedExpanded: true,
@@ -1474,7 +1474,7 @@ describe("mergeChildrenById", () => {
   })
 })
 
-describe("selectChatConversationsWithReuse", () => {
+describe("chat sidebar section selection", () => {
   it("selects only chat-kind conversations, newest-updated first, excluding pinned", () => {
     const a = conv(1, 99, { kind: "chat" })
     const b = conv(2, 99, { kind: "chat" }) // higher id → later updated_at
@@ -1483,7 +1483,7 @@ describe("selectChatConversationsWithReuse", () => {
       pinned_at: new Date(5000).toISOString(),
     })
     const folderConv = conv(4, 10)
-    const out = selectChatConversationsWithReuse(
+    const out = selectUnpinnedChatConversations(
       [a, b, pinnedChat, folderConv],
       true,
       []
@@ -1495,12 +1495,12 @@ describe("selectChatConversationsWithReuse", () => {
     const done = conv(1, 99, { kind: "chat", status: "completed" })
     const active = conv(2, 99, { kind: "chat" })
     expect(
-      selectChatConversationsWithReuse([done, active], false, []).map(
+      selectUnpinnedChatConversations([done, active], false, []).map(
         (c) => c.id
       )
     ).toEqual([2])
     expect(
-      selectChatConversationsWithReuse([done, active], true, [])
+      selectUnpinnedChatConversations([done, active], true, [])
         .map((c) => c.id)
         .sort()
     ).toEqual([1, 2])
@@ -1508,8 +1508,8 @@ describe("selectChatConversationsWithReuse", () => {
 
   it("returns the prev array when membership is referentially unchanged", () => {
     const a = conv(1, 99, { kind: "chat" })
-    const first = selectChatConversationsWithReuse([a], true, [])
-    const second = selectChatConversationsWithReuse([a], true, first)
+    const first = selectUnpinnedChatConversations([a], true, [])
+    const second = selectUnpinnedChatConversations([a], true, first)
     expect(second).toBe(first)
   })
 })

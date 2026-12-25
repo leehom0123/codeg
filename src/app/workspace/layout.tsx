@@ -44,6 +44,7 @@ import { FILL_MODE_STYLE } from "@/lib/workspace-background"
 import { TabBar } from "@/components/tabs/tab-bar"
 import { TerminalPanel } from "@/components/terminal/terminal-panel"
 import { AuxPanel } from "@/components/layout/aux-panel"
+import { AuxPanelCollapsedRail } from "@/components/layout/aux-panel-collapsed-rail"
 import { ChromeReserve } from "@/components/layout/chrome-reserve"
 import { LeftEdgeChrome } from "@/components/layout/left-edge-chrome"
 import { RightEdgeChrome } from "@/components/layout/right-edge-chrome"
@@ -1211,7 +1212,9 @@ function FolderWorkspaceShell({ children }: { children: React.ReactNode }) {
     // The canvas the islands sit on keeps an `--island-gap` margin at the
     // window's left and right edges, matching the gaps between them. The
     // padding is on a wrapper so the measured container is the panels' own
-    // width (clientWidth would count it in).
+    // width (clientWidth would count it in). The fold rail below sits beside
+    // the measured container, so the shell's px↔percent math (shellSides) is
+    // unchanged by its 48px.
     <div className="flex flex-1 min-h-0 overflow-hidden px-[var(--island-gap)]">
       <div
         ref={shellContainerRef}
@@ -1321,6 +1324,9 @@ function FolderWorkspaceShell({ children }: { children: React.ReactNode }) {
           </ResizablePanel>
         </ResizablePanelGroup>
       </div>
+      {/* The aux panel's rails while the panel is folded away, flush to the
+          window's right edge — see `AuxPanelCollapsedRail` for the gates. */}
+      <AuxPanelCollapsedRail />
     </div>
   )
 }

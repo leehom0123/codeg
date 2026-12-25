@@ -955,7 +955,9 @@
       },
       "assistantsMoved": "助手：在左侧栏的「助手」分组里管理",
       "assistantsMovedHint": "会话里 @ 的个人助手，各有自己的智能体和常驻指令。",
-      "assistantsMovedOpen": "打开"
+      "assistantsMovedOpen": "打开",
+      "sessionMessaging": "会话间通信",
+      "sessionMessagingHint": "允许智能体创建独立会话并互发消息。已打开的会话重新连接后可使用这些工具。"
     },
     "actions": {
       "dragSort": "拖拽排序",
@@ -2467,7 +2469,16 @@
       "sectionAssistants": "助手",
       "timeGroupPrioritiesTooltip": "包含当前正在执行的任务",
       "recentGroupingModeTime": "切换为时间分组",
-      "recentGroupingModeFlat": "切换为平铺列表"
+      "recentGroupingModeFlat": "切换为平铺列表",
+      "folderSortMenuLabel": "文件夹排序",
+      "folderSortManual": "默认",
+      "folderSortLastSession": "按最后会话时间",
+      "folderSortAsc": "正序",
+      "folderSortDesc": "倒序",
+      "remoteDisplayTitle": "远程服务器",
+      "remoteDisplayHidden": "不显示",
+      "remoteDisplayGrouped": "分组显示",
+      "remoteDisplayFlat": "直接显示"
     },
     "conversation": {
       "reloadFailed": "会话重新加载失败：{message}",
@@ -2599,7 +2610,8 @@
       "markCompleted": "标记为已完成",
       "reopen": "重新打开",
       "expandSubsessions": "展开子会话",
-      "collapseSubsessions": "折叠子会话"
+      "collapseSubsessions": "折叠子会话",
+      "promoteBtw": "转存为普通会话"
     },
     "moveConversation": {
       "menuLabel": "移动到",
@@ -3814,7 +3826,8 @@
         "mentionGroupAssistant": "助手",
         "mentionManageAssistants": "管理助手…",
         "promptSuggestionHint": "空格填入",
-        "writeWhileOffline": "可以先写，连上后再发"
+        "writeWhileOffline": "可以先写，连上后再发",
+        "btwDescription": "在本会话的副本里提一个侧问"
       },
       "messageQueue": {
         "addToQueue": "加入队列",
@@ -4056,7 +4069,17 @@
         "jumpToPreviousUserMessage": "跳转到上一条用户消息",
         "showMore": "展开",
         "showLess": "收起",
-        "resizeWidth": "拖动调整聊天区域宽度 · 双击恢复默认"
+        "resizeWidth": "拖动调整聊天区域宽度 · 双击恢复默认",
+        "sessionMessageSource": "来自会话 {session}",
+        "sessionDelegationResult": "委托结果",
+        "sessionDirectedReply": "定向回复",
+        "sessionResultCount": "收到 {count} 个委托结果",
+        "sessionReplyCount": "收到 {count} 条定向回复",
+        "sessionExpandAll": "全部展开",
+        "sessionCollapseAll": "全部收起",
+        "sessionResultCompleted": "完成",
+        "sessionResultInterrupted": "中断",
+        "sessionResultFailed": "失败"
       },
       "liveTurnStats": {
         "elapsedHours": "{value} 小时",
@@ -4367,6 +4390,13 @@
           "viaChatChannel": "来自聊天频道",
           "byPolicy": "由运行的权限策略决定",
           "byAssistant": "由助手代答"
+        },
+        "sessionCall": {
+          "sendTo": "发消息给会话：{session}",
+          "send": "发送会话消息",
+          "create": "创建会话",
+          "current": "查看当前会话",
+          "list": "查找会话"
         }
       },
       "messageNav": {
@@ -4382,7 +4412,8 @@
         "expand": "展开",
         "currentMessage": "当前消息",
         "scrollToCurrent": "滚动到当前消息（#{ordinal}）",
-        "total": "共 {count} 条"
+        "total": "共 {count} 条",
+        "running": "进行中"
       },
       "replyArtifacts": {
         "title": "改动文件",
@@ -7358,7 +7389,9 @@
     "conversationSelectionReplaced": "此任务的智能体与其会话不同：下次运行会用下面的设置开启新会话。",
     "settingsAgentFrozenHint": "任务会保留创建时的智能体和选项——此处的修改只影响之后创建的任务。",
     "actionEditTaskConfig": "编辑任务配置",
-    "selectorOnlyHint": "审阅中只能修改智能体选项，任务描述和标题保持不变。"
+    "selectorOnlyHint": "审阅中只能修改智能体选项，任务描述和标题保持不变。",
+    "deliverPrRemoteFailed": "无法读取项目的远程仓库，请稍后再试。",
+    "deliverPrRemoteUnsupported": "该项目的 origin 不在 GitHub、GitLab 或 Gitea 上，无法创建 PR。"
   },
   "CustomSkillsSettings": {
     "loading": "正在加载自定义技能…",
@@ -12881,7 +12914,9 @@
       },
       "ignored": "已忽略",
       "showActions": "展开按钮",
-      "hideActions": "收起按钮"
+      "hideActions": "收起按钮",
+      "fold": "收起详情",
+      "unfold": "展开详情"
     },
     "today": {
       "title": "今日",
@@ -13230,7 +13265,10 @@
       "look": "查看",
       "again": "再做一次",
       "letBe": "不用了",
-      "open": "在 {site} 上查看"
+      "open": "在 {site} 上查看",
+      "ignored": "已忽略",
+      "showActions": "展开按钮",
+      "hideActions": "收起按钮"
     },
     "pr": {
       "event": {
@@ -15501,5 +15539,75 @@
       "took": "{seconds} 秒",
       "nothing": "没有识别出内容。"
     }
+  },
+  "SessionProgress": {
+    "progress": "会话进度",
+    "brief": "接手笔记"
+  },
+  "ProjectKnowledge": {
+    "planState": {
+      "todo": "待执行",
+      "doing": "执行中",
+      "done": "已完成",
+      "dropped": "已废弃"
+    },
+    "title": "项目知识",
+    "notes": "笔记",
+    "plans": "计划",
+    "newNote": "新建笔记",
+    "newPlan": "新建计划",
+    "searchNotes": "搜索笔记",
+    "searchPlans": "搜索计划",
+    "noNotes": "暂无笔记",
+    "noPlans": "暂无计划",
+    "noResults": "没有找到结果",
+    "untitled": "未命名",
+    "back": "返回",
+    "edit": "编辑",
+    "save": "保存",
+    "delete": "删除",
+    "cancel": "取消",
+    "planTitle": "标题（可选）",
+    "planBody": "用 Markdown 编写计划",
+    "noteBody": "记录笔记",
+    "preview": "预览",
+    "deletePrompt": "删除「{title}」？",
+    "storageError": "此浏览器无法保存更改。",
+    "repoMode": "存入仓库",
+    "repoModeHint": "开启后这一类内容移到项目仓库的 .codeg/knowledge/，随 git 共享；关闭会复制回本机，仓库里的副本留着等你提交。",
+    "inRepoBadge": "仓库中"
+  },
+  "errors": {
+    "btw": {
+      "unsupportedAgent": "该智能体不支持侧问（需要会话分叉与恢复能力）。"
+    }
+  },
+  "SessionDigest": {
+    "title": "会话摘要",
+    "now": "正在进行",
+    "news": "最新进展",
+    "needsYou": "待你回答",
+    "suggestions": "建议",
+    "recommended": "推荐",
+    "dismiss": "回绝 {title}",
+    "updatedAt": "更新于 {time}",
+    "pendingCount": "{count} 项待答",
+    "inProgress": "进行中",
+    "answerWhenReady": "会话连接后，等待当前轮和消息队列处理完即可回答。",
+    "sendFailed": "回答未发送，请重试。",
+    "actionFailed": "操作未保存，请重试。"
+  },
+  "ProjectTodo": {
+    "title": "待办清单",
+    "search": "搜索待办",
+    "addPlaceholder": "添加待办",
+    "add": "添加",
+    "empty": "还没有待办",
+    "noResults": "没有结果",
+    "blockedHint": "等待 #{ids} 完成",
+    "createTask": "建为看板任务",
+    "delete": "删除",
+    "doneCount": "已完成 {count} 项",
+    "storageError": "此浏览器无法保存更改。"
   }
 }

@@ -78,10 +78,12 @@ import {
   ATTACH_FILE_TO_SESSION_EVENT,
   ATTACH_PAGE_TO_SESSION_EVENT,
   ATTACH_SESSION_TO_SESSION_EVENT,
+  ATTACH_REFERENCE_TO_SESSION_EVENT,
   APPEND_TEXT_TO_SESSION_EVENT,
   type AttachFileToSessionDetail,
   type AttachPageToSessionDetail,
   type AttachSessionToSessionDetail,
+  type AttachReferenceToSessionDetail,
   type AppendTextToSessionDetail,
 } from "@/lib/session-attachment-events"
 import {
@@ -125,6 +127,7 @@ import {
 } from "@/components/chat/composer/reference-uri"
 import {
   blankLineAfter,
+  extractBtwQuestion,
   isComposerEmpty,
   restampExpertNames,
   restampSkillPrefixes,
@@ -282,6 +285,11 @@ interface MessageInputProps {
     modeId: string | null,
     opts?: { promptHandle?: PromptHandle | null }
   ) => void
+  /** Takes the `/btw <question>` side-question draft (codeg's synthesized
+   *  `client` command — see `AvailableCommandInfo.client`). Resolves true when
+   *  the question was handed to the backend; false keeps the text in the
+   *  composer, so a failed creation never eats the question. */
+  onBtw?: (question: string) => Promise<boolean>
   /** Id of the queue item being edited — the stable key for (re)hydration, so
    *  switching between two items with identical display text still reloads. */
   editingItemId?: string | null
@@ -295,6 +303,13 @@ interface MessageInputProps {
   isEditingQueueItem?: boolean
   onSaveQueueEdit?: (draft: PromptDraft) => void
   onCancelQueueEdit?: () => void
+  /** Steer the queue's HEAD item into the running turn from an otherwise
+   *  inert Enter on an EMPTY composer. Present only when the host has already
+   *  gated all three conditions: a turn in flight, a working steer channel,
+   *  and a non-empty queue. The host routes this through the same per-item
+   *  path as a queue row's steer button, so a turn-end race falls back the
+   *  same way (prioritize the row for the auto-flush). */
+  onSteerQueueHead?: () => void
   /** Send the draft into the RUNNING turn over the session's live-feedback
    *  channel (see {@link steerChannel}). Present only on sessions with a
    *  working delivery channel — when absent, the prompting branch renders its
@@ -545,12 +560,14 @@ export function MessageInput({
   isActive = false,
   showActiveFlow = false,
   onEnqueue,
+  onBtw,
   editingItemId,
   editingDraftText,
   editingDraftBlocks,
   isEditingQueueItem = false,
   onSaveQueueEdit,
   onCancelQueueEdit,
+  onSteerQueueHead,
   onSteer,
   steerChannel = "pull",
   onAddFeedback,
@@ -794,6 +811,7 @@ export function MessageInput({
     hasUploadingImage,
     hydrateFromBlocks,
     imagePromptBlocks,
+    insertFileReferences,
     appendTextSnapshotAttachment,
   } = attach
 
@@ -2033,6 +2051,16 @@ export function MessageInput({
   useEffect(() => {
     if (!attachmentTabId) return
 
+    const handleAttachReference = (event: Event) => {
+      const { detail } = event as CustomEvent<AttachReferenceToSessionDetail>
+      if (detail?.tabId !== attachmentTabId) return
+      if (!editorRef.current?.getEditor()) return
+      insertFileReferences([{ name: detail.label, uri: detail.uri }], {
+        atCaret: true,
+      })
+      detail.accepted = true
+    }
+
     const handleAppendText = (event: Event) => {
       const customEvent = event as CustomEvent<AppendTextToSessionDetail>
       if (!customEvent.detail) return
@@ -2052,11 +2080,19 @@ export function MessageInput({
         .run()
     }
 
+    window.addEventListener(
+      ATTACH_REFERENCE_TO_SESSION_EVENT,
+      handleAttachReference
+    )
     window.addEventListener(APPEND_TEXT_TO_SESSION_EVENT, handleAppendText)
     return () => {
+      window.removeEventListener(
+        ATTACH_REFERENCE_TO_SESSION_EVENT,
+        handleAttachReference
+      )
       window.removeEventListener(APPEND_TEXT_TO_SESSION_EVENT, handleAppendText)
     }
-  }, [attachmentTabId, dropSend])
+  }, [attachmentTabId, insertFileReferences, dropSend])
 
   const buildDraft = useCallback((): PromptDraft | null => {
     const editor = editorRef.current?.getEditor()
@@ -2133,6 +2169,11 @@ export function MessageInput({
     historyDraftRef.current = null
   }, [clearAttachments, closeSlashMenu])
 
+  // One `/btw` in flight at a time: the fork RPC takes seconds, and Enter
+  // pressed again in that window would fork the same prefix a second time and
+  // stack a duplicate child row behind the first.
+  const btwInFlightRef = useRef(false)
+
   // The editor stays editable while `disabled` (the agent is busy) so the user
   // can keep typing, but a plain send is blocked — only enqueue / queue-edit
   // save go through. Mirrors the legacy textarea's keydown guard.
@@ -2162,6 +2203,21 @@ export function MessageInput({
     }
   })
 
+  const isCurrentDraft = useCallback(
+    (
+      draft: PromptDraft,
+      editor: ReturnType<RichComposerHandle["getEditor"]> | undefined
+    ) => {
+      const current = currentComposerRef.current
+      return (
+        current.draftStorageKey === effectiveDraftStorageKey &&
+        editorRef.current?.getEditor() === editor &&
+        JSON.stringify(current.buildDraft()) === JSON.stringify(draft)
+      )
+    },
+    [effectiveDraftStorageKey]
+  )
+
   // Every way to send goes through here. While dictating it ends the recording
   // and sends once the text is in: how and where to is `send`'s, taken at the
   // press; what is sent is read then.
@@ -2188,12 +2244,46 @@ export function MessageInput({
       return
     }
     const draft = now.buildDraft()
-    if (!draft) return
+    if (!draft) {
+      // An empty composer has nothing to send or enqueue, so historically the
+      // keypress just died here. With a turn in flight and items waiting, give
+      // it a job instead: steer the queue's head into the running turn — the
+      // same item a queue row's steer button sends, with the same fallbacks
+      // (the host owns the gating; it only wires this while prompting).
+      if (now.isPrompting) onSteerQueueHead?.()
+      return
+    }
 
     // Edit mode: save back to queue item
     if (isEditingQueueItem && onSaveQueueEdit) {
       onSaveQueueEdit(draft)
       resetComposer()
+      return
+    }
+
+    // Route text-only client /btw commands before the queue, even mid-turn.
+    const btwQuestion = extractBtwQuestion(draft.displayText)
+    if (
+      btwQuestion !== null &&
+      onBtw &&
+      draft.blocks.every((block) => block.type === "text") &&
+      slashCommands.some((cmd) => cmd.name === "btw" && cmd.client)
+    ) {
+      if (btwInFlightRef.current) return
+      btwInFlightRef.current = true
+      const sentEditor = editorRef.current?.getEditor()
+      void onBtw(btwQuestion)
+        .then((consumed) => {
+          if (consumed && isCurrentDraft(draft, sentEditor)) {
+            if (effectiveDraftStorageKey) {
+              clearMessageInputDraftV2(effectiveDraftStorageKey)
+            }
+            resetComposer()
+          }
+        })
+        .finally(() => {
+          btwInFlightRef.current = false
+        })
       return
     }
 
@@ -2224,8 +2314,12 @@ export function MessageInput({
     t,
     isEditingQueueItem,
     isPrompting,
+    onSteerQueueHead,
     onSaveQueueEdit,
     onEnqueue,
+    onBtw,
+    slashCommands,
+    isCurrentDraft,
     onSend,
     effectiveModeId,
     showModeSelector,
@@ -2265,14 +2359,7 @@ export function MessageInput({
     // Keep the whole edited draft: appending during delivery can retain text
     // already sent, but clearing or trimming it would discard the user's edits.
     const clearSentDraft = () => {
-      const current = currentComposerRef.current
-      if (
-        current.draftStorageKey === effectiveDraftStorageKey &&
-        editorRef.current?.getEditor() === sentEditor &&
-        JSON.stringify(current.buildDraft()) === JSON.stringify(draft)
-      ) {
-        resetComposer()
-      }
+      if (isCurrentDraft(draft, sentEditor)) resetComposer()
     }
     // `held`: the backend admitted the steer and holds it (plan §7.3), so
     // the queue takes its handle and approved display copy, not the draft.
@@ -2321,7 +2408,7 @@ export function MessageInput({
     onEnqueue,
     showModeSelector,
     effectiveModeId,
-    effectiveDraftStorageKey,
+    isCurrentDraft,
     resetComposer,
     steerChannel,
     t,

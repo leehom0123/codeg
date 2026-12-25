@@ -67,6 +67,8 @@ interface ChatInputProps {
     modeId: string | null,
     opts?: { promptHandle?: PromptHandle | null }
   ) => void
+  /** `/btw <question>` intercept — see `MessageInputProps.onBtw`. */
+  onBtw?: (question: string) => Promise<boolean>
   onQueueReorder?: (items: QueuedMessage[]) => void
   onQueueEdit?: (id: string) => void
   onQueueDelete?: (id: string) => void
@@ -81,6 +83,9 @@ interface ChatInputProps {
   isEditingQueueItem?: boolean
   onSaveQueueEdit?: (draft: PromptDraft) => void
   onCancelQueueEdit?: () => void
+  /** Steer the queue's head item from an Enter on an empty composer. Threaded
+   *  straight through; see `MessageInputProps.onSteerQueueHead`. */
+  onSteerQueueHead?: () => void
   /** Send the draft into the RUNNING turn over the session's live-feedback
    *  channel. Present only when the session has a working delivery channel
    *  (`useSessionFeedback().steerAvailable`); resolves once recorded, rejects
@@ -143,6 +148,7 @@ export const ChatInput = memo(function ChatInput({
   showActiveFlow,
   queue,
   onEnqueue,
+  onBtw,
   onQueueReorder,
   onQueueEdit,
   onQueueDelete,
@@ -153,6 +159,7 @@ export const ChatInput = memo(function ChatInput({
   isEditingQueueItem,
   onSaveQueueEdit,
   onCancelQueueEdit,
+  onSteerQueueHead,
   onSteer,
   steerChannel,
   onAddFeedback,
@@ -251,12 +258,14 @@ export const ChatInput = memo(function ChatInput({
         isActive={isActive}
         showActiveFlow={showActiveFlow}
         onEnqueue={onEnqueue}
+        onBtw={onBtw}
         editingItemId={editingItemId}
         editingDraftText={editingDraftText}
         editingDraftBlocks={editingDraftBlocks}
         isEditingQueueItem={isEditingQueueItem}
         onSaveQueueEdit={onSaveQueueEdit}
         onCancelQueueEdit={onCancelQueueEdit}
+        onSteerQueueHead={onSteerQueueHead}
         onSteer={onSteer}
         steerChannel={steerChannel}
         onAddFeedback={onAddFeedback}

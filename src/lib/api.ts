@@ -48,6 +48,7 @@ import type {
   CardClick,
   MessageCheck,
   AgentType,
+  BtwCreateResult,
   CliAccessStatus,
   CliToolStatus,
   AgentDelegationDefaults,
@@ -572,6 +573,28 @@ export async function acpFork(
   }
 }
 
+/** Create a `/btw` side question on the given conversation connection. Unlike
+ *  `acpFork`, a turn in flight is the normal case, not a rejection: the copy
+ *  fork reads only the settled prefix while the parent keeps streaming (see
+ *  docs/btw-side-question-design.md). */
+export async function acpBtwCreate(
+  parentConnectionId: string,
+  parentConversationId: number,
+  question: string
+): Promise<BtwCreateResult> {
+  return await getTransport().call("btw_create", {
+    parentConnectionId,
+    parentConversationId,
+    question,
+  })
+}
+
+/** Promote a `/btw` row to a normal conversation. Destroying one is
+ *  `deleteConversation`, an ordinary call the sidebar card already offers. */
+export async function acpBtwPromote(conversationId: number): Promise<void> {
+  await getTransport().call("btw_promote", { conversationId })
+}
+
 /**
  * Stop one AIR async task (`_session/async_task/stop`).
  *
@@ -694,6 +717,23 @@ export async function acpGetSessionSnapshotByConversation(
   conversationId: number
 ): Promise<LiveSessionSnapshot | null> {
   return getTransport().call("acp_get_session_snapshot_by_conversation", {
+    conversationId,
+  })
+}
+
+export interface SessionReplyPrompt {
+  conversation_id: number
+  folder_id: number
+  agent_type: AgentType
+  title: string | null
+  request_id: string
+  kind: "permission" | "question" | "plan_approval"
+}
+
+export async function acpPendingSessionReplyPrompts(
+  conversationId: number
+): Promise<SessionReplyPrompt[]> {
+  return getTransport().call("acp_pending_session_reply_prompts", {
     conversationId,
   })
 }
@@ -7198,6 +7238,7 @@ export async function completeSrnInstanceLogin(
 
 export interface DelegationSettings {
   enabled: boolean
+  session_messaging_enabled?: boolean
   depth_limit: number
   /** Per-parent byte budget (in MB) for the broker's in-memory cache of
    * completed sub-agent result text. `0` = unlimited. */
@@ -8373,4 +8414,22 @@ export async function forgeAutoScanNow(
   folderId: number
 ): Promise<ForgeAutoScanReport> {
   return getTransport().call("forge_auto_scan_now", { folderId })
+}
+
+export async function sessionDigestAction<T>(
+  conversationId: number,
+  action: import("./session-digest").DigestAction
+): Promise<T> {
+  return getTransport().call<T>("session_digest_action", {
+    conversationId,
+    action,
+  })
+}
+
+/** The conversation's current brief, or null while session messaging is off.
+ *  Unwritten briefs read back with an empty `text`. */
+export async function sessionBriefRead(
+  conversationId: number
+): Promise<import("./session-digest").SessionBrief | null> {
+  return getTransport().call("session_brief_read", { conversationId })
 }

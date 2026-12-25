@@ -4,6 +4,7 @@ pub mod acp;
 pub mod codex_catalog;
 pub use codeg_core::commands::config_sync;
 pub use codeg_core::commands::conversation_ops;
+pub use codeg_core::commands::delegation;
 pub use codeg_core::commands::folders;
 pub mod inbox;
 pub use codeg_core::commands::logging;
@@ -11,6 +12,8 @@ pub mod mcp;
 pub mod mcp_engine;
 pub mod model_provider;
 pub use codeg_core::commands::officecli;
+pub use codeg_core::commands::project_knowledge;
+pub use codeg_core::commands::project_todo;
 pub mod opencode_credentials;
 #[cfg(feature = "tauri-runtime")]
 pub use codeg_core::commands::notification;

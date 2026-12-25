@@ -955,7 +955,9 @@
       },
       "assistantsMoved": "Assistants: in the sidebar's \"Assistants\" group",
       "assistantsMovedHint": "The assistants you @ in conversations each have their own agent and standing instructions.",
-      "assistantsMovedOpen": "Open"
+      "assistantsMovedOpen": "Open",
+      "sessionMessaging": "Session communication",
+      "sessionMessagingHint": "Allow agents to create independent sessions and message them. Reconnect existing sessions to make the tools available."
     },
     "actions": {
       "dragSort": "Drag to reorder",
@@ -2467,7 +2469,16 @@
       "sectionAssistants": "Assistants",
       "timeGroupPrioritiesTooltip": "Includes active sessions currently running",
       "recentGroupingModeTime": "Switch to time grouping",
-      "recentGroupingModeFlat": "Switch to flat list"
+      "recentGroupingModeFlat": "Switch to flat list",
+      "folderSortMenuLabel": "Folder order",
+      "folderSortManual": "Default",
+      "folderSortLastSession": "By last session time",
+      "folderSortAsc": "Ascending",
+      "folderSortDesc": "Descending",
+      "remoteDisplayTitle": "Remote servers",
+      "remoteDisplayHidden": "Hidden",
+      "remoteDisplayGrouped": "Grouped",
+      "remoteDisplayFlat": "Direct"
     },
     "conversation": {
       "reloadFailed": "Failed to reload conversation: {message}",
@@ -2599,7 +2610,8 @@
       "markCompleted": "Mark as completed",
       "reopen": "Reopen",
       "expandSubsessions": "Expand sub-conversations",
-      "collapseSubsessions": "Collapse sub-conversations"
+      "collapseSubsessions": "Collapse sub-conversations",
+      "promoteBtw": "Promote to chat"
     },
     "moveConversation": {
       "menuLabel": "Move to",
@@ -3814,7 +3826,8 @@
         "mentionGroupAssistant": "Assistants",
         "mentionManageAssistants": "Manage assistants…",
         "promptSuggestionHint": "Space to use",
-        "writeWhileOffline": "Write now, send once connected"
+        "writeWhileOffline": "Write now, send once connected",
+        "btwDescription": "Ask a side question in a copy of this conversation"
       },
       "messageQueue": {
         "addToQueue": "Queue message",
@@ -4056,7 +4069,17 @@
         "jumpToPreviousUserMessage": "Jump to user message",
         "showMore": "Show more",
         "showLess": "Show less",
-        "resizeWidth": "Drag to resize the chat width · double-click to reset"
+        "resizeWidth": "Drag to resize the chat width · double-click to reset",
+        "sessionMessageSource": "From conversation: {session}",
+        "sessionDelegationResult": "Delegation result",
+        "sessionDirectedReply": "Direct reply",
+        "sessionResultCount": "{count, plural, one {Received # delegation result} other {Received # delegation results}}",
+        "sessionReplyCount": "{count, plural, one {Received # direct reply} other {Received # direct replies}}",
+        "sessionExpandAll": "Expand all",
+        "sessionCollapseAll": "Collapse all",
+        "sessionResultCompleted": "Completed",
+        "sessionResultInterrupted": "Interrupted",
+        "sessionResultFailed": "Failed"
       },
       "liveTurnStats": {
         "elapsedHours": "{value}h",
@@ -4367,6 +4390,13 @@
           "viaChatChannel": "via a chat channel",
           "byPolicy": "by the run's permission policy",
           "byAssistant": "answered by an assistant for you"
+        },
+        "sessionCall": {
+          "sendTo": "Send a message to {session}",
+          "send": "Send a session message",
+          "create": "Create a session",
+          "current": "View current session",
+          "list": "Find sessions"
         }
       },
       "messageNav": {
@@ -4382,7 +4412,8 @@
         "expand": "Expand",
         "currentMessage": "Current message",
         "scrollToCurrent": "Scroll to the current message (#{ordinal})",
-        "total": "{count, plural, one {# message} other {# messages}}"
+        "total": "{count, plural, one {# message} other {# messages}}",
+        "running": "Running"
       },
       "replyArtifacts": {
         "title": "Files changed",
@@ -7358,7 +7389,9 @@
     "conversationSelectionReplaced": "This task's agent differs from its conversation's: its next run starts a new conversation with the settings below.",
     "settingsAgentFrozenHint": "Tasks keep the agent and options they were created with — a change here applies to tasks created afterwards.",
     "actionEditTaskConfig": "Edit task config",
-    "selectorOnlyHint": "In review only the agent options can change; the brief and title stay as they are."
+    "selectorOnlyHint": "In review only the agent options can change; the brief and title stay as they are.",
+    "deliverPrRemoteFailed": "Could not read the project's remote. Try again in a moment.",
+    "deliverPrRemoteUnsupported": "This project's origin is not on GitHub, GitLab or Gitea, so there is nowhere to open a pull request."
   },
   "CustomSkillsSettings": {
     "loading": "Loading custom skills…",
@@ -12881,7 +12914,9 @@
       },
       "ignored": "Ignored",
       "showActions": "Show its buttons",
-      "hideActions": "Hide its buttons"
+      "hideActions": "Hide its buttons",
+      "fold": "Hide details",
+      "unfold": "Show details"
     },
     "today": {
       "title": "Today",
@@ -13230,7 +13265,10 @@
       "look": "Look",
       "again": "Do it again",
       "letBe": "Let it be",
-      "open": "View on {site}"
+      "open": "View on {site}",
+      "ignored": "Ignored",
+      "showActions": "Show its buttons",
+      "hideActions": "Hide its buttons"
     },
     "pr": {
       "event": {
@@ -15501,5 +15539,75 @@
       "took": "{seconds} s",
       "nothing": "Nothing was recognized."
     }
+  },
+  "SessionProgress": {
+    "progress": "Session progress",
+    "brief": "Takeover notes"
+  },
+  "ProjectKnowledge": {
+    "planState": {
+      "todo": "To do",
+      "doing": "In progress",
+      "done": "Done",
+      "dropped": "Dropped"
+    },
+    "title": "Project Knowledge",
+    "notes": "Notes",
+    "plans": "Plans",
+    "newNote": "New note",
+    "newPlan": "New plan",
+    "searchNotes": "Search notes",
+    "searchPlans": "Search plans",
+    "noNotes": "No notes yet",
+    "noPlans": "No plans yet",
+    "noResults": "No results",
+    "untitled": "Untitled",
+    "back": "Back",
+    "edit": "Edit",
+    "save": "Save",
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "planTitle": "Title (optional)",
+    "planBody": "Write your plan in Markdown",
+    "noteBody": "Write a note",
+    "preview": "Preview",
+    "deletePrompt": "Delete “{title}”?",
+    "storageError": "Could not save changes in this browser.",
+    "repoMode": "In repository",
+    "repoModeHint": "On: this kind lives in the project repository (.codeg/knowledge/) and travels with git. Off: entries are copied back to this machine and the repository copies stay for you to commit.",
+    "inRepoBadge": "repo copy"
+  },
+  "errors": {
+    "btw": {
+      "unsupportedAgent": "This agent does not support side questions (session fork and resume are required)."
+    }
+  },
+  "SessionDigest": {
+    "title": "Session summary",
+    "now": "In progress",
+    "news": "News",
+    "needsYou": "Needs your answer",
+    "suggestions": "Suggestions",
+    "recommended": "Recommended",
+    "dismiss": "Dismiss {title}",
+    "updatedAt": "Updated {time}",
+    "pendingCount": "{count} awaiting answer",
+    "inProgress": "In progress",
+    "answerWhenReady": "Answers are available when the session is connected and its message queue is empty.",
+    "sendFailed": "Answer could not be sent. Please try again.",
+    "actionFailed": "Could not save this action."
+  },
+  "ProjectTodo": {
+    "title": "To-do List",
+    "search": "Search to-dos",
+    "addPlaceholder": "Add a to-do",
+    "add": "Add",
+    "empty": "No to-dos yet",
+    "noResults": "No results",
+    "blockedHint": "Waiting on #{ids}",
+    "createTask": "Create a board task",
+    "delete": "Delete",
+    "doneCount": "{count, plural, one {# done} other {# done}}",
+    "storageError": "Could not save changes in this browser."
   }
 }

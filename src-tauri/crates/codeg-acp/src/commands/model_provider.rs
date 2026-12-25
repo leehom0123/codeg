@@ -1087,7 +1087,9 @@ mod tests {
         use sea_orm::{ActiveModelTrait, NotSet, Set};
 
         let db = fresh_in_memory_db().await;
-        let data_dir = std::env::temp_dir();
+        // A private dir: the fingerprint reads agent config files under it, and
+        // sibling tests writing to the shared temp dir would poison it.
+        let data_dir = tempfile::tempdir().expect("temp dir").path().to_path_buf();
 
         let provider = create_model_provider_core(
             &db,

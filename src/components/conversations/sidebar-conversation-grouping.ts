@@ -2,6 +2,7 @@ import type {
   DbConversationSummary,
   FolderDetail,
   FolderGroupDetail,
+  RemoteWorkspaceConnection,
   SidebarLayoutEntry,
 } from "@/lib/types"
 import {
@@ -132,7 +133,7 @@ export function formatRelative(iso: string, now: number): string {
  * - Recent's and Chat's own rows read `updated_at`. Both sections order by
  *   last activity whatever `sortMode` says (see
  *   {@link selectRecentConversationsWithReuse} and
- *   {@link selectChatConversationsWithReuse}). A Chat row is recognised by what
+ *   {@link selectUnpinnedChatConversations}). A Chat row is recognised by what
  *   that bucket admits: a chat-kind conversation that is not pinned (a pinned
  *   one sits in Pinned instead).
  * - Every other row follows `sortMode`: the Folders rows, which are sorted by
@@ -281,20 +282,8 @@ export function selectPinnedWithReuse(
   return arraysShallowEqual(prev, next) ? prev : next
 }
 
-/**
- * Select the folderless "chat mode" conversations (`kind === "chat"`) for the
- * flat "Chat" sidebar section. Sorted most-recently-updated first whatever the
- * sidebar's `sortMode` says, and labelled with that same stamp (see
- * {@link conversationRowTimestamp}), with reference reuse (same motivation as
- * {@link selectPinnedWithReuse}).
- *
- * Excludes pinned conversations (they surface in the Pinned section, an explicit
- * override) and — unless `showCompleted` — completed ones, matching how
- * `folderConversations` is filtered for the folders section.
- *
- * `prev` is the array returned last call (threaded via a ref by the caller).
- */
-export function selectChatConversationsWithReuse(
+/** Select unpinned chats, most recently updated first. */
+export function selectUnpinnedChatConversations(
   conversations: readonly DbConversationSummary[],
   showCompleted: boolean,
   prev: DbConversationSummary[]
@@ -551,6 +540,21 @@ function compareBySortOrder(
 }
 
 /**
+ * Compare two time keys under the chosen direction; ties break on id so the
+ * result is deterministic. `Number.NEGATIVE_INFINITY` (a group with no timed
+ * members) sorts to the bottom in either direction only by id, which is fine —
+ * a folderless group has no ordering fact to reason from.
+ */
+function compareByTime(
+  left: { time: number; id: number },
+  right: { time: number; id: number },
+  descending: boolean
+): number {
+  const diff = descending ? right.time - left.time : left.time - right.time
+  return diff !== 0 ? diff : left.id - right.id
+}
+
+/**
  * Resolve the mixed top-level order and each group's members from the raw
  * folder + group lists.
  *
@@ -558,6 +562,13 @@ function compareBySortOrder(
  * worktree children excluded (they follow their repo and never take a slot of
  * their own). `orderedFolderIds` from the caller is the fallback order used for
  * ungrouped folders during a drag; see `layoutFromOrderedIds`.
+ *
+ * By default the order is the stored manual `sort_order`. When `timeById`
+ * (folder id → last conversation time, epoch ms) is present the rows sort by
+ * that instead — `descending` picks the direction, and a group takes the LATEST
+ * time among its members so a folder group floats or sinks as one band. Manual
+ * drag order simply does not read as anything in that mode, so the caller also
+ * disables the drag gesture there.
  *
  * Two defenses, both load-bearing:
  * - A folder whose `group_id` names a group that isn't in `groups` (deleted in
@@ -572,13 +583,30 @@ function compareBySortOrder(
 export function buildSidebarLayout(args: {
   folders: readonly FolderDetail[]
   groups: readonly FolderGroupDetail[]
+  timeById?: ReadonlyMap<number, number>
+  descending?: boolean
 }): SidebarLayout {
-  const { folders, groups } = args
+  const { folders, groups, timeById, descending = true } = args
+  const timed = timeById != null
+  const folderTime = (f: FolderDetail): number => timeById?.get(f.id) ?? 0
+  const compareFolders = timed
+    ? (a: FolderDetail, b: FolderDetail): number =>
+        compareByTime(
+          { time: folderTime(a), id: a.id },
+          { time: folderTime(b), id: b.id },
+          descending
+        )
+    : compareBySortOrder
+
+  const membersOf = (list: FolderDetail[]): number[] =>
+    [...list].sort(compareFolders).map((f) => f.id)
+
   if (groups.length === 0) {
     return {
-      top: [...folders]
-        .sort(compareBySortOrder)
-        .map((f) => ({ kind: "folder" as const, id: f.id })),
+      top: [...folders].sort(compareFolders).map((f) => ({
+        kind: "folder" as const,
+        id: f.id,
+      })),
       membersByGroup: new Map(),
     }
   }
@@ -600,35 +628,60 @@ export function buildSidebarLayout(args: {
     else membersByGroupRaw.set(groupId, [folder])
   }
 
+  const groupTimes = new Map<number, number>()
   for (const [groupId, bucket] of membersByGroupRaw) {
-    membersByGroup.set(
-      groupId,
-      bucket.sort(compareBySortOrder).map((f) => f.id)
-    )
+    membersByGroup.set(groupId, membersOf(bucket))
+    if (timed) {
+      let max = Number.NEGATIVE_INFINITY
+      for (const f of bucket) max = Math.max(max, folderTime(f))
+      groupTimes.set(groupId, max)
+    }
   }
 
-  // The mixed sort: groups and ungrouped folders in ONE ascending pass over the
-  // shared top-level `sort_order` space. Ties break group-before-folder (then by
-  // id) purely so the result is deterministic.
-  const top: SidebarEntry[] = [
+  // The mixed sort: groups and ungrouped folders in ONE pass over the shared
+  // top-level order. Manual mode sorts ascending `sort_order` with ties broken
+  // group-before-folder (then by id) purely so the result is deterministic;
+  // timed mode replaces the key with each row's time (a group's being the LATEST
+  // among its members), same tie rules.
+  type TopRow = {
+    kind: "group" | "folder"
+    id: number
+    sort_order: number
+    time: number
+  }
+  const rows: TopRow[] = [
     ...groups.map((g) => ({
       kind: "group" as const,
       id: g.id,
       sort_order: g.sort_order,
+      // A group with no members has no time of its own; it sits at the bottom
+      // of a timed sort (and keeps its `sort_order` slot in a manual one).
+      time: timed
+        ? (groupTimes.get(g.id) ?? Number.NEGATIVE_INFINITY)
+        : g.sort_order,
     })),
     ...topFolders.map((f) => ({
       kind: "folder" as const,
       id: f.id,
       sort_order: f.sort_order,
+      time: timed ? folderTime(f) : f.sort_order,
     })),
   ]
-    .sort((a, b) => {
-      const diff = a.sort_order - b.sort_order
-      if (diff !== 0) return diff
-      if (a.kind !== b.kind) return a.kind === "group" ? -1 : 1
-      return a.id - b.id
-    })
-    .map(({ kind, id }) => ({ kind, id }))
+  const top: SidebarEntry[] = (
+    timed
+      ? rows.sort((a, b) => {
+          const diff = compareByTime(a, b, descending)
+          if (diff !== 0) return diff
+          if (a.kind !== b.kind) return a.kind === "group" ? -1 : 1
+          return a.id - b.id
+        })
+      : rows.sort((a, b) => {
+          const diff = a.sort_order - b.sort_order
+          if (diff !== 0) return diff
+          if (a.kind !== b.kind) return a.kind === "group" ? -1 : 1
+          return a.id - b.id
+        })
+  ).map(({ kind, id }) => ({ kind, id }))
 
   return { top, membersByGroup }
 }
@@ -1147,6 +1200,27 @@ export interface GroupEmptyRow {
 }
 
 /**
+ * The "Remote servers" band inside the Folders section, shown in "grouped"
+ * display mode above the {@link RemoteConnectionRow}s. A fixed presentation
+ * band, not user data: no id, nothing to expand, nothing to drop folders onto.
+ */
+export interface RemoteGroupRow {
+  kind: "remote-group"
+}
+
+/**
+ * One configured remote workspace connection, listed like a folder. Clicking
+ * it opens that server in its own window (the same action as the context
+ * menu's "Open remote workspace" submenu). It carries the connection object by
+ * reference; the list re-fetches the set rarely (on mount, when the menus open,
+ * after the manage dialog), so these rows rebuild rarely too.
+ */
+export interface RemoteConnectionRow {
+  kind: "remote-connection"
+  connection: RemoteWorkspaceConnection
+}
+
+/**
  * A transient placeholder at the child indent, shown while a conversation's
  * delegation children are being lazily fetched (between expand and the
  * `listChildConversations` response). Replaced by the real child rows once
@@ -1180,6 +1254,8 @@ export type SidebarRow =
   | GroupEmptyRow
   | FolderHeaderRow
   | RootGroupHeaderRow
+  | RemoteGroupRow
+  | RemoteConnectionRow
   | ConversationRow
   | EmptyHintRow
   | ChatsEmptyRow
@@ -1407,6 +1483,14 @@ export function buildRows(args: {
    *  ordering (the layout IS the order) but is still what the caller derived the
    *  layout from, so the two never disagree. */
   layout?: SidebarLayout
+  /** The configured remote server connections and how to show them in the
+   *  Folders section: under one "Remote servers" band (`grouped: true`) or as
+   *  plain rows after the local folders (`grouped: false`). Omitted or an empty
+   *  list emits nothing — existing callers and tests are untouched. */
+  remote?: {
+    grouped: boolean
+    connections: readonly RemoteWorkspaceConnection[]
+  }
   /** Collapsed state of each folder group, keyed by group id. Absent key =
    *  expanded (the default), mirroring `folderExpanded`. Optional. */
   groupExpanded?: Record<number, boolean>
@@ -1454,6 +1538,7 @@ export function buildRows(args: {
     containerChildren = EMPTY_CONTAINER_CHILDREN,
     rootGroupCollapsed = EMPTY_EXPANDED,
     layout,
+    remote,
     groupExpanded = EMPTY_GROUP_EXPANDED,
     hideEmptyFolders = false,
     assistants,
@@ -1615,32 +1700,37 @@ export function buildRows(args: {
     // Nothing drawn under the header: no folders open at all, or — filtered —
     // none with a match. The renderer words the hint for each.
     if (rows.length === rowsBefore) rows.push({ kind: "folders-empty" })
+    // The remote servers close the section: they belong to it (the user reads
+    // them as another kind of folder) but always sit BELOW the local folders,
+    // grouped under their own band or flat — there is no shared time key to
+    // interleave them by, and inventing one would make the block jump between
+    // the sort modes.
+    if (remote && remote.connections.length > 0) {
+      if (remote.grouped) rows.push({ kind: "remote-group" })
+      for (const connection of remote.connections) {
+        rows.push({ kind: "remote-connection", connection })
+      }
+    }
   }
 
   const pushChats = () => {
-    // The Chat section header is always present (a permanent entry point),
-    // unlike the conditional Pinned/Folders headers.
     rows.push({
       kind: "section",
       section: "chats",
       expanded: chatsExpanded,
       count: chatConversations.length,
     })
-    if (chatsExpanded) {
-      if (chatConversations.length === 0) {
-        rows.push({ kind: "chats-empty" })
-      } else {
-        for (const conv of chatConversations) {
-          pushConversationRow(
-            rows,
-            conv,
-            0,
-            conversationExpanded,
-            childrenByParent,
-            childrenLoading
-          )
-        }
-      }
+    if (!chatsExpanded) return
+    if (chatConversations.length === 0) rows.push({ kind: "chats-empty" })
+    for (const conv of chatConversations) {
+      pushConversationRow(
+        rows,
+        conv,
+        0,
+        conversationExpanded,
+        childrenByParent,
+        childrenLoading
+      )
     }
   }
 

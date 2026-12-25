@@ -600,6 +600,8 @@ async fn async_main(
                 Arc::new(codeg_lib::db::AppDatabase {
                     conn: state.db.conn.clone(),
                 }),
+                state.emitter.clone(),
+                session_info_config.clone(),
             )),
             Arc::new(codeg_lib::work_task::EngineWorkTaskTools),
             Arc::new(codeg_lib::commands::chat_authoring::DbChatAuthoring::new(
@@ -626,10 +628,20 @@ async fn async_main(
                 manager: Arc::new(state.connection_manager.clone_ref()),
             }),
         );
+        let _ = listener
+            .project_knowledge
+            .set((state.db.conn.clone(), state.data_dir.clone()));
+        let _ = listener.project_todo.set(state.db.conn.clone());
         // Bind through the service handle rather than a bare `listener.run`
         // spawn: it keeps the bind error and the accept-loop handle around, so
         // the workspace status indicator can report why the broker socket is
         // down and rebind it without restarting the server.
+        let _ = listener.session_message_db.set(state.db.conn.clone());
+        let _ = listener.session_creator.set(codeg_lib::acp::session_messages::SessionCreator {
+            db: state.db.conn.clone(),
+            manager: Arc::new(state.connection_manager.clone_ref()),
+            data_dir: state.data_dir.clone(),
+        });
         let service = codeg_lib::acp::delegation::service::DelegationService::new(
             listener,
             delegation_socket_path.clone(),
@@ -672,6 +684,14 @@ async fn async_main(
         state.connection_manager.clone_ref(),
         state.acp_event_bus.clone(),
         Some(state.delegation_broker.clone()),
+    ));
+
+    tokio::spawn(codeg_lib::acp::session_messages::start(
+        state.db.conn.clone(),
+        Arc::new(state.connection_manager.clone_ref()),
+        state.delegation_broker.clone(),
+        state.data_dir.clone(),
+        state.emitter.clone(),
     ));
 
     // Spawn the desktop pet state mapper so server-mode browsers viewing
@@ -894,7 +914,11 @@ async fn async_main(
         shutdown_signal,
     );
 
-    // Bind
+    // Bind. A re-exec replacement (Windows) starts while the replaced
+    // process still holds the port; wait it out rather than lose the bind.
+    // The marker is dropped either way so agent children never inherit it.
+    codeg_lib::update::runtime::wait_for_predecessor_exit(std::time::Duration::from_secs(30));
+    std::env::remove_var(codeg_lib::update::runtime::ENV_REEXEC_PREDECESSOR_PID);
     let addr = format!("{}:{}", host, port);
     let listener = match tokio::net::TcpListener::bind(&addr).await {
         Ok(listener) => listener,

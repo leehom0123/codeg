@@ -955,7 +955,9 @@
       },
       "assistantsMoved": "アシスタント：サイドバーの「アシスタント」グループで管理",
       "assistantsMovedHint": "会話で @ するアシスタントは、それぞれ自分のエージェントと常駐指示を持ちます。",
-      "assistantsMovedOpen": "開く"
+      "assistantsMovedOpen": "開く",
+      "sessionMessaging": "セッション間通信",
+      "sessionMessagingHint": "エージェントが独立したセッションを作成してメッセージを交換できるようにします。既存のセッションでは再接続後にツールを利用できます。"
     },
     "actions": {
       "saveSystemInstructions": "システム指示を保存",
@@ -2467,7 +2469,16 @@
       "sectionAssistants": "アシスタント",
       "timeGroupPrioritiesTooltip": "現在実行中のセッションが含まれます",
       "recentGroupingModeTime": "時間グループ表示に切り替え",
-      "recentGroupingModeFlat": "フラットリストに切り替え"
+      "recentGroupingModeFlat": "フラットリストに切り替え",
+      "folderSortMenuLabel": "フォルダの順序",
+      "folderSortManual": "標準",
+      "folderSortLastSession": "最終会話日時順",
+      "folderSortAsc": "昇順",
+      "folderSortDesc": "降順",
+      "remoteDisplayTitle": "リモートサーバー",
+      "remoteDisplayHidden": "表示しない",
+      "remoteDisplayGrouped": "グループ化",
+      "remoteDisplayFlat": "直接表示"
     },
     "conversation": {
       "reloadFailed": "会話の再読み込みに失敗しました: {message}",
@@ -2599,7 +2610,8 @@
       "markCompleted": "完了にする",
       "reopen": "再開する",
       "expandSubsessions": "サブ会話を展開",
-      "collapseSubsessions": "サブ会話を折りたたむ"
+      "collapseSubsessions": "サブ会話を折りたたむ",
+      "promoteBtw": "通常のチャットにする"
     },
     "moveConversation": {
       "menuLabel": "移動先",
@@ -3814,7 +3826,8 @@
         "mentionGroupAssistant": "アシスタント",
         "mentionManageAssistants": "アシスタントを管理…",
         "promptSuggestionHint": "スペースで入力",
-        "writeWhileOffline": "先に入力できます。接続後に送信してください"
+        "writeWhileOffline": "先に入力できます。接続後に送信してください",
+        "btwDescription": "この会話のコピーでサイド質問をする"
       },
       "messageQueue": {
         "addToQueue": "キューに追加",
@@ -4056,7 +4069,17 @@
         "jumpToPreviousUserMessage": "前のユーザーメッセージへ",
         "showMore": "もっと見る",
         "showLess": "折りたたむ",
-        "resizeWidth": "ドラッグでチャット幅を調整 · ダブルクリックで元に戻す"
+        "resizeWidth": "ドラッグでチャット幅を調整 · ダブルクリックで元に戻す",
+        "sessionMessageSource": "送信元セッション：{session}",
+        "sessionDelegationResult": "委任結果",
+        "sessionDirectedReply": "直接返信",
+        "sessionResultCount": "委任結果を {count} 件受信",
+        "sessionReplyCount": "直接返信を {count} 件受信",
+        "sessionExpandAll": "すべて展開",
+        "sessionCollapseAll": "すべて折りたたむ",
+        "sessionResultCompleted": "完了",
+        "sessionResultInterrupted": "中断",
+        "sessionResultFailed": "失敗"
       },
       "liveTurnStats": {
         "elapsedHours": "{value}時間",
@@ -4367,6 +4390,13 @@
           "viaChatChannel": "チャットチャネル経由",
           "byPolicy": "実行の権限ポリシーによる",
           "byAssistant": "アシスタントが代わりに回答"
+        },
+        "sessionCall": {
+          "sendTo": "セッション「{session}」にメッセージを送信",
+          "send": "セッションにメッセージを送信",
+          "create": "セッションを作成",
+          "current": "現在のセッションを表示",
+          "list": "セッションを検索"
         }
       },
       "messageNav": {
@@ -4382,7 +4412,8 @@
         "expand": "展開",
         "currentMessage": "現在のメッセージ",
         "scrollToCurrent": "現在のメッセージ（#{ordinal}）へスクロール",
-        "total": "全 {count} 件"
+        "total": "全 {count} 件",
+        "running": "実行中"
       },
       "replyArtifacts": {
         "title": "変更されたファイル",
@@ -7358,7 +7389,9 @@
     "conversationSelectionReplaced": "このタスクのエージェントは会話のものと異なります。次の実行では以下の設定で新しい会話を開始します。",
     "settingsAgentFrozenHint": "タスクは作成時のエージェントとオプションを保持します — ここでの変更はこの後に作成するタスクに適用されます。",
     "actionEditTaskConfig": "タスク設定を編集",
-    "selectorOnlyHint": "レビュー中はエージェントのオプションのみ変更でき、説明とタイトルはそのままです。"
+    "selectorOnlyHint": "レビュー中はエージェントのオプションのみ変更でき、説明とタイトルはそのままです。",
+    "deliverPrRemoteFailed": "プロジェクトのリモートを読み込めませんでした。しばらくしてからもう一度お試しください。",
+    "deliverPrRemoteUnsupported": "このプロジェクトの origin は GitHub・GitLab・Gitea のいずれでもないため、プルリクエストを作成できません。"
   },
   "CustomSkillsSettings": {
     "loading": "カスタムスキルを読み込み中…",
@@ -12881,7 +12914,9 @@
       },
       "ignored": "無視済み",
       "showActions": "ボタンを表示",
-      "hideActions": "ボタンを隠す"
+      "hideActions": "ボタンを隠す",
+      "fold": "詳細を閉じる",
+      "unfold": "詳細を表示"
     },
     "today": {
       "title": "今日",
@@ -13230,7 +13265,10 @@
       "look": "確認する",
       "again": "もう一度実行",
       "letBe": "そのままにする",
-      "open": "{site} で見る"
+      "open": "{site} で見る",
+      "ignored": "無視済み",
+      "showActions": "ボタンを表示",
+      "hideActions": "ボタンを隠す"
     },
     "pr": {
       "event": {
@@ -15501,5 +15539,75 @@
       "took": "{seconds} 秒",
       "nothing": "何も認識されませんでした。"
     }
+  },
+  "SessionProgress": {
+    "progress": "セッションの進捗",
+    "brief": "引き継ぎノート"
+  },
+  "ProjectKnowledge": {
+    "planState": {
+      "todo": "未着手",
+      "doing": "進行中",
+      "done": "完了",
+      "dropped": "破棄"
+    },
+    "title": "プロジェクトナレッジ",
+    "notes": "ノート",
+    "plans": "計画",
+    "newNote": "新しいノート",
+    "newPlan": "新しい計画",
+    "searchNotes": "ノートを検索",
+    "searchPlans": "計画を検索",
+    "noNotes": "ノートはまだありません",
+    "noPlans": "計画はまだありません",
+    "noResults": "結果が見つかりません",
+    "untitled": "無題",
+    "back": "戻る",
+    "edit": "編集",
+    "save": "保存",
+    "delete": "削除",
+    "cancel": "キャンセル",
+    "planTitle": "タイトル（任意）",
+    "planBody": "Markdown で計画を記述",
+    "noteBody": "ノートを書く",
+    "preview": "プレビュー",
+    "deletePrompt": "「{title}」を削除しますか？",
+    "storageError": "このブラウザーに変更を保存できませんでした。",
+    "repoMode": "リポジトリに保存",
+    "repoModeHint": "オンにするとこの種類はプロジェクトリポジトリ（.codeg/knowledge/）に移動し、git で共有されます。オフにするとこのマシンへコピー戻しされ、リポジトリの写しはコミット待ちで残ります。",
+    "inRepoBadge": "リポジトリ側"
+  },
+  "errors": {
+    "btw": {
+      "unsupportedAgent": "このエージェントはサイド質問に対応していません（セッションのフォークと再開が必要です）。"
+    }
+  },
+  "SessionDigest": {
+    "title": "セッションの要約",
+    "now": "進行中",
+    "news": "最新情報",
+    "needsYou": "回答待ち",
+    "suggestions": "提案",
+    "recommended": "推奨",
+    "dismiss": "{title} を却下",
+    "updatedAt": "更新 {time}",
+    "pendingCount": "{count} 件の回答待ち",
+    "inProgress": "進行中",
+    "answerWhenReady": "接続後、現在のターンとメッセージキューが完了すると回答できます。",
+    "sendFailed": "回答を送信できませんでした。再試行してください。",
+    "actionFailed": "操作を保存できませんでした。"
+  },
+  "ProjectTodo": {
+    "title": "やることリスト",
+    "search": "ToDo を検索",
+    "addPlaceholder": "ToDo を追加",
+    "add": "追加",
+    "empty": "ToDo はありません",
+    "noResults": "結果なし",
+    "blockedHint": "#{ids} の完了待ち",
+    "createTask": "ボードのタスクとして作成",
+    "delete": "削除",
+    "doneCount": "{count} 件完了",
+    "storageError": "このブラウザーでは変更を保存できません。"
   }
 }

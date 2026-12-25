@@ -9,6 +9,7 @@ import {
 } from "react"
 import {
   AtSign,
+  ArrowUpCircle,
   Pencil,
   Trash2,
   Circle,
@@ -20,6 +21,7 @@ import {
   CheckCircle2,
   Info,
   ChevronRight,
+  MessagesSquare,
   SquareTerminal,
   ListChecks,
   Hand,
@@ -30,6 +32,9 @@ import {
 import { useTranslations } from "next-intl"
 import { useImeGuard } from "@/hooks/use-ime-guard"
 import { useTabStore } from "@/contexts/tab-context"
+import { toast } from "sonner"
+import { acpBtwPromote } from "@/lib/api"
+import { toErrorMessage } from "@/lib/app-error"
 import { emitAttachSessionToSession } from "@/lib/session-attachment-events"
 import type { DbConversationSummary, ConversationStatus } from "@/lib/types"
 import { STATUS_ORDER } from "@/lib/types"
@@ -470,14 +475,22 @@ export const SidebarConversationCard = memo(function SidebarConversationCard({
                     data-conversation-id={conversation.id}
                     onClick={handleClick}
                     onDoubleClick={handleDblClick}
+                    // F2 on the focused row opens the same rename dialog the
+                    // context menu does — the Explorer-style shortcut, with no
+                    // new state: handleRenameOpen seeds the dialog from the
+                    // current title. (Same precedent as the canvas regions.)
+                    onKeyDown={(event) => {
+                      if (event.key !== "F2") return
+                      event.preventDefault()
+                      handleRenameOpen()
+                    }}
                     className={cn(
                       "relative flex h-full min-w-0 flex-1 items-center gap-[0.625rem] text-left outline-none",
                       "rounded-4xl",
                       "pr-[0.25rem]"
                     )}
-                    // Rail-axis-relative left padding (was a fixed `pl-7`): at depth 0
-                    // this resolves to 0.875rem + 0.875rem = 1.75rem (= pl-7), so root
-                    // rows are pixel-identical; deeper rows inherit the shifted var.
+                    // Keep agent icons and titles aligned for parents and leaves.
+                    // The child chevron occupies the gutter before the rail.
                     style={{
                       paddingLeft:
                         "calc(var(--conv-rail-axis, 0.875rem) + 0.875rem)",
@@ -498,16 +511,7 @@ export const SidebarConversationCard = memo(function SidebarConversationCard({
                       }}
                     />
                     <div
-                      className={cn(
-                        "pointer-events-none absolute top-1/2 z-10 flex items-center justify-center",
-                        // With children, the row hover (or focus) swaps this agent
-                        // icon out for the expand chevron at the same spot — fade it
-                        // so the two cross-fade in place. On touch (no hover) the
-                        // chevron is always shown, so the icon is always hidden.
-                        hasChildren &&
-                          onToggleExpand &&
-                          "transition-opacity duration-150 group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:opacity-0"
-                      )}
+                      className="pointer-events-none absolute top-1/2 z-10 flex items-center justify-center"
                       style={{
                         left: "var(--conv-rail-axis, 0.875rem)",
                         width: "0.875rem",
@@ -613,13 +617,9 @@ export const SidebarConversationCard = memo(function SidebarConversationCard({
                     the hover bubble names the original path instead. */}
                   </button>
 
-                  {/* Expand/collapse affordance for delegation children. It overlays
-                  the agent icon at the rail axis: idle shows the icon, and
-                  hovering (or focusing) the row swaps in this chevron at the very
-                  same spot while the icon fades. A sibling of the row button (HTML
-                  forbids nested buttons) with `stopPropagation` so a toggle never
-                  selects the row; pointer events stay off until revealed so a
-                  click on the icon area still selects the row when not hovering. */}
+                  {/* Keep the child toggle visible in the gutter before the
+                  agent icon. It is a sibling of the row button so expanding
+                  a subtree never selects the conversation. */}
                   {hasChildren && onToggleExpand && (
                     <button
                       type="button"
@@ -638,30 +638,58 @@ export const SidebarConversationCard = memo(function SidebarConversationCard({
                           ? t("collapseSubsessions")
                           : t("expandSubsessions")
                       }
-                      className={cn(
-                        "absolute top-0 bottom-0 z-20 flex items-center justify-center",
-                        "cursor-pointer outline-none",
-                        "opacity-0 pointer-events-none transition-opacity duration-150",
-                        "group-hover:opacity-100 group-hover:pointer-events-auto",
-                        "group-focus-within:opacity-100 group-focus-within:pointer-events-auto",
-                        "[@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto"
-                      )}
+                      className="absolute top-0 bottom-0 z-20 flex cursor-pointer items-center justify-center rounded-sm text-muted-foreground/70 outline-none hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
                       style={{
-                        left: "var(--conv-rail-axis, 0.875rem)",
-                        width: "0.875rem",
+                        left: "calc(var(--conv-rail-axis, 0.875rem) - 0.75rem)",
+                        width: "0.75rem",
                         transform: "translateX(-50%)",
                       }}
                     >
                       <ChevronRight
                         aria-hidden
                         className={cn(
-                          "h-3 w-3 shrink-0 text-muted-foreground/70",
+                          "h-3.5 w-3.5 shrink-0",
                           "transition-transform duration-200 ease-out",
                           expanded && "rotate-90"
                         )}
                       />
                     </button>
                   )}
+
+                  {hasChildren &&
+                    onToggleExpand &&
+                    conversation.child_count > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onToggleExpand(conversation.id)
+                        }}
+                        aria-label={`${
+                          expanded
+                            ? t("collapseSubsessions")
+                            : t("expandSubsessions")
+                        } (${conversation.child_count})`}
+                        aria-expanded={expanded}
+                        title={
+                          expanded
+                            ? t("collapseSubsessions")
+                            : t("expandSubsessions")
+                        }
+                        className={cn(
+                          "mr-1 inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-sidebar-foreground/15 px-1.5 text-[0.6875rem] font-semibold text-sidebar-foreground outline-none transition-colors",
+                          "hover:bg-sidebar-foreground/15 focus-visible:ring-2 focus-visible:ring-ring",
+                          expanded
+                            ? "bg-sidebar-foreground/12"
+                            : "bg-sidebar-foreground/6"
+                        )}
+                      >
+                        <MessagesSquare className="h-3 w-3" aria-hidden />
+                        <span className="tabular-nums">
+                          {conversation.child_count}
+                        </span>
+                      </button>
+                    )}
 
                   {/* Right slot: sizes to its content — the time / status badge
                   normally, the two quick-action buttons (pin, done) on hover —
@@ -831,6 +859,21 @@ export const SidebarConversationCard = memo(function SidebarConversationCard({
               <Pencil className="h-4 w-4" />
               {t("rename")}
             </ContextMenuItem>
+            {/* `/btw` side questions only: the one action that is not the
+                ordinary row verbs (rename/pin/delete). The delete item below
+                already covers destroying the fork. */}
+            {conversation.kind === "btw" && (
+              <ContextMenuItem
+                onSelect={() =>
+                  void acpBtwPromote(conversation.id).catch((e) =>
+                    toast.error(toErrorMessage(e))
+                  )
+                }
+              >
+                <ArrowUpCircle className="h-4 w-4" />
+                {t("promoteBtw")}
+              </ContextMenuItem>
+            )}
             {onTogglePin && (
               <ContextMenuItem
                 onSelect={() => onTogglePin(conversation.id, !isPinned)}

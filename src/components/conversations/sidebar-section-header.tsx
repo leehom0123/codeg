@@ -2,6 +2,7 @@
 
 import { memo, type ReactNode } from "react"
 import {
+  ArrowUpDown,
   CalendarDays,
   ChevronRight,
   Download,
@@ -19,13 +20,17 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
   SIDEBAR_RECENT_FILTERS,
+  type SidebarFolderSortMode,
   type SidebarRecentFilter,
   type SidebarRecentGroupingMode,
+  type SidebarRemoteDisplay,
   type SidebarSectionKey,
+  type SidebarSortDirection,
 } from "@/lib/sidebar-view-mode-storage"
 import { cn } from "@/lib/utils"
 
@@ -52,6 +57,12 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
   onCloneRepository,
   onImportSessions,
   onNewFolderGroup,
+  folderSortMode,
+  onFolderSortChange,
+  folderSortDir,
+  onFolderSortDirChange,
+  remoteDisplay,
+  onRemoteDisplayChange,
   recentFilter,
   onRecentFilterChange,
   recentGroupingMode,
@@ -96,6 +107,26 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
    * preserve the memo.
    */
   onNewFolderGroup?: () => void
+  /**
+   * When provided on the "folders" section, renders a sort menu as the LEFTMOST
+   * action of the cluster: how the folder rows are ordered (the stored manual
+   * order or by last conversation time) and in which direction. The trigger
+   * shows and hides exactly like the rest of the cluster (hover/focus/touch) in
+   * every mode — no always-on state, so the section heads stay uniform. Must be
+   * referentially stable to preserve the memo.
+   */
+  folderSortMode?: SidebarFolderSortMode
+  onFolderSortChange?: (mode: SidebarFolderSortMode) => void
+  folderSortDir?: SidebarSortDirection
+  onFolderSortDirChange?: (dir: SidebarSortDirection) => void
+  /**
+   * How the configured remote servers appear in this section, edited in the
+   * same menu as the sort above. Provided by the desktop client only — a web
+   * client has no servers to list. Must be referentially stable to preserve
+   * the memo.
+   */
+  remoteDisplay?: SidebarRemoteDisplay
+  onRemoteDisplayChange?: (mode: SidebarRemoteDisplay) => void
   /**
    * When both are provided on the "recent" section, renders a "⋯" menu LEFT
    * of the New-conversation action that opens a labelled radio list — All /
@@ -173,7 +204,10 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
     (onOpenFolder != null ||
       onCloneRepository != null ||
       onImportSessions != null ||
-      onNewFolderGroup != null)
+      onNewFolderGroup != null ||
+      onFolderSortChange != null)
+  const showFolderSort = section === "folders" && onFolderSortChange != null
+  const folderSortLabel = t("folderSortMenuLabel")
   // Shared styling for the right-edge hover-revealed action buttons (New chat on
   // the chats section; Open Folder / Clone Repository on the folders section).
   // Revealed only while the row is hovered (group/header lives on the row
@@ -343,6 +377,84 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
         )}
         {showFolderActions && (
           <div className="absolute top-1/2 right-[0.375rem] flex -translate-y-1/2 items-center gap-px">
+            {showFolderSort && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    // Sibling of the toggle button, so it never toggles the
+                    // section; stop propagation defensively anyway.
+                    onClick={(e) => e.stopPropagation()}
+                    title={folderSortLabel}
+                    aria-label={folderSortLabel}
+                    data-folder-sort-mode={folderSortMode ?? "manual"}
+                    className={cn(
+                      actionButtonClassName,
+                      // The modal menu sets `pointer-events: none` on <body>
+                      // while open, which drops the row's hover — without this
+                      // the hover-revealed trigger fades out under its own menu.
+                      "data-[state=open]:opacity-100"
+                    )}
+                  >
+                    <ArrowUpDown className="h-[0.875rem] w-[0.875rem]" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-40">
+                  <DropdownMenuLabel>{folderSortLabel}</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup
+                    value={folderSortMode ?? "manual"}
+                    onValueChange={(value) =>
+                      onFolderSortChange(value as SidebarFolderSortMode)
+                    }
+                  >
+                    <DropdownMenuRadioItem value="manual">
+                      {t("folderSortManual")}
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="last-session">
+                      {t("folderSortLastSession")}
+                    </DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuRadioGroup
+                    value={folderSortDir ?? "desc"}
+                    onValueChange={(value) =>
+                      onFolderSortDirChange?.(value as SidebarSortDirection)
+                    }
+                  >
+                    <DropdownMenuRadioItem value="desc">
+                      {t("folderSortDesc")}
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="asc">
+                      {t("folderSortAsc")}
+                    </DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                  {onRemoteDisplayChange != null && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuLabel>
+                        {t("remoteDisplayTitle")}
+                      </DropdownMenuLabel>
+                      <DropdownMenuRadioGroup
+                        value={remoteDisplay ?? "grouped"}
+                        onValueChange={(value) =>
+                          onRemoteDisplayChange(value as SidebarRemoteDisplay)
+                        }
+                      >
+                        <DropdownMenuRadioItem value="grouped">
+                          {t("remoteDisplayGrouped")}
+                        </DropdownMenuRadioItem>
+                        <DropdownMenuRadioItem value="flat">
+                          {t("remoteDisplayFlat")}
+                        </DropdownMenuRadioItem>
+                        <DropdownMenuRadioItem value="hidden">
+                          {t("remoteDisplayHidden")}
+                        </DropdownMenuRadioItem>
+                      </DropdownMenuRadioGroup>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
             {onNewFolderGroup != null && (
               <button
                 type="button"

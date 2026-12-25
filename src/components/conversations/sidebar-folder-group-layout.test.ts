@@ -595,3 +595,148 @@ describe("buildOwnerHeaderIndex with folder groups", () => {
     expect(owners[groupRowIndex + 1]).toBe(groupRowIndex + 1)
   })
 })
+
+describe("buildSidebarLayout timed mode", () => {
+  // Manual sort_order 1,2,3 vs times 100,300,200: the timed order must be the
+  // TIME order, not the stored one.
+  const folders = [folder(1), folder(2), folder(3)]
+  const times = new Map([
+    [1, 100],
+    [2, 300],
+    [3, 200],
+  ])
+
+  it("orders folders by time, newest first by default", () => {
+    const layout = buildSidebarLayout({
+      folders,
+      groups: [],
+      timeById: times,
+    })
+    expect(topOf(layout)).toEqual(["folder:2", "folder:3", "folder:1"])
+  })
+
+  it("reverses on ascending", () => {
+    const layout = buildSidebarLayout({
+      folders,
+      groups: [],
+      timeById: times,
+      descending: false,
+    })
+    expect(topOf(layout)).toEqual(["folder:1", "folder:3", "folder:2"])
+  })
+
+  it("places a group by its latest member and sorts its members by time", () => {
+    const layout = buildSidebarLayout({
+      folders: [
+        folder(1),
+        folder(2),
+        folder(4, { group_id: 7 }),
+        folder(5, { group_id: 7 }),
+      ],
+      groups: [group(7, 1)],
+      // Group 7's members are older (60) than folder 2 (300) but newer than
+      // folder 1 (100)? No: max(60) < 100 → group sorts BELOW both.
+      timeById: new Map([
+        [1, 100],
+        [2, 300],
+        [4, 60],
+        [5, 30],
+      ]),
+    })
+    expect(topOf(layout)).toEqual(["folder:2", "folder:1", "group:7"])
+    // Inside: member 4 (60) is newer than member 5 (30).
+    expect(layout.membersByGroup.get(7)).toEqual([4, 5])
+  })
+
+  it("sinks folders and groups without conversations to the oldest end", () => {
+    const layout = buildSidebarLayout({
+      folders: [folder(1), folder(9, { group_id: 7 }), folder(2)],
+      groups: [group(7, 1)],
+      timeById: new Map([
+        [1, 100],
+        [2, 200],
+      ]),
+      descending: false,
+    })
+    // Ascending: no-time rows sit at the bottom (NEGATIVE_INFINITY actually →
+    // top in asc). Check what the comparator yields: -Infinity sorts FIRST in
+    // asc mode.
+    expect(topOf(layout)).toEqual(["group:7", "folder:1", "folder:2"])
+  })
+})
+
+describe("buildRows remote server rows", () => {
+  const conn = (id: number) => ({
+    id,
+    name: `remote-${id}`,
+    base_url: `http://10.0.0.${id}:9999`,
+    token: "t",
+    headers: [],
+    sort_order: id,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  })
+  const base = {
+    pinned: [],
+    pinnedExpanded: true,
+    orderedFolderIds: [1],
+    byFolder: new Map(),
+    folderExpanded: {},
+    folderTotalCounts: new Map(),
+    foldersExpanded: true,
+    chatConversations: [],
+    chatsExpanded: true,
+  }
+
+  it("omits everything when no remote set is passed", () => {
+    const kinds = buildRows({ ...base }).map((r) => r.kind)
+    expect(kinds).not.toContain("remote-group")
+    expect(kinds).not.toContain("remote-connection")
+  })
+
+  it("bands the connections in grouped mode", () => {
+    const rows = buildRows({
+      ...base,
+      remote: { grouped: true, connections: [conn(1), conn(2)] },
+    })
+    const kinds = rows.map((r) => r.kind)
+    // The remote block closes the Folders section: it sits between the last
+    // folder row and the next section's header.
+    expect(kinds).toEqual([
+      "section", // folders
+      "folder",
+      "empty",
+      "remote-group",
+      "remote-connection",
+      "remote-connection",
+      "section", // chats
+      "chats-empty",
+    ])
+  })
+
+  it("emits plain rows below the folders in direct mode", () => {
+    const rows = buildRows({
+      ...base,
+      remote: { grouped: false, connections: [conn(7)] },
+    })
+    const kinds = rows.map((r) => r.kind)
+    expect(kinds).not.toContain("remote-group")
+    expect(kinds).toEqual([
+      "section",
+      "folder",
+      "empty",
+      "remote-connection",
+      "section",
+      "chats-empty",
+    ])
+  })
+
+  it("stays hidden with the Folders section collapsed", () => {
+    const rows = buildRows({
+      ...base,
+      foldersExpanded: false,
+      remote: { grouped: true, connections: [conn(1)] },
+    })
+    expect(rows.map((r) => r.kind)).not.toContain("remote-connection")
+  })
+})

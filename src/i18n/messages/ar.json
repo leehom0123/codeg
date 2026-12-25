@@ -955,7 +955,9 @@
       },
       "assistantsMoved": "المساعدون: في مجموعة «المساعدون» في الشريط الجانبي",
       "assistantsMovedHint": "لكل مساعد تشير إليه بـ @ وكيله وتعليماته الدائمة.",
-      "assistantsMovedOpen": "فتح"
+      "assistantsMovedOpen": "فتح",
+      "sessionMessaging": "التواصل بين الجلسات",
+      "sessionMessagingHint": "يتيح للوكلاء إنشاء جلسات مستقلة وتبادل الرسائل. أعد توصيل الجلسات المفتوحة لاستخدام هذه الأدوات."
     },
     "actions": {
       "saveSystemInstructions": "حفظ تعليمات النظام",
@@ -2467,7 +2469,16 @@
       "sectionAssistants": "المساعدون",
       "timeGroupPrioritiesTooltip": "يتضمن الجلسات قيد التشغيل حاليًا",
       "recentGroupingModeTime": "التبديل إلى التجميع حسب الوقت",
-      "recentGroupingModeFlat": "التبديل إلى قائمة بسيطة"
+      "recentGroupingModeFlat": "التبديل إلى قائمة بسيطة",
+      "folderSortMenuLabel": "ترتيب المجلدات",
+      "folderSortManual": "افتراضي",
+      "folderSortLastSession": "حسب وقت آخر محادثة",
+      "folderSortAsc": "تصاعدي",
+      "folderSortDesc": "تنازلي",
+      "remoteDisplayTitle": "الخوادم البعيدة",
+      "remoteDisplayHidden": "مخفية",
+      "remoteDisplayGrouped": "مجموعة",
+      "remoteDisplayFlat": "مباشرة"
     },
     "conversation": {
       "reloadFailed": "فشل إعادة تحميل المحادثة: {message}",
@@ -2599,7 +2610,8 @@
       "markCompleted": "وضع علامة كمكتمل",
       "reopen": "إعادة فتح",
       "expandSubsessions": "توسيع المحادثات الفرعية",
-      "collapseSubsessions": "طي المحادثات الفرعية"
+      "collapseSubsessions": "طي المحادثات الفرعية",
+      "promoteBtw": "ترقية إلى محادثة"
     },
     "moveConversation": {
       "menuLabel": "نقل إلى",
@@ -3814,7 +3826,8 @@
         "mentionGroupAssistant": "المساعدون",
         "mentionManageAssistants": "إدارة المساعدين…",
         "promptSuggestionHint": "المسافة للاستخدام",
-        "writeWhileOffline": "اكتب الآن وأرسل بعد الاتصال"
+        "writeWhileOffline": "اكتب الآن وأرسل بعد الاتصال",
+        "btwDescription": "اطرح سؤالاً جانبياً في نسخة من هذه المحادثة"
       },
       "messageQueue": {
         "addToQueue": "إضافة للقائمة",
@@ -4056,7 +4069,17 @@
         "jumpToPreviousUserMessage": "الانتقال إلى رسالة المستخدم",
         "showMore": "عرض المزيد",
         "showLess": "طي",
-        "resizeWidth": "اسحب لتغيير عرض المحادثة · انقر مرتين للإعادة"
+        "resizeWidth": "اسحب لتغيير عرض المحادثة · انقر مرتين للإعادة",
+        "sessionMessageSource": "من الجلسة: {session}",
+        "sessionDelegationResult": "نتيجة التفويض",
+        "sessionDirectedReply": "رد مباشر",
+        "sessionResultCount": "نتائج التفويض المستلمة: {count}",
+        "sessionReplyCount": "الردود المباشرة المستلمة: {count}",
+        "sessionExpandAll": "توسيع الكل",
+        "sessionCollapseAll": "طي الكل",
+        "sessionResultCompleted": "مكتمل",
+        "sessionResultInterrupted": "متوقف",
+        "sessionResultFailed": "فشل"
       },
       "liveTurnStats": {
         "elapsedHours": "{value}س",
@@ -4367,6 +4390,13 @@
           "viaChatChannel": "عبر قناة دردشة",
           "byPolicy": "بحسب سياسة أذونات التشغيل",
           "byAssistant": "أجاب عنه مساعد نيابةً عنك"
+        },
+        "sessionCall": {
+          "sendTo": "إرسال رسالة إلى {session}",
+          "send": "إرسال رسالة إلى جلسة",
+          "create": "إنشاء جلسة",
+          "current": "عرض الجلسة الحالية",
+          "list": "البحث عن جلسات"
         }
       },
       "messageNav": {
@@ -4382,7 +4412,8 @@
         "expand": "توسيع",
         "currentMessage": "الرسالة الحالية",
         "scrollToCurrent": "التمرير إلى الرسالة الحالية (#{ordinal})",
-        "total": "{count, plural, zero {لا رسائل} one {رسالة واحدة} two {رسالتان} few {# رسائل} many {# رسالة} other {# رسالة}}"
+        "total": "{count, plural, zero {لا رسائل} one {رسالة واحدة} two {رسالتان} few {# رسائل} many {# رسالة} other {# رسالة}}",
+        "running": "قيد التشغيل"
       },
       "replyArtifacts": {
         "title": "الملفات المتغيرة",
@@ -7358,7 +7389,9 @@
     "conversationSelectionReplaced": "وكيل هذه المهمة يختلف عن وكيل محادثتها: سيبدأ التشغيل التالي محادثة جديدة بالإعدادات أدناه.",
     "settingsAgentFrozenHint": "تحتفظ المهام بالوكيل والخيارات التي أُنشئت بها — يسري التغيير هنا على المهام المنشأة لاحقًا.",
     "actionEditTaskConfig": "تعديل إعدادات المهمة",
-    "selectorOnlyHint": "أثناء المراجعة يمكن تغيير خيارات الوكيل فقط؛ ويبقى الوصف والعنوان كما هما."
+    "selectorOnlyHint": "أثناء المراجعة يمكن تغيير خيارات الوكيل فقط؛ ويبقى الوصف والعنوان كما هما.",
+    "deliverPrRemoteFailed": "تعذّرت قراءة المستودع البعيد للمشروع. حاول مرة أخرى بعد قليل.",
+    "deliverPrRemoteUnsupported": "مصدر origin لهذا المشروع ليس على GitHub أو GitLab أو Gitea، فلا يوجد مكان لفتح طلب سحب."
   },
   "CustomSkillsSettings": {
     "loading": "جارٍ تحميل المهارات المخصّصة…",
@@ -12881,7 +12914,9 @@
       },
       "ignored": "تم التجاهل",
       "showActions": "إظهار الأزرار",
-      "hideActions": "إخفاء الأزرار"
+      "hideActions": "إخفاء الأزرار",
+      "fold": "إخفاء التفاصيل",
+      "unfold": "عرض التفاصيل"
     },
     "today": {
       "title": "اليوم",
@@ -13230,7 +13265,10 @@
       "look": "عرض",
       "again": "التنفيذ مرة أخرى",
       "letBe": "اتركه",
-      "open": "عرض على {site}"
+      "open": "عرض على {site}",
+      "ignored": "تم التجاهل",
+      "showActions": "إظهار الأزرار",
+      "hideActions": "إخفاء الأزرار"
     },
     "pr": {
       "event": {
@@ -15501,5 +15539,75 @@
       "took": "{seconds} ث",
       "nothing": "لم يجرِ التعرّف على أي شيء."
     }
+  },
+  "SessionProgress": {
+    "progress": "تقدم الجلسة",
+    "brief": "ملاحظات التسليم"
+  },
+  "ProjectKnowledge": {
+    "planState": {
+      "todo": "قيد الانتظار",
+      "doing": "قيد التنفيذ",
+      "done": "مكتمل",
+      "dropped": "ملغى"
+    },
+    "title": "معرفة المشروع",
+    "notes": "ملاحظات",
+    "plans": "خطط",
+    "newNote": "ملاحظة جديدة",
+    "newPlan": "خطة جديدة",
+    "searchNotes": "البحث في الملاحظات",
+    "searchPlans": "البحث في الخطط",
+    "noNotes": "لا توجد ملاحظات بعد",
+    "noPlans": "لا توجد خطط بعد",
+    "noResults": "لا توجد نتائج",
+    "untitled": "بلا عنوان",
+    "back": "رجوع",
+    "edit": "تحرير",
+    "save": "حفظ",
+    "delete": "حذف",
+    "cancel": "إلغاء",
+    "planTitle": "العنوان (اختياري)",
+    "planBody": "اكتب الخطة بتنسيق Markdown",
+    "noteBody": "اكتب ملاحظة",
+    "preview": "معاينة",
+    "deletePrompt": "هل تريد حذف «{title}»؟",
+    "storageError": "تعذر حفظ التغييرات في هذا المتصفح.",
+    "repoMode": "في المستودع",
+    "repoModeHint": "التشغيل: ينتقل هذا النوع إلى مستودع المشروع (.codeg/knowledge/) ويسافر مع git. الإيقاف: تُنسخ العناصر مرة أخرى إلى هذا الجهاز وتبقى نسخ المستودع بانتظار التزام.",
+    "inRepoBadge": "المستودع"
+  },
+  "errors": {
+    "btw": {
+      "unsupportedAgent": "هذا الوكيل لا يدعم الأسئلة الجانبية (يتطلب تفريع الجلسة واستئنافها)."
+    }
+  },
+  "SessionDigest": {
+    "title": "ملخص الجلسة",
+    "now": "قيد التنفيذ",
+    "news": "المستجدات",
+    "needsYou": "بانتظار إجابتك",
+    "suggestions": "اقتراحات",
+    "recommended": "موصى به",
+    "dismiss": "رفض {title}",
+    "updatedAt": "آخر تحديث {time}",
+    "pendingCount": "{count} بانتظار الإجابة",
+    "inProgress": "قيد التنفيذ",
+    "answerWhenReady": "يمكنك الإجابة عندما تكون الجلسة متصلة وتكون قائمة الرسائل فارغة.",
+    "sendFailed": "تعذر إرسال الإجابة. حاول مرة أخرى.",
+    "actionFailed": "تعذر حفظ هذا الإجراء."
+  },
+  "ProjectTodo": {
+    "title": "قائمة المهام",
+    "search": "البحث في المهام",
+    "addPlaceholder": "إضافة مهمة",
+    "add": "إضافة",
+    "empty": "لا مهام بعد",
+    "noResults": "لا نتائج",
+    "blockedHint": "بانتظار إكمال #{ids}",
+    "createTask": "إنشاء مهمة على اللوحة",
+    "delete": "حذف",
+    "doneCount": "مكتمل: {count}",
+    "storageError": "تعذر حفظ التغييرات في هذا المتصفح."
   }
 }

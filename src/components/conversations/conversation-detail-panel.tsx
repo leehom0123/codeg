@@ -71,10 +71,12 @@ import {
 } from "@/components/message/goal-control-context"
 import { useAdvertisedGoalActions } from "@/hooks/use-goal-actions"
 import { ConversationShell } from "@/components/chat/conversation-shell"
+import { registerDigestSender } from "@/hooks/use-session-digest"
 import { SessionConfigStaleBanner } from "@/components/chat/session-config-stale-banner"
 import { PiProjectTrustBanner } from "@/components/chat/pi-project-trust-banner"
 import { FeedbackNotesDisplay } from "@/components/chat/feedback-notes-display"
 import { FeedbackDialog } from "@/components/chat/feedback-dialog"
+import { SessionReplyPrompts } from "./session-reply-prompts"
 import { AgentDiagnosticsDialog } from "@/components/settings/agent-diagnostics-dialog"
 import { useFeedbackEnabled } from "@/hooks/use-feedback-enabled"
 import { useSessionFeedback } from "@/hooks/use-session-feedback"
@@ -111,6 +113,7 @@ import {
   useExtensionWorkspaceActionsWidth,
 } from "@/components/extensions/mounts/workspace-actions"
 import {
+  acpBtwCreate,
   acpFork,
   acpStopAsyncTask,
   createChatConversation,
@@ -137,7 +140,11 @@ import { useExtensionsEnabled } from "@/lib/extensions/experimental"
 import { useExtensionText } from "@/lib/extensions/text"
 import type { InstanceId } from "@/lib/extensions/types.gen"
 import { useExtensionsStore } from "@/stores/extensions-store"
-import { toErrorMessage } from "@/lib/app-error"
+import {
+  toErrorMessage,
+  toLocalizedErrorMessage,
+  type AppErrorTranslator,
+} from "@/lib/app-error"
 import { blockingPrompts } from "@/lib/blocking-prompts"
 import { notify } from "@/lib/notify"
 import {
@@ -489,6 +496,7 @@ export const ConversationTabView = memo(function ConversationTabView({
   const folderId = ownFolderId ?? 0
   const {
     bindConversationTab,
+    openTab,
     setChatDraftWorkingDir,
     setTabRuntimeConversationId,
     pinTab,
@@ -1483,6 +1491,59 @@ export const ConversationTabView = memo(function ConversationTabView({
     }
   }, [effectiveConversationId, groupId, setPendingCleanup, tabId])
 
+  const tBtwErrors = useTranslations("errors")
+  const handleBtw = useCallback(
+    async (question: string): Promise<boolean> => {
+      if (conn.connectionId === null || dbConversationId === null) {
+        return false
+      }
+      // The child lives in the parent's folder — taken from the row itself,
+      // not this tab's folderId, which is 0 in chat mode (the row is the
+      // truth; the tab's folder is only the fallback for a conversation that
+      // has no row yet, where the fork is refused anyway above).
+      const parentRow = useAppWorkspaceStore
+        .getState()
+        .conversations.find((c) => c.id === dbConversationId)
+      const targetFolderId = parentRow?.folder_id ?? folderId
+      if (targetFolderId === 0) return false
+      try {
+        const created = await acpBtwCreate(
+          conn.connectionId,
+          dbConversationId,
+          question
+        )
+        const opened = useAskConversationDrawerStore.getState().openExisting({
+          kind: "btw",
+          parentConversationId: dbConversationId,
+          conversationId: created.conversationId,
+          agentType: selectedAgent,
+          folderId: targetFolderId,
+          workingDir: workingDirForConnection ?? null,
+        })
+        if (!opened) {
+          openTab(targetFolderId, created.conversationId, selectedAgent)
+        }
+        return true
+      } catch (e) {
+        toast.error(
+          toLocalizedErrorMessage(
+            e,
+            tBtwErrors as unknown as AppErrorTranslator
+          )
+        )
+        return false
+      }
+    },
+    [
+      conn.connectionId,
+      dbConversationId,
+      folderId,
+      openTab,
+      selectedAgent,
+      tBtwErrors,
+      workingDirForConnection,
+    ]
+  )
   const handleSend = useCallback(
     (
       draft: PromptDraft,
@@ -1926,10 +1987,88 @@ export const ConversationTabView = memo(function ConversationTabView({
     ]
   )
 
+  const handleDigestAnswer = useCallback(
+    async (text: string, clientMessageId: string) => {
+      const persistedId = dbConvIdRef.current
+      if (
+        !persistedId ||
+        !connectionReady ||
+        connStatusRef.current !== "connected" ||
+        mqGetQueueLength() > 0
+      )
+        return false
+      const draft: PromptDraft = {
+        blocks: [{ type: "text", text }],
+        displayText: text,
+      }
+      const optimisticTurn = {
+        ...buildOptimisticUserTurnFromDraft(
+          draft,
+          sharedT("attachedResources")
+        ),
+        id: clientMessageId,
+      }
+      appendOptimisticTurn(
+        effectiveConversationId,
+        optimisticTurn,
+        clientMessageId
+      )
+      setSendSignal((prev) => prev + 1)
+      setSyncState(effectiveConversationId, "awaiting_persist")
+      let sent = true
+      const failed = () => {
+        sent = false
+        removeOptimisticTurn(effectiveConversationId, clientMessageId)
+      }
+      await lifecycleSend(draft, selectedModeId, {
+        folderId,
+        conversationId: persistedId,
+        clientMessageId,
+        onTurnInProgress: failed,
+        onSendFailed: failed,
+      })
+      return sent
+    },
+    [
+      connectionReady,
+      mqGetQueueLength,
+      sharedT,
+      appendOptimisticTurn,
+      effectiveConversationId,
+      setSyncState,
+      lifecycleSend,
+      selectedModeId,
+      folderId,
+      removeOptimisticTurn,
+    ]
+  )
+
   // Sync handleSend ref for auto-send effect (declared before handleSend)
   useEffect(() => {
     handleSendRef.current = handleSend
   }, [handleSend])
+
+  // The right-hand progress panel answers digest questions through this
+  // panel's composer (queue guards, optimistic bubble, lifecycle send).
+  useEffect(() => {
+    if (
+      dbConversationId == null ||
+      dbConversationId <= 0 ||
+      !isActive ||
+      !connectionReady ||
+      connStatus !== "connected" ||
+      msgQueue.length > 0
+    )
+      return
+    return registerDigestSender(dbConversationId, handleDigestAnswer)
+  }, [
+    dbConversationId,
+    handleDigestAnswer,
+    isActive,
+    connectionReady,
+    connStatus,
+    msgQueue.length,
+  ])
 
   // "Fork from here": fork at a rendered assistant turn, sending nothing. The
   // ONLY fork entry point — the composer's fork-and-send was removed once this
@@ -3291,6 +3430,26 @@ export const ConversationTabView = memo(function ConversationTabView({
     ]
   )
 
+  // Empty-composer Enter while queued items wait: knock on the head row's
+  // steer button itself rather than calling `handleQueueSteer` directly —
+  // rows render in queue order, so the first node with the marker is the
+  // head. Going through the button means the Enter path inherits everything
+  // the button has: the display's in-flight refusal, the disabled state, and
+  // the row-editing shape — no second gate to forget. A disabled (mid-steer)
+  // button swallows the click, making a fast second Enter a silent no-op.
+  // The search is scoped to this tab's own wrapper (every mounted view has
+  // one, hidden tabs included, and tiling shows several at once): walked up
+  // from the focused composer, which is where this keydown came from. A
+  // document-wide query would steer whichever tab's node came first.
+  const handleSteerQueueHead = useCallback(() => {
+    const composer = document.activeElement
+    const scope =
+      composer instanceof Element
+        ? composer.closest("[data-tile-scroll-item]")
+        : null
+    scope?.querySelector<HTMLElement>("[data-queue-steer]")?.click()
+  }, [])
+
   return (
     <ConversationShell
       // A phone has no width to drag: no handles, nor the gutter kept for
@@ -3300,6 +3459,12 @@ export const ConversationTabView = memo(function ConversationTabView({
       topBanner={
         <>
           <SessionConfigStaleBanner contextKey={tabId} />
+          {isActive && dbConversationId != null && (
+            <SessionReplyPrompts
+              key={dbConversationId}
+              conversationId={dbConversationId}
+            />
+          )}
           <PiProjectTrustBanner
             contextKey={tabId}
             agentType={selectedAgent}
@@ -3372,6 +3537,7 @@ export const ConversationTabView = memo(function ConversationTabView({
       showActiveFlow={showActiveFlow}
       queue={msgQueue}
       onEnqueue={handleComposerEnqueue}
+      onBtw={handleBtw}
       onQueueReorder={mqReorder}
       onQueueEdit={handleQueueEdit}
       onQueueDelete={mqRemove}
@@ -3391,6 +3557,16 @@ export const ConversationTabView = memo(function ConversationTabView({
       isEditingQueueItem={mqEditingItemId != null}
       onSaveQueueEdit={handleSaveQueueEdit}
       onCancelQueueEdit={handleQueueCancelEdit}
+      onSteerQueueHead={
+        // Same gate as the row-level steer, plus a non-empty queue: the head
+        // is what this sends, so without one the keypress should stay inert.
+        feedback.featureEnabled &&
+        feedback.steerAvailable &&
+        connStatus === "prompting" &&
+        msgQueue.length > 0
+          ? handleSteerQueueHead
+          : undefined
+      }
       onSteer={
         // Any working delivery channel, not just the native push: the pull
         // tool records a waiting note the agent reads on its next check, and
@@ -3546,6 +3722,11 @@ function SplitStripCornerReserve({ side }: { side: "left" | "right" }) {
 }
 
 export function ConversationDetailPanel() {
+  const { openTab: openAuxTab } = useAuxPanelContext()
+  const openSessionProgress = useCallback(
+    () => openAuxTab("session_details"),
+    [openAuxTab]
+  )
   const t = useTranslations("Folder.conversation")
   const tDetails = useTranslations("Folder.sessionDetails")
   const {
@@ -4030,6 +4211,7 @@ export function ConversationDetailPanel() {
               folderPath={selTabFolder?.path}
               title={selTab.title}
               status={selTab.status as ConversationStatus | undefined}
+              onOpenProgress={openSessionProgress}
             />
           </div>
         )}
@@ -4090,6 +4272,7 @@ export function ConversationDetailPanel() {
             folderPath={activeTabFolder?.path}
             title={activeTab.title}
             status={activeTab.status as ConversationStatus | undefined}
+            onOpenProgress={openSessionProgress}
           />
         )}
         <ContextMenu

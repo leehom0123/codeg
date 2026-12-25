@@ -955,7 +955,9 @@
       },
       "assistantsMoved": "Asistentes: en el grupo «Asistentes» de la barra lateral",
       "assistantsMovedHint": "Los asistentes que @mencionas tienen cada uno su propio agente e instrucciones permanentes.",
-      "assistantsMovedOpen": "Abrir"
+      "assistantsMovedOpen": "Abrir",
+      "sessionMessaging": "Comunicación entre sesiones",
+      "sessionMessagingHint": "Permite a los agentes crear sesiones independientes e intercambiar mensajes. Vuelve a conectar las sesiones existentes para usar las herramientas."
     },
     "actions": {
       "saveSystemInstructions": "Guardar instrucciones del sistema",
@@ -2467,7 +2469,16 @@
       "sectionAssistants": "Asistentes",
       "timeGroupPrioritiesTooltip": "Incluye sesiones actualmente en ejecución",
       "recentGroupingModeTime": "Cambiar a agrupación por fecha",
-      "recentGroupingModeFlat": "Cambiar a lista plana"
+      "recentGroupingModeFlat": "Cambiar a lista plana",
+      "folderSortMenuLabel": "Orden de las carpetas",
+      "folderSortManual": "Predeterminado",
+      "folderSortLastSession": "Por hora de la última sesión",
+      "folderSortAsc": "Ascendente",
+      "folderSortDesc": "Descendente",
+      "remoteDisplayTitle": "Servidores remotos",
+      "remoteDisplayHidden": "Ocultos",
+      "remoteDisplayGrouped": "Agrupados",
+      "remoteDisplayFlat": "Directos"
     },
     "conversation": {
       "reloadFailed": "No se pudo recargar la conversación: {message}",
@@ -2599,7 +2610,8 @@
       "markCompleted": "Marcar como completada",
       "reopen": "Reabrir",
       "expandSubsessions": "Expandir subconversaciones",
-      "collapseSubsessions": "Contraer subconversaciones"
+      "collapseSubsessions": "Contraer subconversaciones",
+      "promoteBtw": "Convertir en conversación"
     },
     "moveConversation": {
       "menuLabel": "Mover a",
@@ -3814,7 +3826,8 @@
         "mentionGroupAssistant": "Asistentes",
         "mentionManageAssistants": "Gestionar asistentes…",
         "promptSuggestionHint": "Espacio para usar",
-        "writeWhileOffline": "Escribe ahora y envía al conectar"
+        "writeWhileOffline": "Escribe ahora y envía al conectar",
+        "btwDescription": "Hacer una pregunta aparte en una copia de esta conversación"
       },
       "messageQueue": {
         "addToQueue": "Agregar a la cola",
@@ -4056,7 +4069,17 @@
         "jumpToPreviousUserMessage": "Ir al mensaje del usuario",
         "showMore": "Mostrar más",
         "showLess": "Mostrar menos",
-        "resizeWidth": "Arrastra para cambiar el ancho del chat · doble clic para restablecer"
+        "resizeWidth": "Arrastra para cambiar el ancho del chat · doble clic para restablecer",
+        "sessionMessageSource": "De la sesión: {session}",
+        "sessionDelegationResult": "Resultado delegado",
+        "sessionDirectedReply": "Respuesta directa",
+        "sessionResultCount": "{count, plural, one {# resultado delegado recibido} other {# resultados delegados recibidos}}",
+        "sessionReplyCount": "{count, plural, one {# respuesta directa recibida} other {# respuestas directas recibidas}}",
+        "sessionExpandAll": "Expandir todo",
+        "sessionCollapseAll": "Contraer todo",
+        "sessionResultCompleted": "Completado",
+        "sessionResultInterrupted": "Interrumpido",
+        "sessionResultFailed": "Fallido"
       },
       "liveTurnStats": {
         "elapsedHours": "{value} h",
@@ -4367,6 +4390,13 @@
           "viaChatChannel": "desde un canal de chat",
           "byPolicy": "por la política de permisos de la ejecución",
           "byAssistant": "respondido por un asistente por ti"
+        },
+        "sessionCall": {
+          "sendTo": "Enviar un mensaje a {session}",
+          "send": "Enviar un mensaje a una sesión",
+          "create": "Crear una sesión",
+          "current": "Ver la sesión actual",
+          "list": "Buscar sesiones"
         }
       },
       "messageNav": {
@@ -4382,7 +4412,8 @@
         "expand": "Expandir",
         "currentMessage": "Mensaje actual",
         "scrollToCurrent": "Desplazarse al mensaje actual (#{ordinal})",
-        "total": "{count, plural, one {# mensaje} other {# mensajes}}"
+        "total": "{count, plural, one {# mensaje} other {# mensajes}}",
+        "running": "En curso"
       },
       "replyArtifacts": {
         "title": "Archivos modificados",
@@ -7358,7 +7389,9 @@
     "conversationSelectionReplaced": "El agente de esta tarea difiere del de su conversación: su próxima ejecución inicia una conversación nueva con la configuración de abajo.",
     "settingsAgentFrozenHint": "Las tareas conservan el agente y las opciones con que se crearon: un cambio aquí se aplica a las tareas creadas después.",
     "actionEditTaskConfig": "Editar la configuración de la tarea",
-    "selectorOnlyHint": "En revisión solo pueden cambiar las opciones del agente; la descripción y el título se mantienen."
+    "selectorOnlyHint": "En revisión solo pueden cambiar las opciones del agente; la descripción y el título se mantienen.",
+    "deliverPrRemoteFailed": "No se pudo leer el remoto del proyecto. Inténtalo de nuevo en un momento.",
+    "deliverPrRemoteUnsupported": "El origin de este proyecto no está en GitHub, GitLab ni Gitea, así que no hay dónde abrir un pull request."
   },
   "CustomSkillsSettings": {
     "loading": "Cargando habilidades personalizadas…",
@@ -12881,7 +12914,9 @@
       },
       "ignored": "Ignorado",
       "showActions": "Mostrar sus botones",
-      "hideActions": "Ocultar sus botones"
+      "hideActions": "Ocultar sus botones",
+      "fold": "Ocultar detalles",
+      "unfold": "Mostrar detalles"
     },
     "today": {
       "title": "Hoy",
@@ -13230,7 +13265,10 @@
       "look": "Ver",
       "again": "Hacerlo de nuevo",
       "letBe": "Dejarlo así",
-      "open": "Ver en {site}"
+      "open": "Ver en {site}",
+      "ignored": "Ignorado",
+      "showActions": "Mostrar sus botones",
+      "hideActions": "Ocultar sus botones"
     },
     "pr": {
       "event": {
@@ -15501,5 +15539,75 @@
       "took": "{seconds} s",
       "nothing": "No se ha reconocido nada."
     }
+  },
+  "SessionProgress": {
+    "progress": "Progreso de la sesión",
+    "brief": "Notas de traspaso"
+  },
+  "ProjectKnowledge": {
+    "planState": {
+      "todo": "Pendiente",
+      "doing": "En curso",
+      "done": "Completado",
+      "dropped": "Descartado"
+    },
+    "title": "Conocimiento del proyecto",
+    "notes": "Notas",
+    "plans": "Planes",
+    "newNote": "Nueva nota",
+    "newPlan": "Nuevo plan",
+    "searchNotes": "Buscar notas",
+    "searchPlans": "Buscar planes",
+    "noNotes": "Aún no hay notas",
+    "noPlans": "Aún no hay planes",
+    "noResults": "Sin resultados",
+    "untitled": "Sin título",
+    "back": "Volver",
+    "edit": "Editar",
+    "save": "Guardar",
+    "delete": "Eliminar",
+    "cancel": "Cancelar",
+    "planTitle": "Título (opcional)",
+    "planBody": "Escribe tu plan en Markdown",
+    "noteBody": "Escribe una nota",
+    "preview": "Vista previa",
+    "deletePrompt": "¿Eliminar «{title}»?",
+    "storageError": "No se pudieron guardar los cambios en este navegador.",
+    "repoMode": "En el repositorio",
+    "repoModeHint": "Activado: este tipo vive en el repositorio del proyecto (.codeg/knowledge/) y viaja con git. Desactivado: las entradas vuelven a esta máquina y las copias del repositorio esperan su confirmación.",
+    "inRepoBadge": "repo"
+  },
+  "errors": {
+    "btw": {
+      "unsupportedAgent": "Este agente no admite preguntas aparte (requiere bifurcación y reanudación de sesión)."
+    }
+  },
+  "SessionDigest": {
+    "title": "Resumen de la sesión",
+    "now": "En curso",
+    "news": "Novedades",
+    "needsYou": "Necesita tu respuesta",
+    "suggestions": "Sugerencias",
+    "recommended": "Recomendado",
+    "dismiss": "Descartar {title}",
+    "updatedAt": "Actualizado {time}",
+    "pendingCount": "{count} pendientes de respuesta",
+    "inProgress": "En curso",
+    "answerWhenReady": "Podrás responder cuando la sesión esté conectada y la cola de mensajes esté vacía.",
+    "sendFailed": "No se pudo enviar la respuesta. Inténtalo de nuevo.",
+    "actionFailed": "No se pudo guardar la acción."
+  },
+  "ProjectTodo": {
+    "title": "Lista de pendientes",
+    "search": "Buscar pendientes",
+    "addPlaceholder": "Añadir pendiente",
+    "add": "Añadir",
+    "empty": "Aún no hay pendientes",
+    "noResults": "Sin resultados",
+    "blockedHint": "Espera a #{ids}",
+    "createTask": "Crear tarea del tablero",
+    "delete": "Eliminar",
+    "doneCount": "{count, plural, one {# completado} other {# completados}}",
+    "storageError": "No se pudieron guardar los cambios en este navegador."
   }
 }

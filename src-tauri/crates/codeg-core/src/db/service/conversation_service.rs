@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, DatabaseConnection, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, Set,
+    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 
 use crate::db::entities::conversation::ConversationKind;
@@ -13,9 +13,8 @@ use crate::db::service::conversation_tag_service;
 use crate::models::inbox::UnreadFinishedCounts;
 use crate::models::{AgentType, AssistantRunSnapshot, ConversationSelection, DbConversationSummary};
 
-#[codeg_macros::boxed_async]
 pub async fn create(
-    conn: &DatabaseConnection,
+    conn: &impl sea_orm::ConnectionTrait,
     folder_id: i32,
     agent_type: AgentType,
     title: Option<String>,
@@ -39,7 +38,7 @@ pub async fn create(
 /// section. Callers must pair it with the hidden chat folder created in the
 /// same flow (`create_chat_conversation_core`).
 pub async fn create_chat(
-    conn: &DatabaseConnection,
+    conn: &impl sea_orm::ConnectionTrait,
     folder_id: i32,
     agent_type: AgentType,
     title: Option<String>,
@@ -157,6 +156,78 @@ pub async fn create_with_delegation(
         conn, folder_id, agent_type, title, git_branch, delegation, kind, None,
     )
     .await
+}
+
+/// Create a side question with a locked title and the fork's existing session id.
+/// The row is a top-level conversation: the fork copies the parent's history,
+/// but the sidebar lists it among the folder's own conversations, not under
+/// the conversation the question came from.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_btw_fork(
+    conn: &DatabaseConnection,
+    folder_id: i32,
+    agent_type: AgentType,
+    title: String,
+    git_branch: Option<String>,
+    parent_model: Option<String>,
+    external_id: String,
+) -> Result<conversation::Model, DbError> {
+    let mut model = new_conversation(
+        folder_id,
+        agent_type,
+        Some(title),
+        git_branch,
+        ConversationKind::Btw,
+    );
+    model.title_locked = Set(true);
+    model.model = Set(parent_model);
+    model.external_id = Set(Some(external_id));
+    model.status = Set(conversation::ConversationStatus::InProgress);
+    Ok(model.insert(conn).await?)
+}
+
+/// Promote a `/btw` row to an ordinary root conversation: clear the parent link
+/// and set `btw_promoted` to arm the promotion frame for the next user prompt.
+pub async fn promote_btw(
+    conn: &DatabaseConnection,
+    conversation_id: i32,
+) -> Result<(), DbError> {
+    use sea_orm::sea_query::Expr;
+    conversation::Entity::update_many()
+        .col_expr(conversation::Column::Kind, Expr::value(conversation::ConversationKind::Regular))
+        .col_expr(conversation::Column::ParentId, Expr::value(None::<i32>))
+        .col_expr(conversation::Column::BtwPromoted, Expr::value(true))
+        .col_expr(conversation::Column::UpdatedAt, Expr::value(Utc::now()))
+        .filter(conversation::Column::Id.eq(conversation_id))
+        .filter(conversation::Column::Kind.eq(conversation::ConversationKind::Btw))
+        .filter(conversation::Column::DeletedAt.is_null())
+        .exec(conn)
+        .await?;
+    Ok(())
+}
+
+/// Whether this row owes its next user prompt the btw-promotion frame (see the
+/// `btw_promoted` column). Read-only — [`clear_btw_promotion`] only runs after
+/// the prompt carrying the frame actually reached the agent, so a send that
+/// failed keeps the notice pending instead of swallowing it.
+pub async fn has_btw_promotion_pending(
+    conn: &DatabaseConnection,
+    conversation_id: i32,
+) -> Result<bool, DbError> {
+    Ok(conversation::Entity::find_by_id(conversation_id)
+        .one(conn)
+        .await?
+        .is_some_and(|row| row.btw_promoted))
+}
+
+pub async fn clear_btw_promotion(conn: &DatabaseConnection, conversation_id: i32) -> Result<(), DbError> {
+    use sea_orm::sea_query::Expr;
+    conversation::Entity::update_many()
+        .col_expr(conversation::Column::BtwPromoted, Expr::value(false))
+        .filter(conversation::Column::Id.eq(conversation_id))
+        .exec(conn)
+        .await?;
+    Ok(())
 }
 
 /// Create an ask conversation in `folder_id`: a `kind = 'ask'` row whose
@@ -293,7 +364,7 @@ pub async fn insert_ask(
 
 #[allow(clippy::too_many_arguments)]
 async fn create_inner(
-    conn: &DatabaseConnection,
+    conn: &impl sea_orm::ConnectionTrait,
     folder_id: i32,
     agent_type: AgentType,
     title: Option<String>,
@@ -304,11 +375,6 @@ async fn create_inner(
     // `delegation` is set (a delegation child's parent comes from its link).
     ask_parent_id: Option<i32>,
 ) -> Result<conversation::Model, DbError> {
-    let at_str = serde_json::to_value(agent_type)
-        .ok()
-        .and_then(|v| v.as_str().map(String::from))
-        .unwrap_or_default();
-    let now = Utc::now();
     let (parent_id, parent_tool_use_id, delegation_call_id, assistant) = match delegation {
         Some(link) => (
             Some(link.parent_conversation_id),
@@ -329,7 +395,29 @@ async fn create_inner(
         ),
         None => (None, None, None),
     };
-    let model = conversation::ActiveModel {
+    let mut model = new_conversation(folder_id, agent_type, title, git_branch, kind);
+    model.parent_id = Set(parent_id);
+    model.parent_tool_use_id = Set(parent_tool_use_id);
+    model.delegation_call_id = Set(delegation_call_id);
+    model.assistant_id = Set(assistant_id);
+    model.assistant_snapshot = Set(assistant_snapshot);
+    model.bot_uid = Set(bot_uid);
+    Ok(model.insert(conn).await?)
+}
+
+fn new_conversation(
+    folder_id: i32,
+    agent_type: AgentType,
+    title: Option<String>,
+    git_branch: Option<String>,
+    kind: ConversationKind,
+) -> conversation::ActiveModel {
+    let at_str = serde_json::to_value(agent_type)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default();
+    let now = Utc::now();
+    conversation::ActiveModel {
         id: NotSet,
         folder_id: Set(folder_id),
         title: Set(title),
@@ -340,24 +428,24 @@ async fn create_inner(
         model: Set(None),
         git_branch: Set(git_branch),
         external_id: Set(None),
-        parent_id: Set(parent_id),
-        parent_tool_use_id: Set(parent_tool_use_id),
-        delegation_call_id: Set(delegation_call_id),
+        parent_id: Set(None),
+        parent_tool_use_id: Set(None),
+        delegation_call_id: Set(None),
         message_count: Set(0),
         created_at: Set(now),
         updated_at: Set(now),
         deleted_at: Set(None),
         pinned_at: Set(None),
         origin_cwd: Set(None),
-        assistant_id: Set(assistant_id),
-        assistant_snapshot: Set(assistant_snapshot),
-        bot_uid: Set(bot_uid),
+        assistant_id: Set(None),
+        assistant_snapshot: Set(None),
+        bot_uid: Set(None),
         source: Set(None),
+        btw_promoted: Set(false),
         selector_state: Set(None),
         turn_ended_at: Set(None),
         read_through_at: Set(None),
-    };
-    Ok(model.insert(conn).await?)
+    }
 }
 
 pub async fn update_status(
@@ -504,7 +592,7 @@ pub async fn mark_read(
 /// auto-title backfill ([`refresh_auto_title`]) leaves this row alone, so the
 /// user's hand-picked name survives every subsequent session-file parse.
 pub async fn update_title(
-    conn: &DatabaseConnection,
+    conn: &impl sea_orm::ConnectionTrait,
     conversation_id: i32,
     title: String,
 ) -> Result<(), DbError> {
@@ -1352,6 +1440,7 @@ impl CarriedOverRow {
             assistant_snapshot: Set(self.assistant_snapshot),
             bot_uid: Set(self.bot_uid),
             source: Set(self.source),
+            btw_promoted: Set(false),
             selector_state: Set(self.selector_state),
             // Not carried: the preserved history reads as read, like every
             // conversation from before read state — only the live row nags.
@@ -1687,14 +1776,14 @@ async fn collect_same_folder_subtree<C: sea_orm::ConnectionTrait>(
 }
 
 pub async fn soft_delete(conn: &DatabaseConnection, conversation_id: i32) -> Result<(), DbError> {
-    let conv = conversation::Entity::find_by_id(conversation_id)
-        .filter(conversation::Column::DeletedAt.is_null())
-        .one(conn)
-        .await?
-        .ok_or_else(|| DbError::Migration(format!("Conversation not found: {conversation_id}")))?;
-    let mut active: conversation::ActiveModel = conv.into();
-    active.deleted_at = Set(Some(Utc::now()));
-    active.update(conn).await?;
+    let txn = conn.begin().await?;
+    let deleted = conversation::Entity::update_many()
+        .col_expr(conversation::Column::DeletedAt, sea_orm::sea_query::Expr::value(Utc::now()))
+        .filter(conversation::Column::Id.eq(conversation_id))
+        .filter(conversation::Column::DeletedAt.is_null()).exec(&txn).await?;
+    if deleted.rows_affected != 1 { return Err(DbError::NotFound(format!("Conversation {conversation_id}"))); }
+    crate::db::entities::conversation_context::Entity::delete_by_id(conversation_id).exec(&txn).await?;
+    txn.commit().await?;
     Ok(())
 }
 
@@ -1852,9 +1941,9 @@ fn conv_to_summary(r: conversation::Model) -> DbConversationSummary {
 }
 
 /// Backfill each summary's `child_count` with its number of direct, non-deleted
-/// delegation children using ONE `GROUP BY` aggregate over the whole set (never
+/// sidebar children using ONE `GROUP BY` aggregate over the whole set (never
 /// per-row — no N+1). `child_count > 0` iff `list_children` would return rows
-/// (same `parent_id == id AND deleted_at IS NULL` predicate), so the sidebar
+/// with the same filters, so the sidebar
 /// chevron neither expands to nothing nor hides a real subtree. No-op on an
 /// empty slice (avoids an `IN ()`).
 async fn fill_child_counts(
@@ -2142,10 +2231,10 @@ pub async fn list_by_folder(
 /// When `folder_ids` is provided, results are scoped to that set. Otherwise
 /// returns conversations across every non-deleted folder (open or not).
 ///
-/// `include_children` controls visibility of delegation sub-sessions. When
+/// `include_children` controls visibility of sub-sessions. When
 /// `false` (the default for the top-level list), rows whose `parent_id` is
-/// non-null are filtered out — they belong to their parent's tool-call view,
-/// not the workspace conversation list. Rows with `kind = 'loop'` are always
+/// non-null are filtered out and loaded through their parent's child list.
+/// Rows with `kind = 'loop'` are always
 /// excluded — they belong to the loops workbench.
 #[codeg_macros::boxed_async]
 pub async fn list_all(
@@ -2388,6 +2477,9 @@ pub async fn count_unread_finished(
     Ok(counts)
 }
 
+/// List a parent's direct, non-deleted children newest first for the sidebar.
+/// `inject_delegation_meta` also reads these rows and keys them by
+/// `parent_tool_use_id`.
 pub async fn list_children(
     conn: &DatabaseConnection,
     parent_conversation_id: i32,
@@ -5201,6 +5293,100 @@ mod tests {
             w_row.updated_at >= before,
             "the worktree re-parent keeps bumping updated_at"
         );
+    }
+
+    // ── btw rows ───────────────────────────────────────────────────────────
+
+    async fn seed_parent_with_btw(
+        conn: &DatabaseConnection,
+        folder_id: i32,
+    ) -> (i32, conversation::Model) {
+        let parent = create(conn, folder_id, AgentType::ClaudeCode, Some("P".into()), None)
+            .await
+            .expect("parent");
+        let btw = create_btw_fork(
+            conn,
+            folder_id,
+            AgentType::ClaudeCode,
+            "btw: what does this fn do".into(),
+            None,
+            Some("opus".into()),
+            "fork-external-1".into(),
+        )
+        .await
+        .expect("btw fork");
+        (parent.id, btw)
+    }
+
+    #[tokio::test]
+    async fn btw_row_lists_as_its_own_conversation() {
+        let db = fresh_in_memory_db().await;
+        let folder = seed_folder(&db, "/tmp/codeg-btw-row-shape").await;
+        let (parent_id, btw) = seed_parent_with_btw(&db.conn, folder).await;
+        assert!(btw.title_locked, "the question is the name — no auto-retitle");
+        assert_eq!(btw.kind, ConversationKind::Btw);
+        assert_eq!(btw.parent_id, None, "a side question is not a child row");
+
+        let rows = list_all(&db.conn, None, None, None, None, None, false)
+            .await
+            .expect("list");
+        assert!(rows.iter().any(|r| r.id == btw.id));
+        let parent_row = rows.iter().find(|r| r.id == parent_id).expect("parent row");
+        assert_eq!(parent_row.child_count, 0);
+    }
+
+    #[tokio::test]
+    async fn promotion_clears_lineage_and_arms_the_frame_once() {
+        let db = fresh_in_memory_db().await;
+        let folder = seed_folder(&db, "/tmp/codeg-btw-promote").await;
+        let (parent_id, btw) = seed_parent_with_btw(&db.conn, folder).await;
+
+        assert!(!has_btw_promotion_pending(&db.conn, btw.id)
+            .await
+            .expect("pending read"));
+        promote_btw(&db.conn, btw.id).await.expect("promote");
+
+        let row = conversation::Entity::find_by_id(btw.id)
+            .one(&db.conn)
+            .await
+            .expect("row")
+            .expect("btw row");
+        assert_eq!(row.kind, ConversationKind::Regular);
+        assert_eq!(row.parent_id, None);
+        assert!(row.btw_promoted);
+        assert!(has_btw_promotion_pending(&db.conn, btw.id)
+            .await
+            .expect("pending read"));
+        clear_btw_promotion(&db.conn, btw.id).await.expect("clear");
+        assert!(!has_btw_promotion_pending(&db.conn, btw.id)
+            .await
+            .expect("pending read"));
+
+        let roots = list_all(&db.conn, None, None, None, None, None, false)
+            .await
+            .expect("list");
+        assert!(roots.iter().any(|r| r.id == btw.id));
+        let parent_row = roots.iter().find(|r| r.id == parent_id).expect("parent row");
+        assert_eq!(parent_row.child_count, 0);
+    }
+
+    /// Promotion is kind-filtered: a regular row's id must not get its
+    /// `btw_promoted` flag flipped by a stray call (the frame it would arm
+    /// claims a btw origin the conversation never had).
+    #[tokio::test]
+    async fn promote_btw_leaves_rows_that_are_not_btw_alone() {
+        let db = fresh_in_memory_db().await;
+        let folder = seed_folder(&db, "/tmp/codeg-btw-promote-guard").await;
+        let regular = create(&db.conn, folder, AgentType::ClaudeCode, Some("R".into()), None)
+            .await
+            .expect("regular");
+        promote_btw(&db.conn, regular.id).await.expect("promote no-op");
+        let row = conversation::Entity::find_by_id(regular.id)
+            .one(&db.conn)
+            .await
+            .expect("row")
+            .expect("regular row");
+        assert!(!row.btw_promoted);
     }
 
     #[tokio::test]

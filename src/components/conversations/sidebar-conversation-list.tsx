@@ -86,14 +86,23 @@ import {
   saveFolderExpanded,
   loadFolderGroupExpanded,
   saveFolderGroupExpanded,
+  loadFolderSortMode,
+  saveFolderSortMode,
+  loadFolderSortDir,
+  saveFolderSortDir,
+  loadFolderRemoteDisplay,
+  saveFolderRemoteDisplay,
   loadRecentFilter,
   loadRecentGroupingMode,
   loadSectionCollapsed,
   saveRecentFilter,
   saveRecentGroupingMode,
   saveSectionCollapsed,
+  type SidebarFolderSortMode,
   type SidebarRecentFilter,
   type SidebarRecentGroupingMode,
+  type SidebarRemoteDisplay,
+  type SidebarSortDirection,
   loadConversationExpanded,
   saveConversationExpanded,
   DEFAULT_SECTION_ORDER,
@@ -143,8 +152,8 @@ import {
   RECENT_PAGE_SIZE,
   reuseSelected,
   reuseSet,
-  selectChatConversationsWithReuse,
   selectPinnedWithReuse,
+  selectUnpinnedChatConversations,
   selectRecentConversationsWithReuse,
   worktreeChildrenByParent,
   worktreeHeaderAlias,
@@ -511,9 +520,12 @@ const FolderHeader = memo(function FolderHeader({
                 "group flex h-[1.9375rem] w-full items-center",
                 "rounded-4xl",
                 "transition-colors duration-150",
-                isDragging ? "cursor-grabbing" : "cursor-grab",
-                // `sidebar-row-selected`: re-skinned on the desktop canvas
-                // (globals.css), the drawer keeps the tint.
+                // No drag callback (auto-sort mode) → no grab affordance.
+                isDragging
+                  ? "cursor-grabbing"
+                  : onGripPointerDown
+                    ? "cursor-grab"
+                    : "cursor-pointer",
                 scopeSelected
                   ? "bg-sidebar-primary/8 sidebar-row-selected"
                   : !isDragging &&
@@ -536,7 +548,11 @@ const FolderHeader = memo(function FolderHeader({
                   "relative flex h-full min-w-0 flex-1 items-center pr-[0.5rem] outline-none",
                   "rounded-4xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                   "text-sidebar-foreground",
-                  isDragging ? "cursor-grabbing" : "cursor-grab"
+                  isDragging
+                    ? "cursor-grabbing"
+                    : onGripPointerDown
+                      ? "cursor-grab"
+                      : "cursor-pointer"
                 )}
                 style={{
                   paddingLeft: `calc(var(--conv-rail-axis) + 0.875rem + ${depth} * ${CONV_RAIL_DEPTH_STEP})`,
@@ -1246,6 +1262,31 @@ export function SidebarConversationList({
     },
     []
   )
+  // How the Folders section orders its rows, and in which direction.
+  // Persisted and hydrated after mount, like the Recent controls above. In
+  // "last-session" mode the manual drag order is not what the list reads, so
+  // the drag gesture is disabled (see the grip gates in the row renderer).
+  const [folderSortMode, setFolderSortMode] =
+    useState<SidebarFolderSortMode>("manual")
+  const changeFolderSortMode = useCallback((next: SidebarFolderSortMode) => {
+    saveFolderSortMode(next)
+    setFolderSortMode(next)
+  }, [])
+  const [folderSortDir, setFolderSortDir] =
+    useState<SidebarSortDirection>("desc")
+  const changeFolderSortDir = useCallback((next: SidebarSortDirection) => {
+    saveFolderSortDir(next)
+    setFolderSortDir(next)
+  }, [])
+  // Where the configured remote servers show up in the Folders section.
+  // Persisted and hydrated like the sort above; the rows themselves only exist
+  // on desktop (the connections list is empty in the web client anyway).
+  const [remoteDisplay, setRemoteDisplay] =
+    useState<SidebarRemoteDisplay>("grouped")
+  const changeRemoteDisplay = useCallback((next: SidebarRemoteDisplay) => {
+    saveFolderRemoteDisplay(next)
+    setRemoteDisplay(next)
+  }, [])
   // How many Recent rows are currently revealed. Session-only (not persisted):
   // "show me more of this list right now" is a reading gesture, not a setting —
   // and a fresh sidebar should open short again.
@@ -1327,15 +1368,21 @@ export function SidebarConversationList({
     number | null
   >(null)
   const [remoteManageOpen, setRemoteManageOpen] = useState(false)
-  // Backs the list context menu's "Open remote workspace" submenu. Shared with
-  // the status bar's quick-actions menu, which renders the same list from the
-  // same loader; connections are fetched when that submenu opens, not on mount.
+  // Backs the list context menu's "Open remote workspace" submenu AND the
+  // remote-server rows the Folders section can list. Shared with the status
+  // bar's quick-actions menu, which renders the same list from the same
+  // loader. Fetched once on mount (desktop only — the row set must exist
+  // before the list can show it) and again whenever the manage dialog reports
+  // a change.
   const {
     desktop: remoteAvailable,
     connections: remoteConnections,
     refresh: refreshRemote,
     open: openRemote,
   } = useRemoteWorkspaceConnections()
+  useEffect(() => {
+    if (remoteAvailable) void refreshRemote()
+  }, [remoteAvailable, refreshRemote])
   // Folder whose links are being managed (context menu -> Linked folders).
   const [linksFolder, setLinksFolder] = useState<FolderDetail | null>(null)
   // What is being dragged: a folder or a whole group. `null` = no drag. Widened
@@ -1391,6 +1438,9 @@ export function SidebarConversationList({
     setSectionCollapsed(loadSectionCollapsed())
     setRecentFilter(loadRecentFilter())
     setRecentGroupingMode(loadRecentGroupingMode())
+    setFolderSortMode(loadFolderSortMode())
+    setFolderSortDir(loadFolderSortDir())
+    setRemoteDisplay(loadFolderRemoteDisplay())
     setConversationExpanded(new Set(loadConversationExpanded()))
   }, [])
 
@@ -1618,7 +1668,7 @@ export function SidebarConversationList({
   const chatConvsRef = useRef<DbConversationSummary[]>([])
   /* eslint-disable react-hooks/refs -- render-time identity cache: reuses the previous value when equal so memoised children skip work */
   const chatConversations = useMemo(() => {
-    const next = selectChatConversationsWithReuse(
+    const next = selectUnpinnedChatConversations(
       listedConversations,
       showCompleted,
       chatConvsRef.current
@@ -1715,9 +1765,7 @@ export function SidebarConversationList({
   // Counts the unfiltered-but-non-pinned conversations per display group, so the
   // empty-hint renderer distinguishes a truly empty folder from one whose rows
   // are merely hidden by the completed filter. Pinned conversations are excluded
-  // (they're not in this folder's bucket), matching `byFolder`. So are the
-  // assistants' conversations while they are hidden: a folder holding only
-  // those reads as empty, not as one whose sessions are all finished.
+  // (they're not in this folder's bucket), matching `byFolder`.
   const folderTotalCounts = useMemo(() => {
     const map = new Map<number, number>()
     for (const conv of conversations) {
@@ -1762,6 +1810,25 @@ export function SidebarConversationList({
     return map
   }, [conversations, displayChildToParent, attention])
 
+  // Last conversation time per SORTABLE folder (epoch ms), for "by last session
+  // time" folder ordering. Counted off the FULL conversation list like the
+  // header badges, so neither the completed filter nor pinning can move a
+  // folder's time. Worktree children roll their time up into the ROOT repo —
+  // the raw `childToParent`, not the display one: the repo is what takes a slot
+  // in the sortable order, no matter how its worktrees render. A folder (or
+  // group) with no conversations gets no entry — it sorts to the oldest end.
+  const folderLastTimes = useMemo(() => {
+    const map = new Map<number, number>()
+    for (const conv of conversations) {
+      const groupId = childToParent.get(conv.folder_id) ?? conv.folder_id
+      const ts = Date.parse(conv.updated_at)
+      if (Number.isNaN(ts)) continue
+      const cur = map.get(groupId)
+      if (cur === undefined || ts > cur) map.set(groupId, ts)
+    }
+    return map
+  }, [conversations, childToParent])
+
   // The REORDERABLE folders: worktree child folders are excluded (they follow
   // their parent, never reorder on their own). Hidden chat folders never reach
   // here — the backend already excludes them from the open-folder set
@@ -1783,8 +1850,22 @@ export function SidebarConversationList({
   // the drag's single move, rather than trusting a stale snapshot.
   const storeLayout = useMemo(
     () =>
-      buildSidebarLayout({ folders: reorderableFolders, groups: folderGroups }),
-    [reorderableFolders, folderGroups]
+      buildSidebarLayout({
+        folders: reorderableFolders,
+        groups: folderGroups,
+        // In manual mode `sort_order` alone decides; the time map only drives
+        // the automatic ordering.
+        timeById:
+          folderSortMode === "last-session" ? folderLastTimes : undefined,
+        descending: folderSortDir === "desc",
+      }),
+    [
+      reorderableFolders,
+      folderGroups,
+      folderSortMode,
+      folderLastTimes,
+      folderSortDir,
+    ]
   )
   const layout = useMemo(
     () => (dragLayout ? reconcileLayout(dragLayout, storeLayout) : storeLayout),
@@ -1867,6 +1948,15 @@ export function SidebarConversationList({
         groupExpanded: folderGroupExpanded,
         hideEmptyFolders: tagFilterActive,
         assistants: { expanded: assistantsExpanded, count: assistantsCount },
+        // The remote-server rows (when the user shows them and the desktop
+        // client actually has connections); hidden mode passes nothing.
+        remote:
+          remoteDisplay !== "hidden" && remoteConnections.length > 0
+            ? {
+                grouped: remoteDisplay === "grouped",
+                connections: remoteConnections,
+              }
+            : undefined,
         recentGroupingMode,
         currentTime: recentDayStart,
       }),
@@ -1897,6 +1987,8 @@ export function SidebarConversationList({
       layout,
       folderGroupExpanded,
       tagFilterActive,
+      remoteDisplay,
+      remoteConnections,
     ]
   )
 
@@ -3351,6 +3443,26 @@ export function SidebarConversationList({
           onNewFolderGroup={
             row.section === "folders" ? openNewGroupDialog : undefined
           }
+          // Folders-row ordering (manual drag / by last session time, either
+          // direction). Stable callbacks, so the memo holds.
+          folderSortMode={
+            row.section === "folders" ? folderSortMode : undefined
+          }
+          onFolderSortChange={
+            row.section === "folders" ? changeFolderSortMode : undefined
+          }
+          folderSortDir={row.section === "folders" ? folderSortDir : undefined}
+          onFolderSortDirChange={
+            row.section === "folders" ? changeFolderSortDir : undefined
+          }
+          // The remote-server choice rides the same menu, but only on desktop:
+          // the web client can neither list nor open connections.
+          remoteDisplay={row.section === "folders" ? remoteDisplay : undefined}
+          onRemoteDisplayChange={
+            row.section === "folders" && remoteAvailable
+              ? changeRemoteDisplay
+              : undefined
+          }
           // Recent's kind filter (All / Chat / Folders). Stable callback, so
           // the memo holds; the value only changes when the user picks another one.
           recentFilter={row.section === "recent" ? recentFilter : undefined}
@@ -3393,7 +3505,11 @@ export function SidebarConversationList({
           themeColor={normalizeFolderThemeColor(group.color)}
           appThemeColor={appThemeColor}
           isDragging={dragging?.kind === "group" && dragging.id === row.groupId}
-          onGripPointerDown={beginGroupDrag}
+          // Auto-sort replaces the drag order, so the gesture is off — the
+          // header renders no grab affordance without this callback.
+          onGripPointerDown={
+            folderSortMode === "manual" ? beginGroupDrag : undefined
+          }
         />
       )
     }
@@ -3416,8 +3532,11 @@ export function SidebarConversationList({
         dragging: dragging?.kind === "folder" && dragging.id === row.folderId,
         // Worktree child headers follow their parent and never reorder on
         // their own, so they are not drag initiators (no grip). Only
-        // reorderable top-level repos keep the grip.
-        grip: !(showWorktrees && childToParent.has(row.folderId)),
+        // reorderable top-level repos keep the grip — and only while the manual
+        // order is what the list actually shows.
+        grip:
+          folderSortMode === "manual" &&
+          !(showWorktrees && childToParent.has(row.folderId)),
         // While this folder's sticky overlay is showing, the overlay is the
         // accessible control; make the (occluded) in-list copy inert so it is
         // not a duplicate tab stop / announcement.
@@ -3470,6 +3589,60 @@ export function SidebarConversationList({
           <span className="truncate">
             {tagFilterActive ? tTags("filter.noMatches") : t("noChats")}
           </span>
+        </div>
+      )
+    }
+    if (row.kind === "remote-group") {
+      // The "Remote servers" band over the connection rows. A fixed
+      // presentation label, not a group: it folds nothing and folders never
+      // land inside it, so it stays quieter than a real group header.
+      return (
+        <div className="flex h-[2rem] items-center gap-[0.375rem] px-[0.5rem] text-[0.8125rem] text-sidebar-foreground/50">
+          <MonitorCloud aria-hidden className="h-[0.875rem] w-[0.875rem]" />
+          <span className="truncate">{t("remoteDisplayTitle")}</span>
+        </div>
+      )
+    }
+    if (row.kind === "remote-connection") {
+      // A remote server as a folder row: same height and indent as a folder
+      // header, cloud glyph in its icon slot, and the host where a folder's
+      // session count would ride. Clicking spawns that server's window (the
+      // same action as the context menu's submenu entry).
+      const conn = row.connection
+      let host = conn.base_url
+      try {
+        host = new URL(conn.base_url).host || conn.base_url
+      } catch {
+        /* keep the raw value for malformed entries */
+      }
+      return (
+        <div className="relative h-[2rem]">
+          <button
+            type="button"
+            data-remote-connection-id={conn.id}
+            onClick={() => openRemote(conn.id)}
+            title={tRemote("openRemoteWorkspace")}
+            className={cn(
+              "group flex h-[1.9375rem] w-full cursor-pointer items-center gap-[0.625rem]",
+              "rounded-full text-sidebar-foreground",
+              "transition-colors duration-150",
+              "hover:bg-[color-mix(in_oklab,var(--sidebar-accent),var(--sidebar-foreground)_2%)]"
+            )}
+            style={{
+              paddingLeft: "calc(var(--conv-rail-axis) + 0.875rem)",
+            }}
+          >
+            <MonitorCloud
+              aria-hidden
+              className="h-[0.875rem] w-[0.875rem] shrink-0 text-muted-foreground"
+            />
+            <span className="min-w-0 flex-1 truncate text-[0.875rem]">
+              {conn.name}
+            </span>
+            <span className="shrink-0 text-[0.6875rem] text-muted-foreground/70">
+              {host}
+            </span>
+          </button>
         </div>
       )
     }
@@ -3722,6 +3895,10 @@ export function SidebarConversationList({
     if (row.kind === "empty") return `empty-${row.folderId}`
     if (row.kind === "chats-empty") return "chats-empty"
     if (row.kind === "folders-empty") return "folders-empty"
+    if (row.kind === "remote-group") return "remote-group"
+    if (row.kind === "remote-connection") {
+      return `remote-${row.connection.id}`
+    }
     if (row.kind === "recent-empty") return "recent-empty"
     if (row.kind === "recent-more") return "recent-more"
     if (row.kind === "recent-time-group") return `recent-group-${row.groupId}`
@@ -3780,8 +3957,10 @@ export function SidebarConversationList({
         <ContextMenu>
           <ContextMenuTrigger asChild>
             <div className="flex-1 min-h-0 relative">
+              {/* The virtualizer needs the viewport even if idle work is delayed. */}
               <ScrollArea
                 onViewportRef={handleViewportRef}
+                defer={false}
                 className={cn(
                   // `sidebar-list-scroll`: the desktop sidebar deepens the end
                   // padding under its foot fade (globals.css).

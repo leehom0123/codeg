@@ -955,7 +955,9 @@
       },
       "assistantsMoved": "Assistenten: in der Gruppe „Assistenten“ in der Seitenleiste",
       "assistantsMovedHint": "Jeder Assistent, den du per @ erwähnst, hat einen eigenen Agenten und eigene ständige Anweisungen.",
-      "assistantsMovedOpen": "Öffnen"
+      "assistantsMovedOpen": "Öffnen",
+      "sessionMessaging": "Kommunikation zwischen Sitzungen",
+      "sessionMessagingHint": "Agenten dürfen eigenständige Sitzungen erstellen und Nachrichten austauschen. Verbinde bestehende Sitzungen erneut, um die Werkzeuge zu nutzen."
     },
     "actions": {
       "saveSystemInstructions": "Systemanweisungen speichern",
@@ -2467,7 +2469,16 @@
       "sectionAssistants": "Assistenten",
       "timeGroupPrioritiesTooltip": "Enthält aktuell laufende Sitzungen",
       "recentGroupingModeTime": "Zu Zeitgruppierung wechseln",
-      "recentGroupingModeFlat": "Zu flacher Liste wechseln"
+      "recentGroupingModeFlat": "Zu flacher Liste wechseln",
+      "folderSortMenuLabel": "Ordnerreihenfolge",
+      "folderSortManual": "Standard",
+      "folderSortLastSession": "Nach letzter Sitzung",
+      "folderSortAsc": "Aufsteigend",
+      "folderSortDesc": "Absteigend",
+      "remoteDisplayTitle": "Remote-Server",
+      "remoteDisplayHidden": "Ausgeblendet",
+      "remoteDisplayGrouped": "Gruppiert",
+      "remoteDisplayFlat": "Direkt"
     },
     "conversation": {
       "reloadFailed": "Konversation konnte nicht neu geladen werden: {message}",
@@ -2599,7 +2610,8 @@
       "markCompleted": "Als abgeschlossen markieren",
       "reopen": "Erneut öffnen",
       "expandSubsessions": "Unterkonversationen einblenden",
-      "collapseSubsessions": "Unterkonversationen ausblenden"
+      "collapseSubsessions": "Unterkonversationen ausblenden",
+      "promoteBtw": "In Chats übernehmen"
     },
     "moveConversation": {
       "menuLabel": "Verschieben nach",
@@ -3814,7 +3826,8 @@
         "mentionGroupAssistant": "Assistenten",
         "mentionManageAssistants": "Assistenten verwalten…",
         "promptSuggestionHint": "Leertaste zum Übernehmen",
-        "writeWhileOffline": "Jetzt schreiben, nach dem Verbinden senden"
+        "writeWhileOffline": "Jetzt schreiben, nach dem Verbinden senden",
+        "btwDescription": "Nebenfrage in einer Kopie dieser Unterhaltung stellen"
       },
       "messageQueue": {
         "addToQueue": "Zur Warteschlange",
@@ -4056,7 +4069,17 @@
         "jumpToPreviousUserMessage": "Zur Benutzernachricht springen",
         "showMore": "Mehr anzeigen",
         "showLess": "Weniger anzeigen",
-        "resizeWidth": "Ziehen, um die Chat-Breite zu ändern · Doppelklick zum Zurücksetzen"
+        "resizeWidth": "Ziehen, um die Chat-Breite zu ändern · Doppelklick zum Zurücksetzen",
+        "sessionMessageSource": "Von Sitzung: {session}",
+        "sessionDelegationResult": "Delegationsergebnis",
+        "sessionDirectedReply": "Direkte Antwort",
+        "sessionResultCount": "{count, plural, one {# Delegationsergebnis erhalten} other {# Delegationsergebnisse erhalten}}",
+        "sessionReplyCount": "{count, plural, one {# direkte Antwort erhalten} other {# direkte Antworten erhalten}}",
+        "sessionExpandAll": "Alle ausklappen",
+        "sessionCollapseAll": "Alle einklappen",
+        "sessionResultCompleted": "Abgeschlossen",
+        "sessionResultInterrupted": "Unterbrochen",
+        "sessionResultFailed": "Fehlgeschlagen"
       },
       "liveTurnStats": {
         "elapsedHours": "{value} Std",
@@ -4367,6 +4390,13 @@
           "viaChatChannel": "über einen Chat-Kanal",
           "byPolicy": "durch die Berechtigungsrichtlinie des Laufs",
           "byAssistant": "von einem Assistenten für dich beantwortet"
+        },
+        "sessionCall": {
+          "sendTo": "Nachricht an {session} senden",
+          "send": "Nachricht an eine Sitzung senden",
+          "create": "Sitzung erstellen",
+          "current": "Aktuelle Sitzung anzeigen",
+          "list": "Sitzungen suchen"
         }
       },
       "messageNav": {
@@ -4382,7 +4412,8 @@
         "expand": "Aufklappen",
         "currentMessage": "Aktuelle Nachricht",
         "scrollToCurrent": "Zur aktuellen Nachricht (#{ordinal}) scrollen",
-        "total": "{count, plural, one {# Nachricht} other {# Nachrichten}}"
+        "total": "{count, plural, one {# Nachricht} other {# Nachrichten}}",
+        "running": "Läuft"
       },
       "replyArtifacts": {
         "title": "Geänderte Dateien",
@@ -7358,7 +7389,9 @@
     "conversationSelectionReplaced": "Der Agent dieser Aufgabe unterscheidet sich von dem ihrer Unterhaltung: Der nächste Lauf startet eine neue Unterhaltung mit den Einstellungen unten.",
     "settingsAgentFrozenHint": "Aufgaben behalten den Agenten und die Optionen, mit denen sie erstellt wurden — eine Änderung hier gilt für danach erstellte Aufgaben.",
     "actionEditTaskConfig": "Aufgabenkonfiguration bearbeiten",
-    "selectorOnlyHint": "In der Prüfung lassen sich nur die Agentenoptionen ändern; Beschreibung und Titel bleiben unverändert."
+    "selectorOnlyHint": "In der Prüfung lassen sich nur die Agentenoptionen ändern; Beschreibung und Titel bleiben unverändert.",
+    "deliverPrRemoteFailed": "Das Remote des Projekts konnte nicht gelesen werden. Versuche es gleich noch einmal.",
+    "deliverPrRemoteUnsupported": "Der origin dieses Projekts liegt nicht auf GitHub, GitLab oder Gitea, daher kann kein Pull Request geöffnet werden."
   },
   "CustomSkillsSettings": {
     "loading": "Benutzerdefinierte Skills werden geladen…",
@@ -12881,7 +12914,9 @@
       },
       "ignored": "Ignoriert",
       "showActions": "Schaltflächen einblenden",
-      "hideActions": "Schaltflächen ausblenden"
+      "hideActions": "Schaltflächen ausblenden",
+      "fold": "Details ausblenden",
+      "unfold": "Details anzeigen"
     },
     "today": {
       "title": "Heute",
@@ -13230,7 +13265,10 @@
       "look": "Ansehen",
       "again": "Nochmal ausführen",
       "letBe": "So lassen",
-      "open": "Auf {site} ansehen"
+      "open": "Auf {site} ansehen",
+      "ignored": "Ignoriert",
+      "showActions": "Schaltflächen einblenden",
+      "hideActions": "Schaltflächen ausblenden"
     },
     "pr": {
       "event": {
@@ -15501,5 +15539,75 @@
       "took": "{seconds} s",
       "nothing": "Es wurde nichts erkannt."
     }
+  },
+  "SessionProgress": {
+    "progress": "Sitzungsfortschritt",
+    "brief": "Übergabevermerk"
+  },
+  "ProjectKnowledge": {
+    "planState": {
+      "todo": "Ausstehend",
+      "doing": "In Arbeit",
+      "done": "Abgeschlossen",
+      "dropped": "Verworfen"
+    },
+    "title": "Projektwissen",
+    "notes": "Notizen",
+    "plans": "Pläne",
+    "newNote": "Neue Notiz",
+    "newPlan": "Neuer Plan",
+    "searchNotes": "Notizen suchen",
+    "searchPlans": "Pläne suchen",
+    "noNotes": "Noch keine Notizen",
+    "noPlans": "Noch keine Pläne",
+    "noResults": "Keine Ergebnisse",
+    "untitled": "Ohne Titel",
+    "back": "Zurück",
+    "edit": "Bearbeiten",
+    "save": "Speichern",
+    "delete": "Löschen",
+    "cancel": "Abbrechen",
+    "planTitle": "Titel (optional)",
+    "planBody": "Plan in Markdown schreiben",
+    "noteBody": "Notiz schreiben",
+    "preview": "Vorschau",
+    "deletePrompt": "„{title}“ löschen?",
+    "storageError": "Änderungen konnten in diesem Browser nicht gespeichert werden.",
+    "repoMode": "Im Repository",
+    "repoModeHint": "Ein: Diese Art lebt im Projekt-Repository (.codeg/knowledge/) und wandert mit Git. Aus: Einträge werden zurück auf diesen Rechner kopiert, die Repository-Kopien bleiben zum Commit liegen.",
+    "inRepoBadge": "Repo"
+  },
+  "errors": {
+    "btw": {
+      "unsupportedAgent": "Dieser Agent unterstützt keine Nebenfragen (Session-Fork und Resume erforderlich)."
+    }
+  },
+  "SessionDigest": {
+    "title": "Sitzungsübersicht",
+    "now": "In Bearbeitung",
+    "news": "Neuigkeiten",
+    "needsYou": "Antwort erforderlich",
+    "suggestions": "Vorschläge",
+    "recommended": "Empfohlen",
+    "dismiss": "{title} ablehnen",
+    "updatedAt": "Aktualisiert {time}",
+    "pendingCount": "{count} Antworten ausstehend",
+    "inProgress": "In Bearbeitung",
+    "answerWhenReady": "Antworten sind möglich, wenn die Sitzung verbunden und die Nachrichtenwarteschlange leer ist.",
+    "sendFailed": "Die Antwort konnte nicht gesendet werden. Bitte erneut versuchen.",
+    "actionFailed": "Die Aktion konnte nicht gespeichert werden."
+  },
+  "ProjectTodo": {
+    "title": "To-do-Liste",
+    "search": "To-dos durchsuchen",
+    "addPlaceholder": "To-do hinzufügen",
+    "add": "Hinzufügen",
+    "empty": "Noch keine To-dos",
+    "noResults": "Keine Treffer",
+    "blockedHint": "Wartet auf #{ids}",
+    "createTask": "Board-Aufgabe anlegen",
+    "delete": "Löschen",
+    "doneCount": "{count, plural, one {# erledigt} other {# erledigt}}",
+    "storageError": "Änderungen konnten in diesem Browser nicht gespeichert werden."
   }
 }

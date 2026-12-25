@@ -34,6 +34,7 @@ function prepare({
   shared = false,
   target = "x86_64-unknown-linux-gnu",
   metadata = "valid",
+  withServer = false,
   // What speech.yml built, by file name, passed as `--speech-from`; `stale`
   // is a library an earlier staging left.
   engine,
@@ -42,6 +43,7 @@ function prepare({
   shared?: boolean
   target?: string
   metadata?: string
+  withServer?: boolean
   engine?: string[]
   stale?: string
 } = {}) {
@@ -87,6 +89,7 @@ syncBuiltinESMExports()
 `
   )
   const args = ["--target", target]
+  if (withServer) args.push("--with-server")
   if (engine) {
     const artifact = join(root, "artifact")
     mkdirSync(artifact)
@@ -166,6 +169,33 @@ describe("sidecar Cargo output staging", () => {
         readFileSync(join(crate, "binaries", `${bin}-${target}.exe`), "utf8")
       ).toBe(`built:${bin}`)
     }
+  })
+
+  it("adds a locked server build alongside the sidecar invocation", () => {
+    const { result, commands, crate, target } = prepare({ withServer: true })
+    expect(result.status, result.stdout + result.stderr).toBe(0)
+    const calls = readFileSync(commands, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+    const builds = calls.filter((args) => args[0] === "build")
+    // Two invocations by design: a global --no-default-features would strip
+    // the helper's default executor feature, so the server (which needs it)
+    // builds separately from the sidecars.
+    expect(builds).toHaveLength(2)
+    expect(builds[0]).toEqual(expect.arrayContaining([...bins]))
+    expect(builds[1]).toEqual(
+      expect.arrayContaining([
+        "--locked",
+        "codeg-server",
+        "--no-default-features",
+        "--features",
+        "server-bin",
+      ])
+    )
+    expect(
+      readFileSync(join(crate, "binaries", `codeg-mcp-${target}`), "utf8")
+    ).toBe("built:codeg-mcp")
   })
 
   it.each(["missing", "relative"])(

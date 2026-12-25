@@ -146,6 +146,14 @@ pub fn build_app_router(config: AppRouterConfig) -> Router {
         )
         // ─── Conversations ───
         .route(
+            "/session_digest_action",
+            post(handlers::conversations::session_digest_action),
+        )
+        .route(
+            "/session_brief_read",
+            post(handlers::conversations::session_brief_read),
+        )
+        .route(
             "/list_conversations",
             post(handlers::conversations::list_conversations),
         )
@@ -1297,6 +1305,14 @@ pub fn build_app_router(config: AppRouterConfig) -> Router {
         )
         // ─── Folder commands ───
         .route(
+            "/project_knowledge",
+            post(handlers::project_knowledge::call),
+        )
+        .route(
+            "/project_todo",
+            post(handlers::project_todo::call),
+        )
+        .route(
             "/list_folder_commands",
             post(handlers::folder_commands::list_folder_commands),
         )
@@ -1623,6 +1639,8 @@ pub fn build_app_router(config: AppRouterConfig) -> Router {
         )
         .route("/acp_cancel", post(handlers::acp::acp_cancel))
         .route("/acp_fork", post(handlers::acp::acp_fork))
+        .route("/btw_create", post(handlers::btw::btw_create))
+        .route("/btw_promote", post(handlers::btw::btw_promote))
         .route(
             "/acp_stop_async_task",
             post(handlers::acp::acp_stop_async_task),
@@ -1654,6 +1672,10 @@ pub fn build_app_router(config: AppRouterConfig) -> Router {
         .route(
             "/acp_get_session_snapshot_by_conversation",
             post(handlers::acp::acp_get_session_snapshot_by_conversation),
+        )
+        .route(
+            "/acp_pending_session_reply_prompts",
+            post(handlers::acp::acp_pending_session_reply_prompts),
         )
         .route(
             "/acp_find_connection_for_conversation",

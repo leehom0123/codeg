@@ -16,6 +16,16 @@ Codeg（Code Generation）是一个多智能体编码工作台，它将多个智
 - **数据库**: SeaORM + SQLite
 - **包管理器**: pnpm
 
+## 分支与发布
+
+1. **开发**。每次开始或接续开发前，先执行 `git fetch origin main`，将本地 `main` 快进到 `origin/main` 并确认提交一致。新分支从同步后的本地 `main` 创建，一个功能或独立修复用一个分支。并行开发时在 `.tree/` 下使用独立工作树。
+2. **交付**。本地功能分支跟踪 `leehom0123/codeg` 的同名分支。接手时先同步远端，完成后推送同名分支。不再向上游 `spacering-net/codeg` 提交 PR，定制功能只经 `release/custom` 交付；分支清单的"上游 PR"列保留历史链接，不再跟踪其状态变化。
+3. **集成**。将最新上游 `main` 和新功能分支合入 `leehom0123/codeg` 的 `release/custom`。继续同步已经纳入的分支。合入范围排除已关闭且未合并的 PR 及其衍生分支。
+4. **修冲突**。新 `main` 和已纳入 custom 的旧功能冲突时，在合入 `release/custom` 时基于最新 `main` 直接解决冲突。上游 PR 停止维护后，功能分支不再要求以 `main` 为基准。
+5. **发布**。在最终的 `release/custom` 上做定向验证，通过后写清中文发布说明和用户操作入口，再打包发布。推送和打包前必须完成本机浏览器实测：以用户真实数据库的副本用 WEB 模式启动 `codeg-server`，用真实浏览器打开前端页面，登录并走通本次改动涉及的核心操作，仅 API 层 curl 验证不算通过。取上游最新正式版和上一次正式发布的定制版中较新的版本号，将补丁位加 `1`。例如，上游为 `0.48.1` 时发 `0.48.2`，定制版已正式发过 `0.48.2` 时下次发 `0.48.3`。应用、安装包和 GitHub Release 使用同一版本号。
+
+在 [分支清单](docs/branches.md) 记录新分支的用途，及时更新合入状态和上游 PR 链接。
+
 ## 代码检查与测试（任务完成后进行必要的检查）
 
 ### 前端
@@ -29,6 +39,8 @@ pnpm build                     # 静态导出构建
 ```
 
 ### 后端 Rust（在 `src-tauri/` 目录下执行）
+
+日常验证只编 webserver：Rust 命令一律带 `--no-default-features` 再显式声明所需 feature（按包作用时用 `codeg/server-bin` 这类包名前缀），否则默认 feature 会拖入整个 tauri 桌面插件栈（`default-members = ["."]` 时不带 `-p` 只动根包，也要显式关默认 feature）。dev profile 的 debuginfo 全量会让 lib 的 rlib 超过 4GB，link.exe 报 LNK4003 拒绝链接，构建和测试统一加 `CARGO_PROFILE_DEV_DEBUG=0`。只有改动本身涉及桌面端或发布打包时才编译 tauri 栈。
 
 `src-tauri/` 是 Cargo workspace，`default-members = ["."]`：不带 `-p`/`--workspace` 的命令只作用于根包 `codeg`。根包与中间层五个包（`codeg-core`、`codeg-acp`、`codeg-work`、`codeg-harness`、`codeg-personal-agent`）在 CI 里一起测，下面用 `$APP` 代表这组 `-p`：
 

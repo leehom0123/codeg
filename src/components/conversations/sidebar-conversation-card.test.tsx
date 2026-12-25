@@ -1,5 +1,12 @@
 import { type ReactElement } from "react"
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react"
 import { NextIntlClientProvider } from "next-intl"
 import { afterEach, describe, expect, it, vi, beforeEach } from "vitest"
 
@@ -799,13 +806,13 @@ describe("SidebarConversationCard sub-session chevron", () => {
     expect(queryByLabelText("Expand sub-conversations")).toBeNull()
   })
 
-  it("overlays the chevron on the rail axis (the agent-icon position)", () => {
+  it("anchors the chevron to the rail gutter", () => {
     const { getByLabelText } = renderCard(conv(2), {
       hasChildren: true,
       expanded: false,
     })
-    // The chevron now sits at the agent-icon's rail-axis x (revealed on hover),
-    // not in the right-hand time/action slot.
+    // The chevron stays in the rail gutter, separate from the agent icon
+    // and the right-hand time/action slot.
     const chevron = getByLabelText("Expand sub-conversations")
     expect(chevron.style.left).toContain("--conv-rail-axis")
   })
@@ -1228,5 +1235,77 @@ describe("SidebarConversationCard unread icon", () => {
     running.unmount()
     const child = renderCard({ ...done(2, null), parent_id: 1 })
     expect(child.queryByTitle("Unread")).toBeNull()
+  })
+})
+
+// F2 on a focused row is the Explorer-style rename shortcut: it opens the very
+// same dialog the context menu's Rename item does, seeded with the title.
+describe("SidebarConversationCard F2 rename", () => {
+  afterEach(() => {
+    cleanup()
+  })
+
+  function renderF2Card() {
+    return renderWithIntl(
+      <SidebarConversationCard
+        conversation={conv(1)}
+        isSelected={false}
+        timeLabel="5m"
+        onSelect={onSelect}
+        onDoubleClick={onDoubleClick}
+        onRename={onRename}
+        onDelete={onDelete}
+        onStatusChange={onStatusChange}
+      />
+    )
+  }
+
+  it("opens the rename dialog on F2", () => {
+    const { container } = renderF2Card()
+    const row = container.querySelector(
+      '[data-conversation-id="1"]'
+    ) as HTMLElement
+    expect(row).toBeTruthy()
+
+    fireEvent.keyDown(row, { key: "F2" })
+
+    expect(
+      screen.getByText(enMessages.Folder.conversationCard.renameConversation)
+    ).toBeTruthy()
+    // The dialog is seeded with the current title.
+    expect(screen.getByDisplayValue("conv-1")).toBeTruthy()
+  })
+
+  it("ignores other keys", () => {
+    const { container } = renderF2Card()
+    const row = container.querySelector(
+      '[data-conversation-id="1"]'
+    ) as HTMLElement
+
+    fireEvent.keyDown(row, { key: "Enter" })
+
+    expect(
+      screen.queryByText(enMessages.Folder.conversationCard.renameConversation)
+    ).toBeNull()
+  })
+})
+
+describe("SidebarConversationCard F2 rename shortcut", () => {
+  afterEach(cleanup)
+
+  it("opens the rename dialog on F2 over the row", async () => {
+    renderWithIntl(<CardList conversations={[conv(1)]} now={NOW} />)
+    fireEvent.keyDown(screen.getByText("conv-1"), { key: "F2" })
+    expect(await screen.findByText("Rename conversation")).toBeInTheDocument()
+  })
+
+  it("commits the rename with Enter in the dialog", async () => {
+    onRename.mockClear()
+    renderWithIntl(<CardList conversations={[conv(1)]} now={NOW} />)
+    fireEvent.keyDown(screen.getByText("conv-1"), { key: "F2" })
+    const input = screen.getByRole("textbox")
+    fireEvent.change(input, { target: { value: "new name" } })
+    fireEvent.keyDown(input, { key: "Enter" })
+    await waitFor(() => expect(onRename).toHaveBeenCalledWith(1, "new name"))
   })
 })

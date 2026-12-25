@@ -13,6 +13,7 @@ pub mod browser;
 /// The browser tool group's on/off switch. Unlike `browser` itself this is not
 /// desktop-only: the shared codeg-mcp plumbing reads it in both runtimes.
 pub mod browser_tools;
+pub mod btw;
 pub mod canvas;
 pub mod chat_authoring;
 pub mod chat_channel;
@@ -41,6 +42,7 @@ pub mod config_sync;
 pub use codeg_core::commands::conversation_ops;
 pub mod conversation_tags;
 pub mod conversations;
+pub mod session_digest;
 #[cfg(test)]
 mod conversations_manager_tests;
 /// "New folder" in the directory browser (both runtimes).
@@ -108,6 +110,8 @@ pub use codeg_personal_agent::commands::personal_agent;
 pub use codeg_core::commands::notification;
 pub mod pet;
 pub mod project_boot;
+pub use codeg_core::commands::project_knowledge;
+pub use codeg_core::commands::project_todo;
 pub mod question;
 pub mod quick_messages;
 /// Relay access: relays, pairing, paired devices (both runtimes; every

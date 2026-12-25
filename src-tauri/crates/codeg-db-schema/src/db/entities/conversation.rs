@@ -27,7 +27,7 @@ pub enum ConversationStatus {
 /// in that conversation's Session Details; `check` is the personal agent's
 /// check of a message (or a sentence of one) of a conversation — "is this
 /// right?" — nested and listed the same way under the conversation the
-/// message is in. Invariant: `kind ∈ {Delegate, Ask, Check}` ⟺
+/// message is in. Invariant: `kind ∈ {Delegate, Ask, Check, Btw}` ⟺
 /// `parent_id IS NOT NULL`, and only a `Delegate` row carries the
 /// delegation columns (`parent_tool_use_id`, `delegation_call_id`,
 /// `assistant_*`). Written once at insert — a check's row is nested under the
@@ -38,6 +38,7 @@ pub enum ConversationStatus {
 /// project conversation from then on — and an ask or a check the user
 /// converts into an ordinary conversation becomes `regular` / `chat` with no
 /// `parent_id` (`conversation_service::detach_ask`).
+/// Btw side questions render in their own sidebar section.
 #[derive(Debug, Clone, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
 #[sea_orm(rs_type = "String", db_type = "String(StringLen::None)")]
 #[serde(rename_all = "snake_case")]
@@ -56,6 +57,8 @@ pub enum ConversationKind {
     Ask,
     #[sea_orm(string_value = "check")]
     Check,
+    #[sea_orm(string_value = "btw")]
+    Btw,
 }
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
@@ -117,6 +120,13 @@ pub struct Model {
     /// value from a newer build never stops an older one decoding the row.
     /// See `m20261017_000002_conversation_source`.
     pub source: Option<String>,
+    /// Set once when a `/btw` side-question fork is promoted to a normal
+    /// conversation. The row's next user prompt then carries the btw-promotion
+    /// frame once (see `acp::agent_mentions::render_btw_promotion_frame`), so
+    /// the model learns the side-question constraints are lifted; the flag
+    /// clears the moment that prompt reaches the agent. See
+    /// `m20261121_000001_conversation_btw_promoted`.
+    pub btw_promoted: bool,
     /// JSON `ConversationSelection`: this conversation's own selector state
     /// (applied mode, pending composer mode, config option values), written
     /// by the backend from the live session and replayed alone when the

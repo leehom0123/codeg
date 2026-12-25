@@ -955,7 +955,9 @@
       },
       "assistantsMoved": "Assistants : dans le groupe « Assistants » de la barre latérale",
       "assistantsMovedHint": "Chaque assistant que vous @mentionnez a son propre agent et ses instructions permanentes.",
-      "assistantsMovedOpen": "Ouvrir"
+      "assistantsMovedOpen": "Ouvrir",
+      "sessionMessaging": "Communication entre sessions",
+      "sessionMessagingHint": "Permet aux agents de créer des sessions indépendantes et d’échanger des messages. Reconnectez les sessions existantes pour accéder aux outils."
     },
     "actions": {
       "saveSystemInstructions": "Enregistrer les instructions système",
@@ -2467,7 +2469,16 @@
       "sectionAssistants": "Assistants",
       "timeGroupPrioritiesTooltip": "Comprend les sessions actuellement en cours d'exécution",
       "recentGroupingModeTime": "Passer au regroupement par date",
-      "recentGroupingModeFlat": "Passer à la liste plate"
+      "recentGroupingModeFlat": "Passer à la liste plate",
+      "folderSortMenuLabel": "Ordre des dossiers",
+      "folderSortManual": "Par défaut",
+      "folderSortLastSession": "Par date de dernière session",
+      "folderSortAsc": "Croissant",
+      "folderSortDesc": "Décroissant",
+      "remoteDisplayTitle": "Serveurs distants",
+      "remoteDisplayHidden": "Masqués",
+      "remoteDisplayGrouped": "Groupés",
+      "remoteDisplayFlat": "Directement"
     },
     "conversation": {
       "reloadFailed": "Échec du rechargement de la conversation : {message}",
@@ -2599,7 +2610,8 @@
       "markCompleted": "Marquer comme terminé",
       "reopen": "Rouvrir",
       "expandSubsessions": "Développer les sous-conversations",
-      "collapseSubsessions": "Réduire les sous-conversations"
+      "collapseSubsessions": "Réduire les sous-conversations",
+      "promoteBtw": "Convertir en conversation"
     },
     "moveConversation": {
       "menuLabel": "Déplacer vers",
@@ -3814,7 +3826,8 @@
         "mentionGroupAssistant": "Assistants",
         "mentionManageAssistants": "Gérer les assistants…",
         "promptSuggestionHint": "Espace pour utiliser",
-        "writeWhileOffline": "Écrivez, puis envoyez une fois connecté"
+        "writeWhileOffline": "Écrivez, puis envoyez une fois connecté",
+        "btwDescription": "Poser une question annexe dans une copie de cette conversation"
       },
       "messageQueue": {
         "addToQueue": "Mettre en file",
@@ -4056,7 +4069,17 @@
         "jumpToPreviousUserMessage": "Aller au message utilisateur",
         "showMore": "Afficher plus",
         "showLess": "Afficher moins",
-        "resizeWidth": "Faites glisser pour ajuster la largeur du chat · double-clic pour réinitialiser"
+        "resizeWidth": "Faites glisser pour ajuster la largeur du chat · double-clic pour réinitialiser",
+        "sessionMessageSource": "De la session : {session}",
+        "sessionDelegationResult": "Résultat de délégation",
+        "sessionDirectedReply": "Réponse directe",
+        "sessionResultCount": "{count, plural, one {# résultat de délégation reçu} other {# résultats de délégation reçus}}",
+        "sessionReplyCount": "{count, plural, one {# réponse directe reçue} other {# réponses directes reçues}}",
+        "sessionExpandAll": "Tout développer",
+        "sessionCollapseAll": "Tout réduire",
+        "sessionResultCompleted": "Terminé",
+        "sessionResultInterrupted": "Interrompu",
+        "sessionResultFailed": "Échec"
       },
       "liveTurnStats": {
         "elapsedHours": "{value} h",
@@ -4367,6 +4390,13 @@
           "viaChatChannel": "depuis un canal de discussion",
           "byPolicy": "par la politique d'autorisation de l'exécution",
           "byAssistant": "répondu par un assistant pour toi"
+        },
+        "sessionCall": {
+          "sendTo": "Envoyer un message à {session}",
+          "send": "Envoyer un message à une session",
+          "create": "Créer une session",
+          "current": "Afficher la session actuelle",
+          "list": "Rechercher des sessions"
         }
       },
       "messageNav": {
@@ -4382,7 +4412,8 @@
         "expand": "Développer",
         "currentMessage": "Message actuel",
         "scrollToCurrent": "Faire défiler jusqu’au message actuel (#{ordinal})",
-        "total": "{count, plural, one {# message} other {# messages}}"
+        "total": "{count, plural, one {# message} other {# messages}}",
+        "running": "En cours"
       },
       "replyArtifacts": {
         "title": "Fichiers modifiés",
@@ -7358,7 +7389,9 @@
     "conversationSelectionReplaced": "L'agent de cette tâche diffère de celui de sa conversation : sa prochaine exécution démarre une nouvelle conversation avec les paramètres ci-dessous.",
     "settingsAgentFrozenHint": "Les tâches conservent l'agent et les options de leur création : une modification ici s'applique aux tâches créées ensuite.",
     "actionEditTaskConfig": "Modifier la configuration de la tâche",
-    "selectorOnlyHint": "En revue, seules les options de l'agent peuvent changer ; la description et le titre restent inchangés."
+    "selectorOnlyHint": "En revue, seules les options de l'agent peuvent changer ; la description et le titre restent inchangés.",
+    "deliverPrRemoteFailed": "Impossible de lire le dépôt distant du projet. Réessayez dans un instant.",
+    "deliverPrRemoteUnsupported": "L'origin de ce projet n'est pas sur GitHub, GitLab ou Gitea : il n'y a nulle part où ouvrir une pull request."
   },
   "CustomSkillsSettings": {
     "loading": "Chargement des compétences personnalisées…",
@@ -12881,7 +12914,9 @@
       },
       "ignored": "Ignoré",
       "showActions": "Afficher ses boutons",
-      "hideActions": "Masquer ses boutons"
+      "hideActions": "Masquer ses boutons",
+      "fold": "Masquer les détails",
+      "unfold": "Afficher les détails"
     },
     "today": {
       "title": "Aujourd’hui",
@@ -13230,7 +13265,10 @@
       "look": "Voir",
       "again": "Refaire",
       "letBe": "Laisser tel quel",
-      "open": "Voir sur {site}"
+      "open": "Voir sur {site}",
+      "ignored": "Ignoré",
+      "showActions": "Afficher ses boutons",
+      "hideActions": "Masquer ses boutons"
     },
     "pr": {
       "event": {
@@ -15501,5 +15539,75 @@
       "took": "{seconds} s",
       "nothing": "Rien n’a été reconnu."
     }
+  },
+  "SessionProgress": {
+    "progress": "Progression de la session",
+    "brief": "Notes de passation"
+  },
+  "ProjectKnowledge": {
+    "planState": {
+      "todo": "À faire",
+      "doing": "En cours",
+      "done": "Terminé",
+      "dropped": "Abandonné"
+    },
+    "title": "Connaissances du projet",
+    "notes": "Notes",
+    "plans": "Plans",
+    "newNote": "Nouvelle note",
+    "newPlan": "Nouveau plan",
+    "searchNotes": "Rechercher des notes",
+    "searchPlans": "Rechercher des plans",
+    "noNotes": "Aucune note",
+    "noPlans": "Aucun plan",
+    "noResults": "Aucun résultat",
+    "untitled": "Sans titre",
+    "back": "Retour",
+    "edit": "Modifier",
+    "save": "Enregistrer",
+    "delete": "Supprimer",
+    "cancel": "Annuler",
+    "planTitle": "Titre (facultatif)",
+    "planBody": "Rédiger le plan en Markdown",
+    "noteBody": "Rédiger une note",
+    "preview": "Aperçu",
+    "deletePrompt": "Supprimer « {title} » ?",
+    "storageError": "Impossible d’enregistrer les modifications dans ce navigateur.",
+    "repoMode": "Dans le dépôt",
+    "repoModeHint": "Activé : ce type vit dans le dépôt du projet (.codeg/knowledge/) et voyage avec git. Désactivé : les entrées sont recopiées sur cette machine et les copies du dépôt attendent votre validation.",
+    "inRepoBadge": "dépôt"
+  },
+  "errors": {
+    "btw": {
+      "unsupportedAgent": "Cet agent ne prend pas en charge les questions annexes (fourche de session et reprise requises)."
+    }
+  },
+  "SessionDigest": {
+    "title": "Résumé de la session",
+    "now": "En cours",
+    "news": "Nouveautés",
+    "needsYou": "Votre réponse est attendue",
+    "suggestions": "Suggestions",
+    "recommended": "Recommandé",
+    "dismiss": "Refuser {title}",
+    "updatedAt": "Mis à jour {time}",
+    "pendingCount": "{count} réponses attendues",
+    "inProgress": "En cours",
+    "answerWhenReady": "Vous pouvez répondre lorsque la session est connectée et la file de messages est vide.",
+    "sendFailed": "Impossible d’envoyer la réponse. Réessayez.",
+    "actionFailed": "Impossible d’enregistrer cette action."
+  },
+  "ProjectTodo": {
+    "title": "Liste de tâches",
+    "search": "Rechercher dans les à-faire",
+    "addPlaceholder": "Ajouter un à-faire",
+    "add": "Ajouter",
+    "empty": "Aucun à-faire",
+    "noResults": "Aucun résultat",
+    "blockedHint": "Attend #{ids}",
+    "createTask": "Créer une tâche du tableau",
+    "delete": "Supprimer",
+    "doneCount": "{count, plural, one {# terminé} other {# terminés}}",
+    "storageError": "Impossible d'enregistrer les modifications dans ce navigateur."
   }
 }

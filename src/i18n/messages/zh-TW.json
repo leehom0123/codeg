@@ -955,7 +955,9 @@
       },
       "assistantsMoved": "助手：在左側欄的「助手」分組裡管理",
       "assistantsMovedHint": "會話裡 @ 的個人助手，各有自己的智能體和常駐指令。",
-      "assistantsMovedOpen": "開啟"
+      "assistantsMovedOpen": "開啟",
+      "sessionMessaging": "會話間通訊",
+      "sessionMessagingHint": "允許智慧體建立獨立會話並互傳訊息。已開啟的會話重新連線後就能使用這些工具。"
     },
     "actions": {
       "saveSystemInstructions": "儲存系統級提示詞",
@@ -2467,7 +2469,16 @@
       "sectionAssistants": "助手",
       "timeGroupPrioritiesTooltip": "包含目前正在執行的任務",
       "recentGroupingModeTime": "切換為時間分組",
-      "recentGroupingModeFlat": "切換為平鋪列表"
+      "recentGroupingModeFlat": "切換為平鋪列表",
+      "folderSortMenuLabel": "資料夾排序",
+      "folderSortManual": "預設",
+      "folderSortLastSession": "依最後會話時間",
+      "folderSortAsc": "正序",
+      "folderSortDesc": "倒序",
+      "remoteDisplayTitle": "遠端伺服器",
+      "remoteDisplayHidden": "不顯示",
+      "remoteDisplayGrouped": "分組顯示",
+      "remoteDisplayFlat": "直接顯示"
     },
     "conversation": {
       "reloadFailed": "會話重新載入失敗：{message}",
@@ -2599,7 +2610,8 @@
       "markCompleted": "標記為已完成",
       "reopen": "重新開啟",
       "expandSubsessions": "展開子會話",
-      "collapseSubsessions": "摺疊子會話"
+      "collapseSubsessions": "摺疊子會話",
+      "promoteBtw": "轉存為一般會話"
     },
     "moveConversation": {
       "menuLabel": "移動到",
@@ -3814,7 +3826,8 @@
         "mentionGroupAssistant": "助手",
         "mentionManageAssistants": "管理助手…",
         "promptSuggestionHint": "空白鍵填入",
-        "writeWhileOffline": "可以先寫，連上後再傳送"
+        "writeWhileOffline": "可以先寫，連上後再傳送",
+        "btwDescription": "在本會話的副本裡提一個側問"
       },
       "messageQueue": {
         "addToQueue": "加入佇列",
@@ -4056,7 +4069,17 @@
         "jumpToPreviousUserMessage": "跳轉到上一條使用者訊息",
         "showMore": "展開",
         "showLess": "收合",
-        "resizeWidth": "拖曳調整聊天區域寬度 · 雙擊恢復預設"
+        "resizeWidth": "拖曳調整聊天區域寬度 · 雙擊恢復預設",
+        "sessionMessageSource": "來自工作階段：{session}",
+        "sessionDelegationResult": "委派結果",
+        "sessionDirectedReply": "定向回覆",
+        "sessionResultCount": "收到 {count} 個委派結果",
+        "sessionReplyCount": "收到 {count} 則定向回覆",
+        "sessionExpandAll": "全部展開",
+        "sessionCollapseAll": "全部收合",
+        "sessionResultCompleted": "完成",
+        "sessionResultInterrupted": "中斷",
+        "sessionResultFailed": "失敗"
       },
       "liveTurnStats": {
         "elapsedHours": "{value} 小時",
@@ -4367,6 +4390,13 @@
           "viaChatChannel": "來自聊天頻道",
           "byPolicy": "由執行的權限原則決定",
           "byAssistant": "由助理代答"
+        },
+        "sessionCall": {
+          "sendTo": "傳訊息給工作階段：{session}",
+          "send": "傳送工作階段訊息",
+          "create": "建立工作階段",
+          "current": "查看目前工作階段",
+          "list": "尋找工作階段"
         }
       },
       "messageNav": {
@@ -4382,7 +4412,8 @@
         "expand": "展開",
         "currentMessage": "目前訊息",
         "scrollToCurrent": "捲動到目前訊息（#{ordinal}）",
-        "total": "共 {count} 則"
+        "total": "共 {count} 則",
+        "running": "進行中"
       },
       "replyArtifacts": {
         "title": "變更檔案",
@@ -7358,7 +7389,9 @@
     "conversationSelectionReplaced": "此任務的智慧體與其對話不同：下次執行會用下面的設定開啟新對話。",
     "settingsAgentFrozenHint": "任務會保留建立時的智慧體和選項——此處的修改只影響之後建立的任務。",
     "actionEditTaskConfig": "編輯任務設定",
-    "selectorOnlyHint": "審閱中只能修改智慧體選項，任務描述和標題保持不變。"
+    "selectorOnlyHint": "審閱中只能修改智慧體選項，任務描述和標題保持不變。",
+    "deliverPrRemoteFailed": "無法讀取專案的遠端儲存庫，請稍後再試。",
+    "deliverPrRemoteUnsupported": "該專案的 origin 不在 GitHub、GitLab 或 Gitea 上，無法建立 PR。"
   },
   "CustomSkillsSettings": {
     "loading": "正在載入自訂技能…",
@@ -12881,7 +12914,9 @@
       },
       "ignored": "已忽略",
       "showActions": "展開按鈕",
-      "hideActions": "收起按鈕"
+      "hideActions": "收起按鈕",
+      "fold": "收起詳情",
+      "unfold": "展開詳情"
     },
     "today": {
       "title": "今日",
@@ -13230,7 +13265,10 @@
       "look": "查看",
       "again": "再做一次",
       "letBe": "不用了",
-      "open": "在 {site} 上查看"
+      "open": "在 {site} 上查看",
+      "ignored": "已忽略",
+      "showActions": "展開按鈕",
+      "hideActions": "收起按鈕"
     },
     "pr": {
       "event": {
@@ -15501,5 +15539,75 @@
       "took": "{seconds} 秒",
       "nothing": "沒有辨識出內容。"
     }
+  },
+  "SessionProgress": {
+    "progress": "工作階段進度",
+    "brief": "接手筆記"
+  },
+  "ProjectKnowledge": {
+    "planState": {
+      "todo": "待執行",
+      "doing": "執行中",
+      "done": "已完成",
+      "dropped": "已廢棄"
+    },
+    "title": "專案知識",
+    "notes": "筆記",
+    "plans": "計畫",
+    "newNote": "新增筆記",
+    "newPlan": "新增計畫",
+    "searchNotes": "搜尋筆記",
+    "searchPlans": "搜尋計畫",
+    "noNotes": "尚無筆記",
+    "noPlans": "尚無計畫",
+    "noResults": "找不到結果",
+    "untitled": "未命名",
+    "back": "返回",
+    "edit": "編輯",
+    "save": "儲存",
+    "delete": "刪除",
+    "cancel": "取消",
+    "planTitle": "標題（選填）",
+    "planBody": "用 Markdown 撰寫計畫",
+    "noteBody": "寫筆記",
+    "preview": "預覽",
+    "deletePrompt": "刪除「{title}」？",
+    "storageError": "此瀏覽器無法儲存變更。",
+    "repoMode": "存入儲存庫",
+    "repoModeHint": "開啟後這一類內容移到專案倉庫的 .codeg/knowledge/，隨 git 共享；關閉會複製回本機，倉庫裡的副本留著等你提交。",
+    "inRepoBadge": "倉庫中"
+  },
+  "errors": {
+    "btw": {
+      "unsupportedAgent": "該智能體不支持側問（需要會話分叉與還原能力）。"
+    }
+  },
+  "SessionDigest": {
+    "title": "工作階段摘要",
+    "now": "正在進行",
+    "news": "最新進展",
+    "needsYou": "待你回答",
+    "suggestions": "建議",
+    "recommended": "推薦",
+    "dismiss": "回絕 {title}",
+    "updatedAt": "更新於 {time}",
+    "pendingCount": "{count} 項待答",
+    "inProgress": "進行中",
+    "answerWhenReady": "工作階段連線後，等待目前回合和訊息佇列處理完即可回答。",
+    "sendFailed": "回答未傳送，請重試。",
+    "actionFailed": "操作未儲存，請重試。"
+  },
+  "ProjectTodo": {
+    "title": "待辦清單",
+    "search": "搜尋待辦",
+    "addPlaceholder": "新增待辦",
+    "add": "新增",
+    "empty": "還沒有待辦",
+    "noResults": "沒有結果",
+    "blockedHint": "等待 #{ids} 完成",
+    "createTask": "建為看板工作",
+    "delete": "刪除",
+    "doneCount": "已完成 {count} 項",
+    "storageError": "此瀏覽器無法儲存變更。"
   }
 }

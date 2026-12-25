@@ -59,9 +59,17 @@ mod m20261022_000001_work_task_delivery;
 mod m20261106_000001_work_task_source_key;
 mod m20261112_000001_work_task_writeback_drafts;
 mod m20261116_000001_srn_web;
+mod m20261119_000001_session_message;
+mod m20261121_000001_conversation_btw_promoted;
 mod m20261123_000001_conversation_selector_state;
+mod m20261124_000003_session_delivery;
+mod m20261124_000006_conversation_collaborator;
 mod m20261125_000001_personal_agent;
+mod m20261125_000003_conversation_context;
+mod m20261125_000004_session_digest;
+mod m20261125_000005_refresh_btw_instructions;
 mod m20261125_000002_personal_agent_item_closure;
+mod m20261125_000002_session_delivery;
 mod m20261125_000003_personal_agent_indexes;
 mod m20261128_000001_personal_agent_watch_error_kind;
 mod m20261130_000001_model_provider_protocols;
@@ -75,6 +83,8 @@ mod m20261217_000001_direct_device;
 mod m20261218_000001_conversation_read_state;
 mod m20261220_000001_device_group;
 mod m20261221_000001_native_push;
+mod m20261223_000001_project_todo;
+mod m20261224_000001_drop_conversation_collaborator;
 
 /// What some migrations froze of the app's code as it was when they were
 /// written, so what they convert never changes with it. Public so the root
@@ -150,10 +160,18 @@ impl MigratorTrait for Migrator {
             Box::new(m20261106_000001_work_task_source_key::Migration),
             Box::new(m20261112_000001_work_task_writeback_drafts::Migration),
             Box::new(m20261116_000001_srn_web::Migration),
+            Box::new(m20261119_000001_session_message::Migration),
+            Box::new(m20261121_000001_conversation_btw_promoted::Migration),
             Box::new(m20261123_000001_conversation_selector_state::Migration),
+            Box::new(m20261124_000003_session_delivery::Migration),
+            Box::new(m20261124_000006_conversation_collaborator::Migration),
             Box::new(m20261125_000001_personal_agent::Migration),
             Box::new(m20261125_000002_personal_agent_item_closure::Migration),
+            Box::new(m20261125_000002_session_delivery::Migration),
+            Box::new(m20261125_000003_conversation_context::Migration),
             Box::new(m20261125_000003_personal_agent_indexes::Migration),
+            Box::new(m20261125_000004_session_digest::Migration),
+            Box::new(m20261125_000005_refresh_btw_instructions::Migration),
             Box::new(m20261128_000001_personal_agent_watch_error_kind::Migration),
             Box::new(m20261130_000001_model_provider_protocols::Migration),
             Box::new(m20261201_000001_personal_agent_handoff::Migration),
@@ -166,6 +184,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261218_000001_conversation_read_state::Migration),
             Box::new(m20261220_000001_device_group::Migration),
             Box::new(m20261221_000001_native_push::Migration),
+            Box::new(m20261223_000001_project_todo::Migration),
+            Box::new(m20261224_000001_drop_conversation_collaborator::Migration),
         ]
     }
 }
@@ -266,10 +286,20 @@ mod tests {
             "m20261106_000001_work_task_source_key",
             "m20261112_000001_work_task_writeback_drafts",
             "m20261116_000001_srn_web",
+            // Fork-custom, shipped since custom 0.50/0.51 (release/custom
+            // users have already run these; they belong to this list too).
+            "m20261119_000001_session_message",
+            "m20261121_000001_conversation_btw_promoted",
             "m20261123_000001_conversation_selector_state",
+            "m20261124_000003_session_delivery",
+            "m20261124_000006_conversation_collaborator",
             "m20261125_000001_personal_agent",
             "m20261125_000002_personal_agent_item_closure",
+            "m20261125_000002_session_delivery",
+            "m20261125_000003_conversation_context",
             "m20261125_000003_personal_agent_indexes",
+            "m20261125_000004_session_digest",
+            "m20261125_000005_refresh_btw_instructions",
             "m20261128_000001_personal_agent_watch_error_kind",
             "m20261130_000001_model_provider_protocols",
             "m20261201_000001_personal_agent_handoff",
@@ -282,6 +312,8 @@ mod tests {
             "m20261218_000001_conversation_read_state",
             "m20261220_000001_device_group",
             "m20261221_000001_native_push",
+            "m20261223_000001_project_todo",
+            "m20261224_000001_drop_conversation_collaborator",
         ];
         assert_eq!(names, released);
     }

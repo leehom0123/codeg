@@ -65,8 +65,12 @@ pub enum LiveContentBlock {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent_tool_use_id: Option<String>,
     },
-    ToolCallRef { tool_call_id: String },
-    Plan { entries: serde_json::Value },
+    ToolCallRef {
+        tool_call_id: String,
+    },
+    Plan {
+        entries: serde_json::Value,
+    },
 }
 
 /// 工具调用的运行态。turn 完成时统一 clear。
@@ -523,6 +527,19 @@ pub struct SessionState {
     pub pi_enabled_model_patterns: Option<Vec<String>>,
     pub prompt_capabilities: Option<PromptCapabilitiesInfo>,
     pub fork_supported: bool,
+    /// Whether this agent can serve `/btw`: a copy fork's child connection
+    /// RESUMES the forked session, so the agent needs fork AND resume.
+    /// Synthesized once at handshake from the advertised capabilities (the
+    /// single-authoritative-bool rule `native_steering_available` follows),
+    /// and read when the advertised-command list is mapped so `/btw` appears
+    /// exactly where it can work. Backend-internal — the frontend learns it
+    /// from the synthesized command's presence, not a flag.
+    pub btw_supported: bool,
+    /// Whether the adapter advertises `sessionCapabilities.close`. Lives on
+    /// the state so the mid-loop `/btw` copy-fork arm — the loop never carried
+    /// the handshake's `supports_close` — can gate its best-effort release of
+    /// the forked session (see `fork_copy_roundtrip`). Backend-internal.
+    pub session_close_supported: bool,
     /// Whether the agent offers `_session/rewind` (`AcpEvent::RewindSupported`).
     pub rewind_supported: bool,
     /// A rewound session waiting for the edited message that replaces what it
@@ -930,6 +947,13 @@ pub struct SessionState {
     /// `ConnectionManager::submit_feedback_native`, which re-checks it across
     /// attachment hydration so a steered note cannot ride into the next turn.
     pub turns_completed: u64,
+    pub(crate) last_turn_complete_seq: u64,
+    pub(crate) settled_turn_seq: u64,
+    pub(crate) active_turn_id: Option<String>,
+    pub(crate) pending_turn_id: Option<String>,
+    pub(crate) turn_database: Option<sea_orm::DatabaseConnection>,
+    pub(crate) completed_turns: BTreeMap<u64, (String, Option<String>)>,
+    pub(crate) pending_delivery: Option<crate::db::service::turn_delivery_service::DeliveryPolicy>,
 
     /// The turn (its `turns_completed`) the last
     /// [`crate::acp::connection::ConnectionCommand::CancelTurn`] actually
@@ -1139,6 +1163,8 @@ impl SessionState {
             pi_enabled_model_patterns: None,
             prompt_capabilities: None,
             fork_supported: false,
+            btw_supported: false,
+            session_close_supported: false,
             rewind_supported: false,
             rewind_hold: None,
             available_commands: Vec::new(),
@@ -1194,6 +1220,13 @@ impl SessionState {
             turn_in_flight: false,
             agent_initiated_turn: false,
             turns_completed: 0,
+            last_turn_complete_seq: 0,
+            settled_turn_seq: 0,
+            active_turn_id: None,
+            pending_turn_id: None,
+            turn_database: None,
+            completed_turns: BTreeMap::new(),
+            pending_delivery: None,
             cancel_applied_for_turn: None,
             turn_file_jobs: Vec::new(),
             last_turn_ended_abnormally: false,
@@ -1280,6 +1313,15 @@ impl SessionState {
             _ => None,
         };
         self.apply_event_inner(payload);
+        if matches!(payload, AcpEvent::TurnComplete { .. }) {
+            self.last_turn_complete_seq = self.event_seq + 1;
+            if let Some(turn_id) = self.active_turn_id.take() {
+                self.completed_turns.insert(
+                    self.event_seq + 1,
+                    (turn_id, self.last_assistant_text.clone()),
+                );
+            }
+        }
         self.track_turn_files(payload, was_prompting, tool_call_before);
     }
 
@@ -2645,6 +2687,19 @@ impl SessionState {
         None
     }
 
+    pub(crate) fn active_turn_prompt(&self) -> Option<(BlockedKind, String)> {
+        if self.active_turn_id.is_none()
+            || matches!(
+                self.status,
+                ConnectionStatus::Disconnected | ConnectionStatus::Error
+            )
+        {
+            return None;
+        }
+        self.blocking_prompt(0)
+            .map(|prompt| (prompt.kind, prompt.request_id))
+    }
+
     /// Lazily initialize `self.live_message` and return a mutable reference
     /// to it. Centralizes the "create-if-absent" pattern shared by the
     /// text/thinking delta appenders, the tool-call ref pusher, and the
@@ -2933,12 +2988,10 @@ impl SessionState {
         // Both halves, because the question the early return answers is
         // "would shipping this whole be over budget", and the image bytes are
         // part of what ships either way.
-        let total = ordered
-            .iter()
-            .fold(0usize, |acc, (_, id, bytes)| {
-                acc.saturating_add(*bytes)
-                    .saturating_add(images_slice_size(&self.active_tool_calls[*id].images))
-            });
+        let total = ordered.iter().fold(0usize, |acc, (_, id, bytes)| {
+            acc.saturating_add(*bytes)
+                .saturating_add(images_slice_size(&self.active_tool_calls[*id].images))
+        });
         if total <= MAX_SNAPSHOT_TOOL_PAYLOAD_BYTES {
             // The ordinary turn: nothing to trim, wire shape byte-identical.
             return self.active_tool_calls.values().cloned().collect();
@@ -3533,6 +3586,24 @@ mod tests {
         )
     }
 
+    #[test]
+    fn completed_delivery_text_is_frozen_before_next_turn() {
+        let mut state = fresh_state();
+        state.active_turn_id = Some("stable-first".into());
+        state.last_assistant_text = Some("first answer".into());
+        state.apply_event(&AcpEvent::TurnComplete {
+            origin: Default::default(),
+            session_id: "session".into(),
+            stop_reason: "end_turn".into(),
+            agent_type: "claude_code".into(),
+        });
+        state.active_turn_id = Some("stable-second".into());
+        state.last_assistant_text = Some("second answer".into());
+        let frozen = state.completed_turns.get(&1).unwrap();
+        assert_eq!(frozen.0, "stable-first");
+        assert_eq!(frozen.1.as_deref(), Some("first answer"));
+    }
+
     /// `ConversationLinked` must forget the live-title skip-cache.
     ///
     /// Today this clear can only ever be a no-op: `emit_conversation_update`
@@ -3752,7 +3823,10 @@ mod tests {
         assert_eq!(row.task_type, "shell");
         assert_eq!(row.last_tool_name.as_deref(), Some("Bash"));
         assert_eq!(row.usage.as_ref().unwrap().total_tokens, 1200);
-        assert_eq!(row.output_file_path.as_deref(), Some("/tmp/tasks/t1.output"));
+        assert_eq!(
+            row.output_file_path.as_deref(),
+            Some("/tmp/tasks/t1.output")
+        );
 
         // The adapter revises a task AFTER it settles — correcting a
         // best-effort `stopped` into the real outcome, or attaching a late
@@ -3928,7 +4002,10 @@ mod tests {
             parent_tool_use_id: None,
         });
         assert!(s.begin_agent_initiated_turn());
-        assert!(s.live_message.is_none(), "the turn starts from a clean slate");
+        assert!(
+            s.live_message.is_none(),
+            "the turn starts from a clean slate"
+        );
         s.apply_event(&AcpEvent::StatusChanged {
             status: ConnectionStatus::Prompting,
         });
@@ -4238,7 +4315,12 @@ mod tests {
             }
         }
         let mut s = fresh_state();
-        s.apply_event(&failure("t1:error", 5, "warning", "Reconnecting, attempt 5 of 5."));
+        s.apply_event(&failure(
+            "t1:error",
+            5,
+            "warning",
+            "Reconnecting, attempt 5 of 5.",
+        ));
 
         // A cancelled/failed/empty exit is NOT recovery — the incident (e.g.
         // reconnect attempts with the network still down) must stay active
@@ -4549,7 +4631,10 @@ mod tests {
         );
         // And back: a client hydrating from it gets the rows whole.
         let back: LiveSessionSnapshot = serde_json::from_value(json).unwrap();
-        assert_eq!(back.background_outstanding_tasks, s.background_outstanding_tasks);
+        assert_eq!(
+            back.background_outstanding_tasks,
+            s.background_outstanding_tasks
+        );
 
         // Zero is skipped so the common no-background snapshot stays
         // byte-identical with the pre-feature wire shape.
@@ -5098,7 +5183,10 @@ mod tests {
             text: "Answer ".into(),
             parent_tool_use_id: None,
         });
-        s.apply_event(&AcpEvent::Thinking { text: "hmm".into(), parent_tool_use_id: None });
+        s.apply_event(&AcpEvent::Thinking {
+            text: "hmm".into(),
+            parent_tool_use_id: None,
+        });
         s.apply_event(&AcpEvent::ContentDelta {
             text: "continues here".into(),
             parent_tool_use_id: None,
@@ -5294,9 +5382,18 @@ mod tests {
     #[test]
     fn thinking_delta_creates_separate_block_from_text() {
         let mut s = fresh_state();
-        s.apply_event(&AcpEvent::ContentDelta { text: "T".into(), parent_tool_use_id: None });
-        s.apply_event(&AcpEvent::Thinking { text: "X".into(), parent_tool_use_id: None });
-        s.apply_event(&AcpEvent::ContentDelta { text: "Y".into(), parent_tool_use_id: None });
+        s.apply_event(&AcpEvent::ContentDelta {
+            text: "T".into(),
+            parent_tool_use_id: None,
+        });
+        s.apply_event(&AcpEvent::Thinking {
+            text: "X".into(),
+            parent_tool_use_id: None,
+        });
+        s.apply_event(&AcpEvent::ContentDelta {
+            text: "Y".into(),
+            parent_tool_use_id: None,
+        });
         let live = s.live_message.as_ref().unwrap();
         assert_eq!(live.content.len(), 3);
         match &live.content[0] {
@@ -5701,7 +5798,9 @@ mod tests {
         // The running call keeps its partial output at any size — nothing else
         // has it. So does the newest finished one.
         assert!(by_id["tc-running"].output.is_some());
-        assert!(by_id[format!("tc-{:04}", CALLS - 1).as_str()].output.is_some());
+        assert!(by_id[format!("tc-{:04}", CALLS - 1).as_str()]
+            .output
+            .is_some());
 
         // The oldest finished calls ship without the payload, but keep every
         // field that identifies the card.
@@ -5740,7 +5839,12 @@ mod tests {
         for i in 0..200 {
             run_tool_call(&mut s, &format!("tc-{i:04}"), 16 * 1024, true);
         }
-        run_tool_call(&mut s, "tc-huge", MAX_SNAPSHOT_TOOL_PAYLOAD_BYTES + 1024, false);
+        run_tool_call(
+            &mut s,
+            "tc-huge",
+            MAX_SNAPSHOT_TOOL_PAYLOAD_BYTES + 1024,
+            false,
+        );
 
         let snap = s.to_snapshot();
         let huge = snap
@@ -5915,7 +6019,10 @@ mod tests {
     #[test]
     fn turn_complete_clears_live_and_tool_calls_and_pending_permission() {
         let mut s = fresh_state();
-        s.apply_event(&AcpEvent::ContentDelta { text: "hi".into(), parent_tool_use_id: None });
+        s.apply_event(&AcpEvent::ContentDelta {
+            text: "hi".into(),
+            parent_tool_use_id: None,
+        });
         s.apply_event(&AcpEvent::ToolCall {
             tool_call_id: "tc-1".into(),
             title: "x".into(),
@@ -6372,7 +6479,10 @@ mod tests {
             text: String::new(),
             parent_tool_use_id: None,
         });
-        assert!(s.live_message.is_none(), "empty chunk opens no live message");
+        assert!(
+            s.live_message.is_none(),
+            "empty chunk opens no live message"
+        );
         s.apply_event(&AcpEvent::TurnComplete {
             origin: Default::default(),
             session_id: "ext".into(),
@@ -6459,7 +6569,10 @@ mod tests {
         s.apply_event(&AcpEvent::PermissionQueueDepth { depth: 2 });
         let p = s.pending_permission.as_ref().expect("card still up");
         assert_eq!(p.queued, 2);
-        assert_eq!(p.request_id, "p-1", "depth must not change which card is up");
+        assert_eq!(
+            p.request_id, "p-1",
+            "depth must not change which card is up"
+        );
     }
 
     #[test]
@@ -6656,6 +6769,7 @@ mod tests {
             name: value.into(),
             description: None,
             reasoning_efforts: None,
+            context_window: None,
         };
         let listing = |id: &str, current: &str, values: &[&str]| {
             let mut option = select_option(id, Some("mode"), current);
@@ -7225,7 +7339,10 @@ mod tests {
     fn plan_update_appends_at_end_replacing_existing() {
         use crate::acp::types::PlanEntryInfo;
         let mut s = fresh_state();
-        s.apply_event(&AcpEvent::ContentDelta { text: "A".into(), parent_tool_use_id: None });
+        s.apply_event(&AcpEvent::ContentDelta {
+            text: "A".into(),
+            parent_tool_use_id: None,
+        });
         s.apply_event(&AcpEvent::PlanUpdate {
             entries: vec![PlanEntryInfo {
                 content: "step v1".into(),
@@ -7233,7 +7350,10 @@ mod tests {
                 status: "pending".into(),
             }],
         });
-        s.apply_event(&AcpEvent::ContentDelta { text: "B".into(), parent_tool_use_id: None });
+        s.apply_event(&AcpEvent::ContentDelta {
+            text: "B".into(),
+            parent_tool_use_id: None,
+        });
         s.apply_event(&AcpEvent::PlanUpdate {
             entries: vec![PlanEntryInfo {
                 content: "step v2".into(),
@@ -7295,7 +7415,10 @@ mod tests {
     fn turn_complete_clears_plan_and_tool_refs() {
         use crate::acp::types::PlanEntryInfo;
         let mut s = fresh_state();
-        s.apply_event(&AcpEvent::ContentDelta { text: "x".into(), parent_tool_use_id: None });
+        s.apply_event(&AcpEvent::ContentDelta {
+            text: "x".into(),
+            parent_tool_use_id: None,
+        });
         s.apply_event(&tool_call_event("tc-1", "ls"));
         s.apply_event(&AcpEvent::PlanUpdate {
             entries: vec![PlanEntryInfo {
@@ -7326,7 +7449,10 @@ mod tests {
         let env = EventEnvelope {
             seq: 7,
             connection_id: "conn-x".into(),
-            payload: AcpEvent::ContentDelta { text: "abc".into(), parent_tool_use_id: None },
+            payload: AcpEvent::ContentDelta {
+                text: "abc".into(),
+                parent_tool_use_id: None,
+            },
         };
         let json = serde_json::to_string(&env).unwrap();
         let back: EventEnvelope = serde_json::from_str(&json).unwrap();

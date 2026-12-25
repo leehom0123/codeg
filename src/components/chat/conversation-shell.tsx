@@ -135,6 +135,10 @@ interface ConversationShellProps {
     modeId: string | null,
     opts?: { promptHandle?: PromptHandle | null }
   ) => void
+  /** `/btw <question>` intercept — see `MessageInputProps.onBtw`. */
+  onBtw?: (question: string) => Promise<boolean>
+  /** The session's newest `/btw` side question, for the strip under the
+   *  composer. `null` renders nothing (the common case). */
   onQueueReorder?: (items: QueuedMessage[]) => void
   onQueueEdit?: (id: string) => void
   onQueueDelete?: (id: string) => void
@@ -148,6 +152,9 @@ interface ConversationShellProps {
   isEditingQueueItem?: boolean
   onSaveQueueEdit?: (draft: PromptDraft) => void
   onCancelQueueEdit?: () => void
+  /** Steer the queue's head item from an Enter on an empty composer; threaded
+   *  straight through to the composer. See `ChatInputProps.onSteerQueueHead`. */
+  onSteerQueueHead?: () => void
   /** Send the draft into the RUNNING turn over the session's live-feedback
    *  channel. Present only for sessions with a working delivery channel;
    *  threaded straight through to the composer. `blocks` carries the full
@@ -227,6 +234,7 @@ export function ConversationShell({
   showActiveFlow,
   queue,
   onEnqueue,
+  onBtw,
   onQueueReorder,
   onQueueEdit,
   onQueueDelete,
@@ -237,6 +245,7 @@ export function ConversationShell({
   isEditingQueueItem,
   onSaveQueueEdit,
   onCancelQueueEdit,
+  onSteerQueueHead,
   onSteer,
   steerChannel,
   topBanner,
@@ -365,6 +374,7 @@ export function ConversationShell({
               showActiveFlow={showActiveFlow}
               queue={queue}
               onEnqueue={onEnqueue}
+              onBtw={onBtw}
               onQueueReorder={onQueueReorder}
               onQueueEdit={onQueueEdit}
               onQueueDelete={onQueueDelete}
@@ -375,6 +385,7 @@ export function ConversationShell({
               isEditingQueueItem={isEditingQueueItem}
               onSaveQueueEdit={onSaveQueueEdit}
               onCancelQueueEdit={onCancelQueueEdit}
+              onSteerQueueHead={onSteerQueueHead}
               onSteer={onSteer}
               steerChannel={steerChannel}
               onAddFeedback={onAddFeedback}

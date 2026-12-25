@@ -24,7 +24,7 @@
 | fix/personal-agent-aux-path | Windows 兼容的个人助理侧栏目录 | 无 | 已随上游同步合入 |
 | feat/windows-server-self-update | Windows 服务器版原地自更新（rename 交换 + spawn 重启 + 端口交接） | [#1462](https://github.com/spacering-net/codeg/pull/1462) 已合并 | 已并入上游 0.55.0（含上游后续的回滚加固），fork 分支已删；自 custom 0.54.1 起 Windows 服务器版可原地自更新 |
 
-| fix/mcp-tool-contracts | MCP 工具参数说明、任务长度校验和提问结果 | 待审核 | 已合入 custom，独立上游修复基于 b024e43d8 |
+| fix/mcp-tool-contracts | MCP 工具参数说明、任务长度校验和提问结果 | [#1592](https://github.com/spacering-net/codeg/pull/1592) open | 已合入 custom，独立上游修复基于 b024e43d8 |
 | fix/custom-mcp-contracts | 独立会话、消息回执、项目知识写入校验和工具清单 | 无 | 已合入 custom，包含上游修复分支 |
 
 ### 未合入 release/custom

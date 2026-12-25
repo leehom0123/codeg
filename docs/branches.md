@@ -2,7 +2,7 @@
 
 开发基准、冲突处理和发布版本规则见 [AGENTS.md](../AGENTS.md#分支与发布)。`origin` 指上游 `spacering-net/codeg`，`fork` 指 `leehom0123/codeg`。
 
-状态截至 2026-12-25（已同步上游 v0.60.0 并发 custom 0.60.1；0.59.1 已发布）。"自有提交"指不属于上游 main 的提交数。2026-12-24 全部功能分支重切到上游 0.59.0（基底 61ad987e4）：diff 只含各自功能；协作线四个拆分 PR（#1207/#1302/#1303/#1304）关闭，合并为新 PR #1575。桌面与服务器更新源均已指向 fork（tauri.conf.json endpoints、version.rs 常量），custom 的 latest.json 发布在 fork。上游新发布由 watch-upstream.yml 每 6 小时检测并开 issue 报告，不自动合并。
+状态截至 2026-12-25（已同步上游 v0.60.0 并发 custom 0.60.1；0.59.1 已发布）。"自有提交"指不属于上游 main 的提交数。2026-12-24 全部功能分支重切到上游 0.59.0（基底 61ad987e4）：diff 只含各自功能；协作线四个拆分 PR（#1207/#1302/#1303/#1304）关闭，合并为新 PR #1575。桌面与服务器更新源均已指向 fork（tauri.conf.json endpoints、version.rs 常量），custom 的 latest.json 发布在 fork。上游新发布由 Codeg 自动化每小时检测，命中后评估定制清单、合入 release/custom、全量验证、打包发布（仓库不自带检测工作流）。
 
 ### 已合入 release/custom
 

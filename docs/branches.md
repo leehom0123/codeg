@@ -2,13 +2,13 @@
 
 开发基准、冲突处理和发布版本规则见 [AGENTS.md](../AGENTS.md#分支与发布)。`origin` 指上游 `spacering-net/codeg`，`fork` 指 `leehom0123/codeg`。
 
-状态截至 2026-12-24（已同步上游 v0.59.0；custom 0.58.3 已发布，0.59.1 打包中）。"自有提交"指不属于上游 main 的提交数。2026-12-24 全部功能分支重切到上游 0.59.0（基底 61ad987e4）：diff 只含各自功能；协作线四个拆分 PR（#1207/#1302/#1303/#1304）关闭，合并为新 PR #1575。
+状态截至 2026-12-25（已同步上游 v0.60.0 并发 custom 0.60.1；0.59.1 已发布）。"自有提交"指不属于上游 main 的提交数。2026-12-24 全部功能分支重切到上游 0.59.0（基底 61ad987e4）：diff 只含各自功能；协作线四个拆分 PR（#1207/#1302/#1303/#1304）关闭，合并为新 PR #1575。桌面与服务器更新源均已指向 fork（tauri.conf.json endpoints、version.rs 常量），custom 的 latest.json 发布在 fork。上游新发布由 watch-upstream.yml 每 6 小时检测并开 issue 报告，不自动合并。
 
 ### 已合入 release/custom
 
 | 分支 | 用途 | 上游 PR | 备注 |
 |---|---|---|---|
-| feat/btw-side-question | 会话旁路提问 | [#1251](https://github.com/spacering-net/codeg/pull/1251) open | 已合入 |
+| feat/btw-side-question | 会话旁路提问 | [#1251](https://github.com/spacering-net/codeg/pull/1251) open | 已合入；0.60.1 起侧问作为独立顶层会话列出（不再挂父会话下，8f0523413），存量行不变 |
 | feat/enter-steer-f2-rename | 回车转向排队消息、F2 重命名 | [#1208](https://github.com/spacering-net/codeg/pull/1208) open | 已合入 |
 | feat/live-output-auto-reload | 输出文件实时自动重载 | [#775](https://github.com/spacering-net/codeg/pull/775) open | 已合入 |
 | fix/sidebar-subsession-disclosure | 子会话折叠箭头配色修复 | [#1122](https://github.com/spacering-net/codeg/pull/1122) open | 已合入 custom；上游 PR 仍开着 |
@@ -43,7 +43,7 @@
 ## 维护规则
 
 - 自 2026-12-04 起不再向 `spacering-net/codeg` 提交或更新 PR，功能只经 `release/custom` 交付。表中的"上游 PR"链接与状态停留在最后一次记录，仅作历史索引。
-- fork 的 GitHub Actions 仅保留 `build-custom.yml`（推送 `release/custom` 即打包）；`sync-upstream.yml` 等其余工作流已于 2026-12-22 停用，上游同步改为手动：本地 merge `origin/main` 后推送。
+- fork 的 GitHub Actions 启用 `build-custom.yml`（推送 `release/custom` 即打包）与 `watch-upstream.yml`（每 6 小时检测上游新发布，开 issue 报告重叠文件与发布说明，由人决定何时集成）；`sync-upstream.yml` 的自动合并自 2026-12-22 停用。
 - 新建开发分支：在"未合入"表中加一行，写清用途。
 - 分支合入后移到「已合入」表并记录版本。放弃的分支在备注里记录。
 - 每次完成上游同步后：更新"状态截至"日期，并按需修正"自有提交"数。

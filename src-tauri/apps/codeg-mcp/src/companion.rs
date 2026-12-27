@@ -5113,7 +5113,7 @@ fn render_session_summary_text(o: &Value) -> String {
         if o.get("children_truncated").and_then(Value::as_bool) == Some(true) {
             out.push_str("Additional children omitted (limit 200).\n");
         }
-        out.push_str("Use get_delegation_status for detailed task reports.\n");
+        out.push_str("For poll tasks or requested progress, use get_delegation_status.\n");
     }
     if let Some(note) = s("note") {
         out.push_str(&format!("Note: {note}\n"));
@@ -6047,7 +6047,11 @@ mod tests {
             .iter()
             .find(|tool| tool["name"] == "delegate_to_agent")
             .unwrap();
-        assert!(delegate["inputSchema"]["properties"]["notify_mode"].is_object());
+        let notify = &delegate["inputSchema"]["properties"]["notify_mode"];
+        assert_eq!(notify["default"], "poll");
+        let guidance = notify["description"].as_str().unwrap();
+        assert!(guidance.contains("end your turn"));
+        assert!(guidance.contains("poll (default): collect with get_delegation_status"));
         assert!(delegate["inputSchema"]["properties"]["follow"].is_object());
         let refused = unwrap_respond(dispatch_for_test(r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delegate_to_agent","arguments":{"agent_type":"codex","task":"x","notify_mode":"deliver"}}}"#).await);
         assert_eq!(refused.error.unwrap().code, -32602);

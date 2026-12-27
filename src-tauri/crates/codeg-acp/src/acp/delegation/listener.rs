@@ -1325,8 +1325,7 @@ impl DelegationListener {
                     }
                 };
                 report.message = Some(format!(
-                    "{how} It cannot reply to it; its result shows how it was taken. \
-                     Collect the result with get_delegation_status as before."
+                    "{how} The child cannot reply to steering. Its result follows the original notification mode."
                 ));
                 report
             }

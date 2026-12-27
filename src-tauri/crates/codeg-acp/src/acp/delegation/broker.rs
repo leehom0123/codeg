@@ -951,7 +951,7 @@ fn running_ack(
     // surface the MCP `content` text (not `structuredContent`) — without it the
     // LLM couldn't call get_delegation_status / cancel_delegation.
     let instructions = if deliver_first_result {
-        "Codeg will send the result back to this session. Finish your current turn after starting your tasks so their replies can arrive. Status and cancellation remain available."
+        "deliver: end this turn after dispatch. Codeg sends the result in a new turn. No need to poll or read child history."
     } else {
         "Call get_delegation_status with this id in the task_ids array (optionally wait_ms) to collect the result, or cancel_delegation to stop it."
     };
@@ -1209,9 +1209,8 @@ fn attach_blocked(report: &mut DelegationTaskReport, blocked: BlockedOn) {
     // as `running_ack`'s "call get_delegation_status with this id". Keep it in
     // step with the tool description in `tool_schema.json`.
     report.message = Some(format!(
-        "Running.\n{BLOCKED_LINE_PREFIX} {what}\nThe sub-agent is parked until \
-         a human answers in Codeg — it is not making progress. Tell the user, \
-         then wait again."
+        "Running.\n{BLOCKED_LINE_PREFIX} {what}\nTell the user what needs their answer in Codeg. \
+         Wait again only in poll mode."
     ));
     report.blocked_on = Some(blocked);
 }
@@ -4782,9 +4781,7 @@ impl DelegationBroker {
                         Some(r.child_conversation_id),
                         Some(r.agent_type),
                         "the task is still running — resume only applies to a \
-                         canceled or interrupted task. Poll it with \
-                         get_delegation_status (or stop it with cancel_delegation) \
-                         instead.",
+                         canceled or interrupted task. Use cancel_delegation to stop it.",
                     ).with_assistant(r.assistant.as_ref())))
                 }
             } else {
@@ -10835,6 +10832,16 @@ mod tests {
             "ack message must embed the literal task_id, got {:?}",
             report.message
         );
+    }
+
+    #[test]
+    fn deliver_ack_preserves_cursor_identity_and_promises_a_new_turn() {
+        let report = running_ack("task-xyz".into(), 42, AgentType::Codex, true);
+        let message = report.message.unwrap();
+        assert!(message.starts_with("Delegation successful. task_id=task-xyz."));
+        assert!(message.contains("end this turn after dispatch"));
+        assert!(message.contains("in a new turn"));
+        assert!(!message.contains("get_delegation_status"));
     }
 
     /// Previews and cached text must stay within their advertised BYTE caps

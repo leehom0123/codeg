@@ -33,6 +33,7 @@
 
 | 分支 | 用途 | 上游 PR | 自有提交 | 备注 |
 |---|---|---|---|---|
+| fix/custom-delegation-guidance | 区分 MCP 委派的主动查询和自动回传 | 无 | 1 | 本地修订工具说明和回执，保留 poll 默认值和状态查询接口 |
 | feat/acp-close-session-on-disconnect | ACP 断连时关闭 agent 侧会话 | [#1030](https://github.com/spacering-net/codeg/pull/1030) open | 1 | 上游仍未实现，保留待定 |
 | feat/acp-delete-session-on-disconnect | 删除会话时丢弃 agent 侧会话 | [#1031](https://github.com/spacering-net/codeg/pull/1031) open | 2 | 建立在 close 分支之上，先合 close |
 | feat/codeg-static-dir | CODEG_STATIC_DIR 加载 web 静态目录 | [#829](https://github.com/spacering-net/codeg/pull/829) open | 2 | 已淘汰：上游 main 已自行实现同一环境变量（bin/codeg_server.rs），fork 远端分支已删 |

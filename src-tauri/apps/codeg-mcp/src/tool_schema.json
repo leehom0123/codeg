@@ -196,7 +196,7 @@
   },
   {
     "name": "get_session_info",
-    "description": "Look up a codeg session, e.g. `[Fix auth](codeg://session/214)`: title, agent, status, folder, branch, model, usage, and optionally recent messages (unchanged ones omitted unless refresh). Also lists delegation children. Read-only; a gone session returns found: false.",
+    "description": "Read an existing session by ID, including metadata, recent messages and delegation children. Use refresh=true to include unchanged messages.",
     "inputSchema": {
       "type": "object",
       "required": ["session_id"],
@@ -2600,7 +2600,7 @@
   },
   {
     "name": "list_sessions",
-    "description": "List sessions newest first. parent_conversation_id identifies a child’s parent. Filter by current_folder or folder_id. Pass next_offset as offset.",
+    "description": "Find sessions by title, folder or agent, newest first. Returns conversation_id and parent_conversation_id. Use current_folder or folder_id. Pass next_offset as offset.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2648,7 +2648,7 @@
       "properties": {
         "agent_type": {
           "type": "string",
-          "description": "Omit for the current agent. For Codex models, use codex and select the model in config_values."
+          "description": "Agent type, defaulting to the current agent. For Codex models use codex. Personal assistant IDs apply only to delegation."
         },
         "title": {
           "type": "string",
@@ -2709,7 +2709,8 @@
       "properties": {
         "conversation_id": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "description": "Existing conversation ID from list_sessions or a session link."
         },
         "message": {
           "type": "string",

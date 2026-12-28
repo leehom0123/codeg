@@ -755,7 +755,7 @@ pub async fn dispatch_line(
                 "instructions": match (ctx.features.session_messaging, ctx.features.delegation) {
                     (true, true) => "Use create_session when asked to open a session or send work to a named model in its own session. Use send_to_session for an existing session and delegate_to_agent for a child task.",
                     (true, false) => "Use create_session to open a new Codeg session and send_to_session to message an existing one.",
-                    (false, true) => "Use delegate_to_agent for a child task in a linked session.",
+                    (false, true) => "Session messaging is off. Use delegate_to_agent for a child task in a linked session.",
                     (false, false) => "Codeg workspace tools.",
                 },
             }),
@@ -5303,12 +5303,18 @@ mod tests {
         let result = resp.result.unwrap();
         assert_eq!(result["protocolVersion"], "2024-11-05");
         assert_eq!(result["serverInfo"]["name"], "codeg-mcp");
-        assert!(!result["instructions"].as_str().unwrap().contains("create_session"));
+        let instructions = result["instructions"].as_str().unwrap();
+        assert!(instructions.contains("Session messaging is off"));
+        assert!(!instructions.contains("create_session"));
+        assert!(!instructions.contains("send_to_session"));
         let enabled = unwrap_respond(dispatch_with_features(
             CompanionFeatures { session_messaging: true, ..BOTH },
             line,
         ).await).result.unwrap();
-        assert!(enabled["instructions"].as_str().unwrap().contains("create_session"));
+        let instructions = enabled["instructions"].as_str().unwrap();
+        assert!(instructions.contains("create_session"));
+        assert!(instructions.contains("send_to_session"));
+        assert!(instructions.contains("delegate_to_agent"));
     }
 
     #[tokio::test]

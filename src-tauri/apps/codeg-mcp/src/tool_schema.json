@@ -143,7 +143,7 @@
   },
   {
     "name": "ask_user_question",
-    "description": "Ask 1–4 questions with 2–4 options each. Label the first option (Recommended) if appropriate. Other is automatic. Execute the answer. Do not call again to confirm.",
+    "description": "Ask 1-4 questions with 2-4 distinct options each. Label the first (Recommended) when appropriate. Codeg adds Other. Execute the answer. Do not call again to confirm.",
     "inputSchema": {
       "type": "object",
       "required": ["questions"],
@@ -1639,7 +1639,7 @@
         "quote": {
           "type": "string",
           "maxLength": 1000,
-          "description": "Quote the owner's line you act on."
+          "description": "Quote the owner's words from this turn, or set suggest=true with a reason."
         },
         "suggest": {
           "type": "boolean",
@@ -1734,7 +1734,7 @@
         "quote": {
           "type": "string",
           "maxLength": 1000,
-          "description": "Quote the owner's line you act on."
+          "description": "Quote the owner's words from this turn, or set suggest=true with a reason."
         },
         "suggest": {
           "type": "boolean",
@@ -1842,7 +1842,7 @@
         "quote": {
           "type": "string",
           "maxLength": 1000,
-          "description": "Quote the owner's line you act on."
+          "description": "Quote the owner's words from this turn, or set suggest=true with a reason."
         },
         "reason": {
           "type": "string",
@@ -2780,7 +2780,8 @@
           "type": "array",
           "items": {
             "type": "integer"
-          }
+          },
+          "description": "Blocking task IDs. Use [] to clear."
         },
         "ids": {
           "type": "array",

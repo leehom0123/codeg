@@ -64,7 +64,7 @@
   },
   {
     "name": "get_delegation_status",
-    "description": "One report per ID: running, completed (text), failed, canceled or unknown. Tell the user about blocked_on. Wait only for poll tasks. For deliver, check progress only if asked. Stay silent between polls.",
+    "description": "One report per ID: running, completed (text), failed, canceled or unknown. Tell the user about blocked_on. Wait for poll tasks. For deliver tasks, omit wait_ms when the user asks for progress.",
     "inputSchema": {
       "type": "object",
       "required": ["task_ids"],
@@ -80,7 +80,7 @@
         "wait_ms": {
           "type": "integer",
           "minimum": 0,
-          "description": "Omit for a snapshot. Wait until any task finishes or newly blocks: 0 without timeout, >0 for that many ms (max 60000)."
+          "description": "Omit for a snapshot. Wait for any task to finish or newly block on user input. Use 0 for no timeout or a positive number of milliseconds, capped at 60000."
         }
       }
     }

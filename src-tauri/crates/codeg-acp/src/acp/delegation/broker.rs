@@ -951,7 +951,7 @@ fn running_ack(
     // surface the MCP `content` text (not `structuredContent`) — without it the
     // LLM couldn't call get_delegation_status / cancel_delegation.
     let instructions = if deliver_first_result {
-        "deliver: end this turn after dispatch. Codeg sends the result in a new turn. No need to poll or read child history."
+        "deliver: End your turn after dispatch. Codeg sends the result in a new turn."
     } else {
         "Call get_delegation_status with this id in the task_ids array (optionally wait_ms) to collect the result, or cancel_delegation to stop it."
     };
@@ -1210,7 +1210,7 @@ fn attach_blocked(report: &mut DelegationTaskReport, blocked: BlockedOn) {
     // step with the tool description in `tool_schema.json`.
     report.message = Some(format!(
         "Running.\n{BLOCKED_LINE_PREFIX} {what}\nTell the user what needs their answer in Codeg. \
-         Wait again only in poll mode."
+         For poll tasks, wait again after notifying the user."
     ));
     report.blocked_on = Some(blocked);
 }
@@ -10839,7 +10839,7 @@ mod tests {
         let report = running_ack("task-xyz".into(), 42, AgentType::Codex, true);
         let message = report.message.unwrap();
         assert!(message.starts_with("Delegation successful. task_id=task-xyz."));
-        assert!(message.contains("end this turn after dispatch"));
+        assert!(message.contains("End your turn after dispatch"));
         assert!(message.contains("in a new turn"));
         assert!(!message.contains("get_delegation_status"));
     }

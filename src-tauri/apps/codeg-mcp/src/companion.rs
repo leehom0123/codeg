@@ -752,6 +752,12 @@ pub async fn dispatch_line(
                     "version": env!("CARGO_PKG_VERSION"),
                 },
                 "capabilities": { "tools": {} },
+                "instructions": match (ctx.features.session_messaging, ctx.features.delegation) {
+                    (true, true) => "Use create_session when asked to open a session or send work to a named model in its own session. Use send_to_session for an existing session and delegate_to_agent for a child task.",
+                    (true, false) => "Use create_session to open a new Codeg session and send_to_session to message an existing one.",
+                    (false, true) => "Use delegate_to_agent for a child task in a linked session.",
+                    (false, false) => "Codeg workspace tools.",
+                },
             }),
         )),
         "tools/list" => {
@@ -785,33 +791,26 @@ pub async fn dispatch_line(
             if !ctx.features.session_messaging {
                 if let Some(list) = tools.as_array_mut() {
                     for tool in list {
-                        if tool["name"] == "delegate_to_agent" {
-                            if let Some(properties) =
-                                tool["inputSchema"]["properties"].as_object_mut()
-                            {
-                                properties.remove("notify_mode");
-                                properties.remove("follow");
+                        match tool["name"].as_str() {
+                            Some("delegate_to_agent") => {
+                                tool["description"] = json!("Assign a self-contained subtask to a child agent in a linked session. Collect the result by task_id with get_delegation_status.");
+                                if let Some(properties) =
+                                    tool["inputSchema"]["properties"].as_object_mut()
+                                {
+                                    properties.remove("notify_mode");
+                                    properties.remove("follow");
+                                }
                             }
+                            Some("get_delegation_status") => {
+                                tool["description"] = json!("Read tasks[] by task_id. Wait on running tasks and report blocked_on to the user.");
+                            }
+                            _ => {}
                         }
                     }
                 }
             }
             if ctx.features.personal_agent {
                 offer_for_on_ask(&mut tools);
-            }
-            if !ctx.features.session_messaging {
-                if let Some(list) = tools.as_array_mut() {
-                    for tool in list {
-                        if tool["name"] == "delegate_to_agent" {
-                            if let Some(properties) =
-                                tool["inputSchema"]["properties"].as_object_mut()
-                            {
-                                properties.remove("notify_mode");
-                                properties.remove("follow");
-                            }
-                        }
-                    }
-                }
             }
             remove_disabled_agents_from_delegate_enum(&mut tools, &ctx.disabled_agents);
             append_custom_agents_to_creation_tools(&mut tools, &ctx.custom_agents);
@@ -960,15 +959,11 @@ async fn fetch_assistant_roster(ctx: &CompanionContext) -> Option<Vec<AssistantR
 /// Sentence appended to `delegate_to_agent`'s description (a listener from
 /// before the owner's assistants): how an assistant mention looks, and what
 /// to do with one.
-pub(crate) const ASSISTANT_MENTION_SENTENCE: &str = " A user-defined assistant's mention — \
-`@Name` or `[@Name](codeg://assistant/<number>)` — likewise asks you to delegate to it: pass \
-`assistant_id` (the number) and omit `agent_type`.";
+pub(crate) const ASSISTANT_MENTION_SENTENCE: &str = " To delegate to `@Name` or `[@Name](codeg://assistant/<number>)`, pass `assistant_id` and omit `agent_type`.";
 
 /// The same, once the listener takes `bot`: the owner's assistants are named
 /// by uid, an old `codeg://assistant/<number>` link still by its number.
-pub(crate) const BOT_MENTION_SENTENCE: &str = " A mention of one of the user's assistants — \
-`@Name` or `[@Name](codeg://bot/<uid>)` — likewise asks you to delegate to it: pass `bot` (the \
-uid) and omit `agent_type` (an older `codeg://assistant/<number>` link: pass `assistant_id`).";
+pub(crate) const BOT_MENTION_SENTENCE: &str = " To delegate to `@Name` or `[@Name](codeg://bot/<uid>)`, pass `bot` (uid) and omit `agent_type`. For legacy `codeg://assistant/<number>` use `assistant_id`.";
 
 /// Prefix put on `agent_type`'s description once `bot` exists.
 pub(crate) const AGENT_TYPE_UNLESS_BOT: &str = "Required unless `bot` (or `assistant_id`) is given. ";
@@ -5308,6 +5303,12 @@ mod tests {
         let result = resp.result.unwrap();
         assert_eq!(result["protocolVersion"], "2024-11-05");
         assert_eq!(result["serverInfo"]["name"], "codeg-mcp");
+        assert!(!result["instructions"].as_str().unwrap().contains("create_session"));
+        let enabled = unwrap_respond(dispatch_with_features(
+            CompanionFeatures { session_messaging: true, ..BOTH },
+            line,
+        ).await).result.unwrap();
+        assert!(enabled["instructions"].as_str().unwrap().contains("create_session"));
     }
 
     #[tokio::test]
@@ -6029,6 +6030,12 @@ mod tests {
             .unwrap();
         assert!(delegate["inputSchema"]["properties"]["notify_mode"].is_null());
         assert!(delegate["inputSchema"]["properties"]["follow"].is_null());
+        for tool in without["tools"].as_array().unwrap() {
+            if matches!(tool["name"].as_str(), Some("delegate_to_agent" | "get_delegation_status")) {
+                assert!(!tool["description"].as_str().unwrap().contains("deliver"));
+            }
+            assert_ne!(tool["name"], "create_session");
+        }
         let with = unwrap_respond(
             dispatch_with_features(
                 CompanionFeatures {
@@ -6047,6 +6054,11 @@ mod tests {
             .iter()
             .find(|tool| tool["name"] == "delegate_to_agent")
             .unwrap();
+        assert!(delegate["description"].as_str().unwrap().contains("child agent"));
+        assert!(with["tools"].as_array().unwrap().iter().any(|tool|
+            tool["name"] == "create_session"
+                && tool["description"].as_str().unwrap().contains("Open a new independent Codeg session")
+        ));
         let notify = &delegate["inputSchema"]["properties"]["notify_mode"];
         assert_eq!(notify["default"], "poll");
         let guidance = notify["description"].as_str().unwrap();
@@ -6095,7 +6107,7 @@ mod tests {
     /// Issue #861: the description used to say "Call it proactively" with no
     /// negative constraint, which is the safe exit a looping model takes.
     #[tokio::test]
-    async fn check_user_feedback_description_forbids_repeated_empty_calls() {
+    async fn check_user_feedback_description_sets_checkpoints() {
         let resp = unwrap_respond(
             dispatch_with_features(
                 FEEDBACK_ONLY,
@@ -6108,8 +6120,8 @@ mod tests {
             .unwrap()
             .to_ascii_lowercase();
         assert!(
-            desc.contains("do not call") || desc.contains("never call"),
-            "description must forbid another call after an empty result, got {desc}"
+            desc.contains("continue your work") && desc.contains("next checkpoint"),
+            "description must direct the agent back to work until the next checkpoint, got {desc}"
         );
         assert!(
             desc.contains("no feedback") || desc.contains("empty"),

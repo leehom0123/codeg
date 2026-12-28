@@ -955,7 +955,9 @@ fn running_ack(
     } else {
         "Call get_delegation_status with this id in the task_ids array (optionally wait_ms) to collect the result, or cancel_delegation to stop it."
     };
-    let message = format!("Delegation successful. task_id={call_id}. {instructions}");
+    let message = format!(
+        "Delegation successful. task_id={call_id}. Child session {child_conversation_id}. {instructions}"
+    );
     DelegationTaskReport {
         task_id: Some(call_id),
         status: TaskStatus::Running,

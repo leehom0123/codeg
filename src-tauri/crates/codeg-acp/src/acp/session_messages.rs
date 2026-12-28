@@ -140,6 +140,21 @@ fn current_permission_mode(options: &[SessionConfigOptionInfo]) -> Option<&str> 
     })
 }
 
+fn validate_session_mode(
+    same_agent: bool,
+    mode: Option<&str>,
+    modes: &[super::delegation::models::PermissionMode],
+) -> Result<(), String> {
+    if modes.is_empty() || modes.iter().any(|m| Some(m.mode_id.as_str()) == mode) {
+        return Ok(());
+    }
+    if same_agent {
+        return Err("Cannot inherit a valid permission mode. Check the current session's mode before retrying.".into());
+    }
+    let ids: Vec<_> = modes.iter().map(|m| &m.mode_id).collect();
+    Err(format!("Choose a mode_id from list_agent_options: {ids:?}"))
+}
+
 impl SessionCreator {
     pub(crate) async fn inherited_mode_id(
         &self,
@@ -170,13 +185,14 @@ impl SessionCreator {
         let Some((caller_state, emitter)) = self.manager.get_state_and_emitter(caller).await else {
             return Err("creator connection is unavailable".into());
         };
-        let (sender, agent_type, mode) = {
+        let (sender, agent_type, mode, same_agent) = {
             let caller = caller_state.read().await;
             let sender = caller
                 .conversation_id
                 .ok_or("creator has no active conversation")?;
             let agent_type = request.agent_type.unwrap_or(caller.agent_type);
-            let mode = if agent_type == caller.agent_type {
+            let same_agent = agent_type == caller.agent_type;
+            let mode = if same_agent {
                 let current =
                     current_permission_mode(caller.config_options.as_deref().unwrap_or_default())
                         .or(caller.current_mode.as_deref());
@@ -191,7 +207,7 @@ impl SessionCreator {
             } else {
                 request.mode_id.clone()
             };
-            (sender, agent_type, mode)
+            (sender, agent_type, mode, same_agent)
         };
         let mut defaults = agent_defaults.get(&agent_type).cloned().unwrap_or_default();
         defaults.mode_id.clone_from(&mode);
@@ -257,13 +273,7 @@ impl SessionCreator {
             options
         };
         validate_create_option_ids(&options.config_options, &request.config_values)?;
-        let modes = permission_modes(&options);
-        if !modes.is_empty()
-            && !modes.iter().any(|m| Some(m.mode_id.as_str()) == mode.as_deref())
-        {
-            let ids: Vec<_> = modes.iter().map(|m| &m.mode_id).collect();
-            return Err(format!("Choose a mode_id from list_agent_options: {ids:?}"));
-        }
+        validate_session_mode(same_agent, mode.as_deref(), &permission_modes(&options))?;
         defaults.config_values.extend(request.config_values.clone());
         let git_branch = if folder.kind == FolderKind::Chat {
             None
@@ -861,6 +871,22 @@ async fn finish(
 mod batch_tests {
     use super::*;
     use chrono::Utc;
+
+    #[test]
+    fn session_modes_distinguish_inheritance_from_selection() {
+        let modes = [super::super::delegation::models::PermissionMode {
+            mode_id: "safe".into(),
+            name: "Safe".into(),
+        }];
+        for mode in [None, Some("old")] {
+            let error = validate_session_mode(true, mode, &modes).unwrap_err();
+            assert!(error.contains("inherit"));
+            assert!(validate_session_mode(false, mode, &modes).unwrap_err().contains("safe"));
+        }
+        assert!(validate_session_mode(true, Some("safe"), &modes).is_ok());
+        assert!(validate_session_mode(false, Some("safe"), &modes).is_ok());
+        assert!(validate_session_mode(true, None, &[]).is_ok());
+    }
 
     fn row(id: i32, mode: &str, message: &str) -> session_message::Model {
         session_message::Model {

@@ -1086,10 +1086,6 @@ impl DelegationListener {
             Ok((conversation_id, message_id)) => {
                 let mut result = self.message_receipt(&creator.db, &message_id).await;
                 result["conversation_id"] = serde_json::json!(conversation_id);
-                if result["error"].is_null() {
-                    result["automatic_reply"] = serde_json::json!(true);
-                    result["note"] = serde_json::json!(WAIT_FOR_REPLY);
-                }
                 result
             }
             Err(error) => serde_json::json!({"error": error}),
@@ -1104,9 +1100,19 @@ impl DelegationListener {
             .one(db)
             .await
         {
-            Ok(Some(row)) => serde_json::json!({
-                "message_id": message_id, "status": row.status, "error": row.error
-            }),
+            Ok(Some(row)) => {
+                let mut result = serde_json::json!({
+                    "message_id": message_id, "status": row.status, "error": row.error
+                });
+                if row.reply_back
+                    && row.error.is_none()
+                    && matches!(row.status.as_str(), "queued" | "in_flight")
+                {
+                    result["automatic_reply"] = serde_json::json!(true);
+                    result["note"] = serde_json::json!(WAIT_FOR_REPLY);
+                }
+                result
+            }
             _ => serde_json::json!({
                 "message_id": message_id, "status": "unknown",
                 "error": "Message was queued but its status is unavailable. Check the session before retrying."
@@ -1320,7 +1326,13 @@ impl DelegationListener {
                         "Sent into the sub-agent's running turn; its agent confirms receipt \
                          only later."
                     }
-                    FeedbackStatus::Delivered | FeedbackStatus::Failed => {
+                    FeedbackStatus::Failed => {
+                        return not_steered_report(
+                            report,
+                            item.delivery_error.as_deref().unwrap_or("steering failed."),
+                        );
+                    }
+                    FeedbackStatus::Delivered => {
                         "Delivered into the sub-agent's running turn."
                     }
                 };
@@ -3670,6 +3682,17 @@ mod tests {
                 format!("{PARENT_STEER_HEAD} use the v2 API")
             )]
         );
+    }
+
+    #[tokio::test]
+    async fn steer_task_reports_delivery_failure() {
+        let feedback = Arc::new(StubFeedback::default());
+        *feedback.steer_status.lock().await = Some(FeedbackStatus::Failed);
+        let (_broker, listener, task_id) = steer_fixture(feedback).await;
+        let out = steer_over_listener(listener, "tok", &task_id, "change the plan").await;
+        assert_eq!(out["status"], "running");
+        assert!(out["message"].as_str().unwrap().starts_with("Not delivered:"));
+        assert!(!out["error_code"].is_null());
     }
 
     #[tokio::test]

@@ -755,9 +755,8 @@ pub async fn dispatch_line(
                 "instructions": match (ctx.features.session_messaging, ctx.features.delegation) {
                     (true, delegation) => {
                         let mut guidance = String::from(
-                            "For a new independent session, including work for a named model in its own session, \
-                             call get_current_session, list_agent_options for the target agent, then create_session. \
-                             Keep the current agent unless asked to switch. Use send_to_session only for a known existing recipient."
+                            "Use create_session for a new independent session, including a named model in its own session. \
+                             Keep your agent unless asked to switch. Use send_to_session only for a known existing recipient."
                         );
                         if delegation {
                             guidance.push_str(" Use delegate_to_agent for a child task.");
@@ -5352,8 +5351,6 @@ mod tests {
         ).await).result.unwrap();
         let instructions = enabled["instructions"].as_str().unwrap();
         assert!(instructions.contains("named model"));
-        assert!(instructions.contains("get_current_session"));
-        assert!(instructions.contains("list_agent_options"));
         assert!(instructions.contains("create_session"));
         assert!(instructions.contains("send_to_session"));
         assert!(instructions.contains("delegate_to_agent"));
@@ -6316,6 +6313,10 @@ mod tests {
             .find(|tool| tool["name"] == "list_agent_options").unwrap();
         let slug = options["inputSchema"]["properties"]["agent_type"]["description"].as_str().unwrap();
         assert!(slug.contains("get_current_session") && slug.contains("assistant"));
+        let description = create["description"].as_str().unwrap();
+        let (_, after_current) = description.split_once("get_current_session").unwrap();
+        assert!(after_current.contains("list_agent_options"));
+        assert!(description.contains("end your turn") && description.contains("before retrying"));
         let fields = &create["inputSchema"]["properties"];
         let config = fields["config_values"]["description"].as_str().unwrap();
         assert!(config.contains("config_keys") && !config.contains("effort"));

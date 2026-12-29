@@ -2574,14 +2574,14 @@
   },
   {
     "name": "list_agent_options",
-    "description": "List the target agent's models, reasoning levels and permission modes. For create_session, check config_keys and mode_id_required. For delegate_to_agent, model and reasoning are optional.",
+    "description": "List models, reasoning levels and permission modes. Check config_keys and mode_id_required for create_session. Model and reasoning are optional for delegate_to_agent.",
     "inputSchema": {
       "type": "object",
       "required": ["agent_type"],
       "properties": {
         "agent_type": {
           "type": "string",
-          "description": "Target agent slug, not a role such as assistant. For your current agent, copy agent_type from get_current_session."
+          "description": "Agent slug, not a role like assistant. For your agent, copy agent_type from get_current_session."
         }
       },
       "additionalProperties": false
@@ -2592,7 +2592,7 @@
   },
   {
     "name": "get_current_session",
-    "description": "Read your conversation_id, agent_type, live model and reasoning config_values when available, title, status, folder, parent ID and brief. Start here before creating a session. Use conversation_id to address this session via send_to_session.",
+    "description": "Read session details including agent_type, conversation_id for send_to_session and live model/reasoning config_values when available.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -2645,14 +2645,14 @@
   },
   {
     "name": "create_session",
-    "description": "Open a new independent Codeg session. Call get_current_session, then list_agent_options for the target agent. Sends the first message and returns conversation_id. End your turn for the reply on success. If an error gives a session ID, check it before retrying.",
+    "description": "Open a new independent Codeg session. First call get_current_session, then list_agent_options for the target. Sends the first message and returns conversation_id. On success end your turn for the reply. Check any session ID in an error before retrying.",
     "inputSchema": {
       "type": "object",
       "required": ["title", "message"],
       "properties": {
         "agent_type": {
           "type": "string",
-          "description": "Use the queried agent_type. Defaults to your current agent. Assistant IDs are for delegation only."
+          "description": "Use the queried slug. Defaults to your agent. Assistant IDs are for delegation only."
         },
         "title": {
           "type": "string",
@@ -2672,7 +2672,7 @@
         "mode_id": {
           "type": "string",
           "pattern": "\\S",
-          "description": "Check mode_id_required. If true, choose a listed mode_id. If false, omit it. If null, verify your agent_type first. Same agent inherits permissions across models. Other agents require a mode if offered."
+          "description": "If mode_id_required is true, pick a listed mode. If false, omit. If null, verify agent_type. Same agent inherits permissions across models. Others must pick a mode if offered."
         },
         "config_values": {
           "type": "object",
@@ -2681,7 +2681,7 @@
             "pattern": "\\S"
           },
           "maxProperties": 2,
-          "description": "Required when the target model's config_keys is nonempty. Use exactly those keys: model_option_id for the slug, reasoning_option_id for a listed level. Reuse current values only for the same agent and model."
+          "description": "Required if config_keys is nonempty. Use exactly those keys. Map model_option_id to slug and reasoning_option_id to a listed level. Reuse values only for the same agent and model."
         }
       }
     }
@@ -2706,7 +2706,7 @@
   },
   {
     "name": "send_to_session",
-    "description": "Message a known existing session, even offline. Never use as a fallback for failed creation. Check status and error. If automatic_reply is true, end your turn for the reply.",
+    "description": "Message an existing session, even offline. Never use as a fallback for failed creation. Check status and error. If automatic_reply is true, end your turn for the reply.",
     "inputSchema": {
       "type": "object",
       "required": ["conversation_id", "message", "mode", "reply"],
@@ -2714,7 +2714,7 @@
         "conversation_id": {
           "type": "integer",
           "minimum": 1,
-          "description": "Verified recipient ID from a session link, list_sessions or a creation receipt. Never guess."
+          "description": "Use a verified ID from a link, list_sessions or creation receipt. Never guess."
         },
         "message": {
           "type": "string",

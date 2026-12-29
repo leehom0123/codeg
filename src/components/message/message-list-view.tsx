@@ -2874,6 +2874,7 @@ export function MessageListView({
     rows: threadItems,
     scrollApiRef,
     coverRef: findBarRef,
+    sendSignal,
   })
 
   const selectNavEntry = navJump.select

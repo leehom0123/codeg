@@ -44,12 +44,12 @@
           "type": "string",
           "enum": ["poll", "deliver"],
           "default": "poll",
-          "description": "deliver: end your turn after dispatch. Codeg sends the first result by message. Requires session messaging. poll (default): collect with get_delegation_status."
+          "description": "poll (default): collect with get_delegation_status. deliver: end your turn after dispatch. Codeg sends the first result. Requires session messaging."
         },
         "follow": {
           "type": "boolean",
           "default": false,
-          "description": "Send later results by message in either mode, including resumed work. Requires session messaging."
+          "description": "Send later results in either mode, including resumed work. Requires session messaging."
         },
         "model": {
           "type": "string",
@@ -2604,7 +2604,7 @@
   },
   {
     "name": "list_sessions",
-    "description": "Find sessions by last update, newest first. Returns conversation_id and parent_conversation_id. Use at most one folder filter. Pass next_offset as offset.",
+    "description": "List sessions by update, newest first. Returns conversation_id and parent_conversation_id. At most one folder filter. Pass next_offset as offset.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2688,7 +2688,7 @@
   },
   {
     "name": "stop_session",
-    "description": "At the user's request, stop the current turn in your session or a directly delegated child. Returns stop_requested or idle. Queued messages remain.",
+    "description": "On user request, stop your turn or a direct child's turn. Returns stop_requested or idle. Queued messages remain.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2734,7 +2734,7 @@
   },
   {
     "name": "rename_session",
-    "description": "Set a lasting title for your session or a direct delegation child.",
+    "description": "Set a lasting title for your session or a direct child.",
     "inputSchema": {
       "type": "object",
       "required": ["title"],
@@ -2755,7 +2755,7 @@
   },
   {
     "name": "project_todo",
-    "description": "Manage the project checklist. Adding an item does not start work. List or filter by id. Add text and optional plan_id. Update by id with text, done or blocked_by. Delete by id. Reorder via ids.",
+    "description": "Shared project checklist. Add text without starting work. List all or filter by id. Patch text, done or blocked_by. Reorder with ids.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2771,7 +2771,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 500,
-          "description": "One line."
+          "description": "Nonblank. Required for add."
         },
         "plan_id": {
           "type": "string",
@@ -2792,7 +2792,7 @@
           "items": {
             "type": "integer"
           },
-          "description": "Move these distinct IDs first in the given order. Others keep their order."
+          "description": "Move distinct IDs first in order. Others keep their order."
         }
       },
       "required": ["action"],
@@ -2801,7 +2801,7 @@
   },
   {
     "name": "project_knowledge",
-    "description": "Search shared notes and plans before saving. Update confirmed decisions in place. Plans only: put Status: todo/doing/done/dropped or 状态：待执行 on the first nonblank line after # Title. Keep ## Steps and task IDs.",
+    "description": "Search shared notes/plans before saving. Update decisions in place once confirmed. Plans: first nonblank line after # Title is Status: todo/doing/done/dropped or 状态：待执行. Keep ## Steps and task IDs.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2815,11 +2815,11 @@
         },
         "enabled": {
           "type": "boolean",
-          "description": "Required for set_repo_mode. True moves this kind to .codeg/knowledge/. False copies back, keeping repo files. Active entries overwrite matching IDs."
+          "description": "set_repo_mode requires true to move this kind to .codeg/knowledge/ or false to copy back and keep repo files. Active entries overwrite matching IDs."
         },
         "query": {
           "type": "string",
-          "description": "Filter list by body text."
+          "description": "Case-insensitive body filter for list."
         },
         "offset": {
           "type": "integer",
@@ -2828,17 +2828,17 @@
         },
         "id": {
           "type": "string",
-          "description": "Required to read, update or delete. Omit to create."
+          "description": "UUID for read/delete. On save, pass id to update or omit to create."
         },
         "title": {
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "description": "Single line. Replaces the previous heading or prepends a new one."
+          "description": "One line. Replaces a matching old heading or prepends."
         },
         "body": {
           "type": "string",
-          "description": "Full replacement. Preserve unchanged text. Max 128 KiB including title."
+          "description": "Save replaces the full body. Keep unchanged text. Max 128 KiB with title."
         },
         "expected": {
           "type": "string",
@@ -2851,7 +2851,7 @@
   },
   {
     "name": "read_session_history",
-    "description": "Search or page through a session. Latest matches appear oldest first. If before is stale, omit it to restart.",
+    "description": "Page or search session history. Latest matches appear oldest first. If before is stale, omit it to restart.",
     "inputSchema": {
       "type": "object",
       "required": ["session_id"],
@@ -2868,11 +2868,11 @@
         },
         "before": {
           "type": "string",
-          "description": "Use the previous page's oldest_id to read earlier turns."
+          "description": "Previous oldest_id for earlier turns."
         },
         "query": {
           "type": "string",
-          "description": "Case-insensitive literal substring."
+          "description": "Literal substring, ignoring case."
         },
         "include_tools": {
           "type": "boolean",
@@ -2890,7 +2890,7 @@
   },
   {
     "name": "session_brief",
-    "description": "Keep context for this session. Read after compaction. Children get a copy at delegation. Write replaces all text. Apply edits in order. Each oldText must match once. Final limit: 12000 chars.",
+    "description": "Session context copied to children at delegation. Read after compaction. Write replaces all. Edits run in order. Each oldText must match once. Final limit: 12000 chars.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2928,7 +2928,7 @@
   },
   {
     "name": "session_digest",
-    "description": "Update the user's progress panel. Replace all four lists. Use stable IDs unique per list, distinct suggestion titles and distinct options per question. recommended must match an option exactly. Omit dismissedSuggestions. Strings: one nonblank line, max 300 chars.",
+    "description": "Replace all four progress panel lists. Stable IDs unique per list, distinct suggestion titles and distinct options per question. recommended must match an option exactly. Omit dismissedSuggestions. Strings: one nonblank line, max 300 chars.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -3847,6 +3847,7 @@ mod tests {
                 _call_id: &str,
             ) -> Option<ChildResumeContext> {
                 Some(ChildResumeContext {
+                    follow: false,
                     child_conversation_id: 42,
                     status: Ts::Canceled,
                     agent_type: AgentType::Codex,

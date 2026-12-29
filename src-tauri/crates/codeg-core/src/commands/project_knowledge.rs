@@ -189,6 +189,9 @@ fn execute(local: &Path, repo: &Path, request: Request) -> std::io::Result<Value
             expected,
             ..
         } => {
+            if id.is_none() && expected.is_some() {
+                return Err(invalid("An update requires the id from read along with expected"));
+            }
             let body = match requested_title {
                 Some(requested_title) => {
                     let requested_title = requested_title.trim();
@@ -624,6 +627,13 @@ mod tests {
         let file = directory.path().join("plans").join(format!("{id}.md"));
         assert_eq!(fs::read_to_string(&file).unwrap(), body);
         for request in [
+            Request::Save {
+                kind: Kind::Plan,
+                id: None,
+                title: None,
+                body: "Accidental duplicate".into(),
+                expected: Some(body.into()),
+            },
             Request::Save {
                 kind: Kind::Plan,
                 id: Some(id),

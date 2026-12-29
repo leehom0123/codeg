@@ -323,6 +323,11 @@ async fn answer(engine: &Arc<PersonalAgentEngine>, tool: &str, args: Value) -> T
             // the work as they are, the message with them as notes.
             let named = references(&args, "sources");
             if !named.is_empty() {
+                if given(&args, "intent").is_some() {
+                    return ToolOutcome::refused(
+                        "Use message and intent without sources for a review action.",
+                    );
+                }
                 let mut sources = match engine.named_inputs(&named, input.as_ref()).await {
                     Ok(s) => s,
                     Err(e) => return ToolOutcome::refused(e),

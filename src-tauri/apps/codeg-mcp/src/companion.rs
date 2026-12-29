@@ -788,24 +788,35 @@ pub async fn dispatch_line(
                 ),
                 None => all,
             };
-            if !ctx.features.session_messaging {
-                if let Some(list) = tools.as_array_mut() {
-                    for tool in list {
-                        match tool["name"].as_str() {
-                            Some("delegate_to_agent") => {
-                                tool["description"] = json!("Assign a self-contained subtask to a child agent in a linked session. Collect the result by task_id with get_delegation_status.");
-                                if let Some(properties) =
-                                    tool["inputSchema"]["properties"].as_object_mut()
-                                {
-                                    properties.remove("notify_mode");
-                                    properties.remove("follow");
-                                }
+            if let Some(list) = tools.as_array_mut() {
+                for tool in list {
+                    let guidance = match tool["name"].as_str() {
+                        Some("delegate_to_agent") if !ctx.features.session_messaging => {
+                            if let Some(properties) =
+                                tool["inputSchema"]["properties"].as_object_mut()
+                            {
+                                properties.remove("notify_mode");
+                                properties.remove("follow");
                             }
-                            Some("get_delegation_status") => {
-                                tool["description"] = json!("Read tasks[] by task_id. Wait on running tasks and report blocked_on to the user.");
-                            }
-                            _ => {}
+                            continue;
                         }
+                        _ if !ctx.features.session_messaging => continue,
+                        Some("delegate_to_agent") => {
+                            " Use this for a child agent task. For an independent session use create_session. \
+                             With deliver, end your turn after dispatch without polling."
+                        }
+                        Some("get_delegation_status") => {
+                            " Wait only for poll tasks. For deliver, end your turn. \
+                             If the user asks for progress, omit wait_ms for a snapshot."
+                        }
+                        Some("resume_delegation") => {
+                            " If the receipt says Codeg will send the result (follow=true), \
+                             end your turn without polling."
+                        }
+                        _ => continue,
+                    };
+                    if let Some(Value::String(description)) = tool.get_mut("description") {
+                        description.push_str(guidance);
                     }
                 }
             }
@@ -1104,6 +1115,21 @@ async fn build_tools_call_spawn(
     // and matching the legacy unknown-tool rejection shape.
     if !ctx.features.allows_tool(&name) {
         return LineAction::Respond(err(id, -32602, format!("unknown tool: {name}")));
+    }
+    // A misspelled target must never fall back to the caller's own conversation.
+    if matches!(name.as_str(), "stop_session" | "rename_session") {
+        let valid = arguments.as_object().is_some_and(|args| {
+            args.keys().all(|key| {
+                key == "session_id" || (name == "rename_session" && key == "title")
+            })
+        });
+        if !valid && !(arguments.is_null() && name == "stop_session") {
+            return LineAction::Respond(err(
+                id,
+                -32602,
+                format!("{name}: unexpected arguments. Use session_id to target a conversation."),
+            ));
+        }
     }
     match name.as_str() {
         "list_agent_options" => {
@@ -4476,7 +4502,7 @@ fn computer_text(arguments: &Value, tool: &str, key: &str) -> Result<String, Str
         .ok_or_else(|| format!("{tool} requires `{key}`, a string"))?;
     if text.chars().count() > MAX_ACTION_TEXT_CHARS {
         return Err(format!(
-            "{tool}: `{key}` may be at most {MAX_ACTION_TEXT_CHARS} characters; send it in pieces"
+            "{tool}: full {key} must fit within {MAX_ACTION_TEXT_CHARS} characters"
         ));
     }
     Ok(text.to_string())
@@ -5108,7 +5134,6 @@ fn render_session_summary_text(o: &Value) -> String {
         if o.get("children_truncated").and_then(Value::as_bool) == Some(true) {
             out.push_str("Additional children omitted (limit 200).\n");
         }
-        out.push_str("For poll tasks or requested progress, use get_delegation_status.\n");
     }
     if let Some(note) = s("note") {
         out.push_str(&format!("Note: {note}\n"));
@@ -5505,6 +5530,31 @@ mod tests {
         assert_eq!(agents[17], "trae");
         assert_eq!(agents[18], "command_code");
         assert_eq!(agents[19], "minimax_code");
+    }
+
+    #[tokio::test]
+    async fn session_control_rejects_unknown_target_fields() {
+        let features = CompanionFeatures::parse(Some("sessions,session_messaging"));
+        for (name, arguments) in [
+            ("stop_session", json!({"conversation_id": 7})),
+            ("rename_session", json!({"conversation_id": 7, "title": "child"})),
+            ("stop_session", json!({"session_id": 7, "id": 9})),
+        ] {
+            let request = json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": name, "arguments": arguments }
+            });
+            let response = unwrap_respond(dispatch_with_features(features, &request.to_string()).await);
+            assert_eq!(response.error.unwrap().code, -32602);
+        }
+    }
+
+    #[test]
+    fn full_value_replacement_cannot_be_split() {
+        let args = json!({"value": "x".repeat(10_001)});
+        let error = computer_text(&args, "computer_set_value", "value").unwrap_err();
+        assert!(error.contains("10000"));
+        assert!(!error.contains("pieces"));
     }
 
     #[tokio::test]
@@ -6036,9 +6086,16 @@ mod tests {
             .unwrap();
         assert!(delegate["inputSchema"]["properties"]["notify_mode"].is_null());
         assert!(delegate["inputSchema"]["properties"]["follow"].is_null());
+        let base = embedded_delegate_schema();
+        assert!(delegate["description"]
+            .as_str()
+            .unwrap()
+            .starts_with(base["description"].as_str().unwrap()));
         for tool in without["tools"].as_array().unwrap() {
-            if matches!(tool["name"].as_str(), Some("delegate_to_agent" | "get_delegation_status")) {
-                assert!(!tool["description"].as_str().unwrap().contains("deliver"));
+            if matches!(tool["name"].as_str(), Some("delegate_to_agent" | "get_delegation_status" | "resume_delegation")) {
+                let description = tool["description"].as_str().unwrap();
+                assert!(!description.contains("deliver"));
+                assert!(!description.contains("follow=true"));
             }
             assert_ne!(tool["name"], "create_session");
         }
@@ -6060,7 +6117,18 @@ mod tests {
             .iter()
             .find(|tool| tool["name"] == "delegate_to_agent")
             .unwrap();
-        assert!(delegate["description"].as_str().unwrap().contains("child agent"));
+        let description = delegate["description"].as_str().unwrap();
+        assert!(description.contains("child agent"));
+        assert!(description.starts_with(base["description"].as_str().unwrap()));
+        assert!(description.contains("end your turn after dispatch without polling"));
+        for (name, instruction) in [
+            ("get_delegation_status", "omit wait_ms for a snapshot"),
+            ("resume_delegation", "end your turn without polling"),
+        ] {
+            let tools = with["tools"].as_array().unwrap();
+            let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+            assert!(tool["description"].as_str().unwrap().contains(instruction));
+        }
         assert!(with["tools"].as_array().unwrap().iter().any(|tool|
             tool["name"] == "create_session"
                 && tool["description"].as_str().unwrap().contains("Open a new independent Codeg session")
@@ -6126,7 +6194,9 @@ mod tests {
             .unwrap()
             .to_ascii_lowercase();
         assert!(
-            desc.contains("continue your work") && desc.contains("next checkpoint"),
+            desc.contains("continue working")
+                && desc.contains("do not call again")
+                && desc.contains("next checkpoint"),
             "description must direct the agent back to work until the next checkpoint, got {desc}"
         );
         assert!(
@@ -8879,13 +8949,17 @@ mod tests {
         let tools = result["tools"].as_array().unwrap();
         let embedded: Vec<Value> = serde_json::from_str(TOOL_SCHEMA_JSON).unwrap();
         assert_eq!(tools.len(), embedded.len());
-        for list in [&embedded, tools] {
-            let total: usize = list.iter().map(|t| serde_json::to_string(t).unwrap().len()).sum();
-            assert!(
-                total <= CAP_BYTES,
-                "the codeg-mcp tool list is {total} bytes, over {CAP_BYTES}"
-            );
-        }
+        let bytes = |list: &[Value]| -> usize {
+            list.iter().map(|t| serde_json::to_vec(t).unwrap().len()).sum()
+        };
+        let embedded_bytes = bytes(&embedded);
+        let listed_bytes = bytes(tools);
+        eprintln!("embedded: {} tools, {embedded_bytes} bytes", embedded.len());
+        eprintln!("tools/list: {} tools, {listed_bytes} bytes", tools.len());
+        assert!(
+            embedded_bytes <= CAP_BYTES && listed_bytes <= CAP_BYTES,
+            "embedded: {embedded_bytes}, tools/list: {listed_bytes}, budget: {CAP_BYTES} bytes"
+        );
     }
 
     /// Every `enum` in the embedded tool schema must hold non-empty strings so
@@ -9536,7 +9610,6 @@ mod tests {
             .unwrap()
     }
 
-    #[cfg(unix)]
     fn embedded_delegate_schema() -> Value {
         serde_json::from_str::<Value>(TOOL_SCHEMA_JSON).unwrap()
             .as_array()

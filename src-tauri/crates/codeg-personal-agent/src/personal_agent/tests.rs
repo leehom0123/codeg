@@ -3108,6 +3108,19 @@ async fn a_delivery_records_its_trigger() {
     assert_eq!(batch.trigger, Some(BatchTrigger::Event));
 }
 
+#[tokio::test]
+async fn dispatch_followup_rejects_sources_with_review_intent() {
+    let (engine, _tmp) = configured().await;
+    let out = call(
+        &engine,
+        "dispatch_followup",
+        json!({"dispatch_id": 1, "sources": ["#58"], "intent": "verify"}),
+    )
+    .await;
+    assert!(!out.ok);
+    assert!(out.text.contains("without sources"), "{}", out.text);
+}
+
 /// A follow-up into a conversation goes out in three marks: claimed with
 /// its operation, marked attempted right before the request is written,
 /// committed by the executor's own answer — straight through the receipt,

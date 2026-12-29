@@ -146,6 +146,8 @@ pub struct ChildStatusRecord {
 /// keeps its lean shape while resume (rare) pays for the extra fields.
 #[derive(Debug, Clone)]
 pub struct ChildResumeContext {
+    /// A resume is a later turn. Only follow delivers later turns automatically.
+    pub follow: bool,
     pub child_conversation_id: i32,
     pub status: TaskStatus,
     pub agent_type: AgentType,
@@ -1045,12 +1047,14 @@ fn resume_ack(
     call_id: String,
     child_conversation_id: i32,
     agent_type: AgentType,
+    follow: bool,
 ) -> DelegationTaskReport {
-    let message = format!(
-        "Delegation resumed. task_id={call_id} (unchanged). Call \
-         get_delegation_status with this id in the task_ids array (optionally \
-         wait_ms) to collect the result, or cancel_delegation to stop it."
-    );
+    let instruction = if follow {
+        "End your turn. Codeg will send the resumed result by message."
+    } else {
+        "Collect the result with get_delegation_status using this id in task_ids."
+    };
+    let message = format!("Delegation resumed. task_id={call_id} (unchanged). {instruction}");
     DelegationTaskReport {
         task_id: Some(call_id),
         status: TaskStatus::Running,
@@ -2906,6 +2910,12 @@ impl DelegationBroker {
                             raw_input.insert("agent_type".into(), at);
                         }
                     }
+                }
+                if notify_mode != "poll" {
+                    raw_input.insert("notify_mode".into(), serde_json::Value::from(notify_mode.clone()));
+                }
+                if follow {
+                    raw_input.insert("follow".into(), serde_json::Value::Bool(true));
                 }
                 if let Some(model) = &selection.model {
                     raw_input.insert("model".into(), serde_json::Value::String(model.clone()));
@@ -5400,7 +5410,12 @@ impl DelegationBroker {
             }
         }
 
-        resume_ack(call_id, ctx.child_conversation_id, ctx.agent_type)
+        resume_ack(
+            call_id,
+            ctx.child_conversation_id,
+            ctx.agent_type,
+            ctx.follow && cfg.session_messaging_enabled,
+        )
     }
 
     /// Test-only shim preserving the old blocking `handle_request` contract over
@@ -5683,7 +5698,17 @@ impl ChildStatusLookup for DbChildStatusLookup {
                 }
             },
         };
+        use sea_orm::EntityTrait;
+        let follow = crate::db::entities::delegation_delivery::Entity::find_by_id(summary.id)
+            .one(&self.db.conn)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|policy| {
+                policy.follow && Some(policy.parent_conversation_id) == summary.parent_id
+            });
         Some(ChildResumeContext {
+            follow,
             child_conversation_id: summary.id,
             status: task_status_from_row(&summary.status),
             agent_type: summary.agent_type,
@@ -11049,6 +11074,7 @@ mod tests {
 
     fn resume_ctx(status: TaskStatus) -> ChildResumeContext {
         ChildResumeContext {
+            follow: false,
             child_conversation_id: 42,
             status,
             agent_type: AgentType::ClaudeCode,
@@ -11086,6 +11112,16 @@ mod tests {
         .with_status_lookup(lookup.clone() as Arc<dyn ChildStatusLookup>);
         enable_delegation(&broker).await;
         (mock, lookup, broker)
+    }
+
+    #[test]
+    fn resume_ack_only_polls_without_follow_delivery() {
+        for follow in [false, true] {
+            let ack = resume_ack("t".into(), 42, AgentType::Codex, follow);
+            let message = ack.message.unwrap();
+            assert_eq!(message.contains("End your turn"), follow);
+            assert_eq!(message.contains("get_delegation_status"), !follow);
+        }
     }
 
     #[test]

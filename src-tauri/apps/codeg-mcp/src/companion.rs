@@ -4501,8 +4501,13 @@ fn computer_text(arguments: &Value, tool: &str, key: &str) -> Result<String, Str
         .and_then(Value::as_str)
         .ok_or_else(|| format!("{tool} requires `{key}`, a string"))?;
     if text.chars().count() > MAX_ACTION_TEXT_CHARS {
+        if tool == "computer_set_value" {
+            return Err(format!(
+                "{tool}: the full replacement value must fit within {MAX_ACTION_TEXT_CHARS} characters"
+            ));
+        }
         return Err(format!(
-            "{tool}: full {key} must fit within {MAX_ACTION_TEXT_CHARS} characters"
+            "{tool}: `{key}` may be at most {MAX_ACTION_TEXT_CHARS} characters; send it in pieces"
         ));
     }
     Ok(text.to_string())
@@ -5550,11 +5555,33 @@ mod tests {
     }
 
     #[test]
-    fn full_value_replacement_cannot_be_split() {
-        let args = json!({"value": "x".repeat(10_001)});
-        let error = computer_text(&args, "computer_set_value", "value").unwrap_err();
-        assert!(error.contains("10000"));
-        assert!(!error.contains("pieces"));
+    fn computer_text_limits_preserve_typing_and_replacement_semantics() {
+        use codeg_protocol::computer::types::MAX_ACTION_TEXT_CHARS;
+        let tools: Vec<Value> = serde_json::from_str(TOOL_SCHEMA_JSON).unwrap();
+        let set = tools.iter().find(|t| t["name"] == "computer_set_value").unwrap();
+        assert_eq!(
+            set["inputSchema"]["properties"]["value"]["maxLength"],
+            MAX_ACTION_TEXT_CHARS
+        );
+        assert_eq!(MAX_ACTION_TEXT_CHARS, 10_000);
+        for (tool, key) in [("computer_set_value", "value"), ("computer_type", "text")] {
+            let mut args = json!({ "targetId": "w1", "ref": 3, "generation": "1.1" });
+            args[key] = json!("");
+            assert_eq!(
+                computer_act_request(tool, &args).is_ok(),
+                tool == "computer_set_value"
+            );
+            args[key] = json!("界".repeat(10_000));
+            computer_act_request(tool, &args).unwrap();
+            args[key] = json!("界".repeat(10_001));
+            let error = computer_act_request(tool, &args).unwrap_err();
+            assert!(error.contains(key) && error.contains("10000"), "{error}");
+            assert_eq!(error.contains("pieces"), tool == "computer_type");
+            assert_eq!(
+                error.contains("full replacement"),
+                tool == "computer_set_value"
+            );
+        }
     }
 
     #[tokio::test]

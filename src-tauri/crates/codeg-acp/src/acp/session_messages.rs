@@ -156,20 +156,15 @@ fn validate_session_mode(
 }
 
 impl SessionCreator {
-    pub(crate) async fn inherited_mode_id(
+    pub(crate) async fn caller_mode(
         &self,
         caller: &str,
-        agent_type: crate::models::AgentType,
-    ) -> Option<String> {
+    ) -> Option<(crate::models::AgentType, Option<String>)> {
         let state = self.manager.get_state(caller).await?;
         let state = state.read().await;
-        (state.agent_type == agent_type)
-            .then(|| {
-                current_permission_mode(state.config_options.as_deref().unwrap_or_default())
-                    .or(state.current_mode.as_deref())
-                    .map(str::to_owned)
-            })
-            .flatten()
+        let mode = current_permission_mode(state.config_options.as_deref().unwrap_or_default())
+            .or(state.current_mode.as_deref());
+        Some((state.agent_type, mode.map(str::to_owned)))
     }
 
     pub async fn create(
@@ -272,7 +267,8 @@ impl SessionCreator {
         } else {
             options
         };
-        validate_create_option_ids(&options.config_options, &request.config_values)?;
+        validate_create_option_ids(&options.config_options, &request.config_values)
+            .map_err(|error| format!("Target agent_type={}. {error}", agent_type.as_wire()))?;
         validate_session_mode(same_agent, mode.as_deref(), &permission_modes(&options))?;
         defaults.config_values.extend(request.config_values.clone());
         let git_branch = if folder.kind == FolderKind::Chat {

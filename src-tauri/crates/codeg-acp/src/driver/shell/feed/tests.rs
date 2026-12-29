@@ -241,6 +241,7 @@ async fn hosted() -> (
 
 fn prompt(text: &str) -> ConnectionCommand {
     ConnectionCommand::Prompt {
+        queued_delivery: None,
         blocks: vec![crate::acp::types::PromptInputBlock::Text {
             text: text.to_owned(),
         }],

@@ -200,6 +200,7 @@ async fn steer(h: &Harness, text: &str) -> (SteerReply, oneshot::Sender<String>)
     let (reply, answered) = oneshot::channel();
     let (recorded, recorded_rx) = oneshot::channel();
     h.tx.send(ConnectionCommand::Steer {
+        message_delivery: None,
         note_id: "note".to_string(),
         admitted_turns_completed: h.shell.turn_status().completed,
         blocks: vec![block(text)],

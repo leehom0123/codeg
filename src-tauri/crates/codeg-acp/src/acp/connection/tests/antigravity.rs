@@ -1972,6 +1972,7 @@ async fn antigravity_steer_reports_rejection_and_holds_the_turn_through_the_acce
         let (published, recorded) = oneshot::channel();
         lp.cmd_tx
             .send(ConnectionCommand::Steer {
+                message_delivery: None,
                 note_id: "note".to_string(),
                 admitted_turns_completed: 0,
                 blocks: vec![PromptInputBlock::Text { text: text.into() }],
@@ -2069,6 +2070,7 @@ async fn custom_antigravity_retracts_rejected_steer_from_transcript_and_keeps_ac
             let (published, recorded) = oneshot::channel();
             lp.cmd_tx
                 .send(ConnectionCommand::Steer {
+                    message_delivery: None,
                     note_id: "note".to_string(),
                     admitted_turns_completed: 0,
                     blocks: vec![PromptInputBlock::Text { text: text.into() }],

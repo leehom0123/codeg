@@ -20,23 +20,25 @@ fn fresh_state() -> SessionState {
     )
 }
 
-    #[test]
-    fn completed_delivery_text_is_frozen_before_next_turn() {
-        let mut state = fresh_state();
-        state.active_turn_id = Some("stable-first".into());
-        state.last_assistant_text = Some("first answer".into());
-        state.apply_event(&AcpEvent::TurnComplete {
-            origin: Default::default(),
-            session_id: "session".into(),
-            stop_reason: "end_turn".into(),
-            agent_type: "claude_code".into(),
-        });
-        state.active_turn_id = Some("stable-second".into());
-        state.last_assistant_text = Some("second answer".into());
-        let frozen = state.completed_turns.get(&1).unwrap();
-        assert_eq!(frozen.0, "stable-first");
-        assert_eq!(frozen.1.as_deref(), Some("first answer"));
-    }
+#[test]
+fn completed_delivery_text_is_frozen_before_next_turn() {
+    let mut state = fresh_state();
+    state.active_turn_id = Some("stable-first".into());
+    state.last_assistant_text = Some("first answer".into());
+    state.apply_event(&AcpEvent::TurnComplete {
+        failure: None,
+        agents_at_work: false,
+        origin: Default::default(),
+        session_id: "session".into(),
+        stop_reason: "end_turn".into(),
+        agent_type: "claude_code".into(),
+    });
+    state.active_turn_id = Some("stable-second".into());
+    state.last_assistant_text = Some("second answer".into());
+    let frozen = state.completed_turns.get(&1).unwrap();
+    assert_eq!(frozen.0, "stable-first");
+    assert_eq!(frozen.1.as_deref(), Some("first answer"));
+}
 
 /// `ConversationLinked` must forget the live-title skip-cache.
 ///

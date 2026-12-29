@@ -1516,7 +1516,9 @@ impl<'a> Host<'a> {
                                 && session.conversation_id == Some(delivery.conversation_id)
                                 && crate::db::service::turn_delivery_service::activate_queued(
                                     &delivery.db, &delivery.turn_id, delivery.conversation_id,
-                                ).await.is_ok();
+                                ).await.inspect_err(|error| {
+                                    tracing::warn!("Failed to activate queued session message: {error}");
+                                }).is_ok();
                             if !active {
                                 session.turn_in_flight = false;
                                 drop(session);
@@ -1686,10 +1688,19 @@ impl<'a> Host<'a> {
                         };
                         if !matches!(result, Ok(DriverSteerOutcome::Injected)) {
                             if let Some((message, previous)) = binding {
-                                shell.turns.record_steer(&op_id, &turn, DriverSteerOutcome::PromptRequired);
                                 let released = crate::db::service::turn_delivery_service::unbind(
                                     &message.db, message.message_id, &previous,
                                 ).await;
+                                if let Err(error) = result {
+                                    if let Err(release_error) = released {
+                                        tracing::warn!("Failed to unbind session message: {release_error}");
+                                    }
+                                    let done = Done::after(&error, "steer");
+                                    let _ = reply.send(Err(AcpError::protocol(error.to_string())));
+                                    let _ = recorded.await;
+                                    return done;
+                                }
+                                shell.turns.record_steer(&op_id, &turn, DriverSteerOutcome::PromptRequired);
                                 let _ = reply.send(released.map(|_| SteerOutcome::PromptRequired)
                                     .map_err(|error| AcpError::protocol(error.to_string())));
                                 return Done::Idle;

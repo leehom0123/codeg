@@ -541,12 +541,14 @@ fn grok_model_options(current: &str) -> Vec<SessionConfigOptionInfo> {
             current_value: current.to_string(),
             options: vec![
                 SessionConfigSelectOptionInfo {
+                    context_window: None,
                     value: "grok-4.5".to_string(),
                     name: "Grok 4.5".to_string(),
                     description: None,
                     reasoning_efforts: None,
                 },
                 SessionConfigSelectOptionInfo {
+                    context_window: None,
                     value: "grok-composer-2.5-fast".to_string(),
                     name: "Composer 2.5".to_string(),
                     description: None,

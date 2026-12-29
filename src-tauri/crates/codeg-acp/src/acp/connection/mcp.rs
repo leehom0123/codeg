@@ -362,11 +362,11 @@ pub(super) struct CompanionFeatureFlags {
     pub(super) feedback: bool,
     pub(super) ask: bool,
     pub(super) sessions: bool,
-    project_knowledge: bool,
+    pub(super) project_knowledge: bool,
     /// `project_todo`, riding the same gate: the checklist is the task layer
     /// of the same feature, and a session that can see plans that can be
     /// checked off should be able to see the list they check off into.
-    project_todo: bool,
+    pub(super) project_todo: bool,
     /// Per-spawn (task-engine launches only), not a settings toggle — on its own
     /// it still injects the companion so a task session always has its reporting
     /// tools.

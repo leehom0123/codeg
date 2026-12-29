@@ -1855,6 +1855,7 @@ mod tests {
             sort_order: Set(0),
             installed_version: Set(None),
             env_json: Set(Some("{}".to_string())),
+            source_policy_json: Set(None),
             model_provider_id: Set(Some(provider.id)),
             model_provider_protocol: Set(Some("openai_responses".to_string())),
             model_provider_model: Set(None),

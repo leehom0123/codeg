@@ -243,6 +243,7 @@ mod tests {
             kind: Set(folder::FolderKind::Regular),
             alias: Set(None),
             group_id: Set(None),
+            source_limits_json: Set(None),
         }
         .insert(db)
         .await

@@ -1652,6 +1652,7 @@ impl GrokLoop {
         let (reply, outcome) = oneshot::channel();
         let admitted_turns_completed = self.state.read().await.turns_completed;
         self.send(ConnectionCommand::Steer {
+            message_delivery: None,
             note_id: "note".to_string(),
             admitted_turns_completed,
             recorded: oneshot::channel().1,
@@ -3065,4 +3066,41 @@ async fn answer_form_elicitation(
         .map(|events| events.iter().map(|e| e.payload.clone()).collect())
         .unwrap_or_default();
     (reply, events, state)
+}
+
+#[cfg(test)]
+mod durable_agent_turn_tests {
+    use super::*;
+    use crate::db::{service::turn_delivery_service as delivery, test_helpers};
+    use sea_orm::EntityTrait;
+
+    #[tokio::test]
+    async fn agent_initiated_continuation_gets_durable_identity_before_streaming() {
+        let db = test_helpers::fresh_in_memory_db().await;
+        let folder = test_helpers::seed_folder(&db, "/tmp/agent-turn-delivery").await;
+        let conversation = test_helpers::seed_conversation(&db, folder, AgentType::Grok).await;
+        let mut initial = SessionState::new(
+            "agent-turn".into(),
+            AgentType::Grok,
+            None,
+            "test".into(),
+            None,
+        );
+        initial.conversation_id = Some(conversation);
+        initial.turn_database = Some(db.conn.clone());
+        let state = Arc::new(RwLock::new(initial));
+        let mut live = CodeBuddyLiveState::default();
+        open_grok_agent_turn(&state, &EventEmitter::Noop, AgentType::Grok, "native-turn".into(), &mut live).await;
+        let turn_id = state.read().await.active_turn_id.clone().unwrap();
+        let saved = crate::db::entities::conversation_turn::Entity::find_by_id(turn_id.clone())
+            .one(&db.conn)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.conversation_id, conversation);
+        assert_eq!(saved.state, "in_flight");
+        delivery::complete(&db.conn, &turn_id, "end_turn", "background answer")
+            .await
+            .unwrap();
+    }
 }

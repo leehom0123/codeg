@@ -3753,6 +3753,8 @@ mod tests {
                 seq: 1,
                 connection_id: "durable".into(),
                 payload: AcpEvent::TurnComplete {
+                    failure: None,
+                    agents_at_work: false,
                     origin: Default::default(),
                     session_id: "s".into(),
                     stop_reason: "end_turn".into(),

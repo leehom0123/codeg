@@ -80,6 +80,7 @@ fn prompt_from_ui(text: &str, client_message_id: &str) -> ConnectionCommand {
         text: text.to_string(),
     }];
     ConnectionCommand::Prompt {
+        queued_delivery: None,
         blocks: vec![block(text)],
         user_message: Some((client_message_id.to_string(), echo)),
         internal_suffix: Vec::new(),
@@ -665,6 +666,7 @@ async fn a_steer_with_no_running_turn_goes_out_as_a_prompt() {
         let (reply, answered) = oneshot::channel();
         let (recorded, recorded_rx) = oneshot::channel();
         h.tx.send(ConnectionCommand::Steer {
+            message_delivery: None,
             note_id: "note".to_string(),
             admitted_turns_completed: 0,
             blocks: vec![block("nudge")],
@@ -708,6 +710,7 @@ async fn a_steer_into_the_running_turn_is_injected() {
         let (reply, answered) = oneshot::channel();
         let (recorded, recorded_rx) = oneshot::channel();
         h.tx.send(ConnectionCommand::Steer {
+            message_delivery: None,
             note_id: "note".to_string(),
             admitted_turns_completed: 0,
             blocks: vec![block("also this")],
@@ -758,6 +761,7 @@ async fn a_steer_the_running_turn_refuses_under_a_card_is_the_next_prompt() {
             let (reply, answered) = oneshot::channel();
             let (recorded, recorded_rx) = oneshot::channel();
             h.tx.send(ConnectionCommand::Steer {
+                message_delivery: None,
                 note_id: "note".to_string(),
                 admitted_turns_completed: 0,
                 blocks: vec![block("the other way")],
@@ -802,6 +806,7 @@ async fn a_message_waiting_for_the_open_turn_does_not_hold_back_its_stop() {
         let (reply, answered) = oneshot::channel();
         let (recorded, recorded_rx) = oneshot::channel();
         h.tx.send(ConnectionCommand::Steer {
+            message_delivery: None,
             note_id: "note".to_string(),
             admitted_turns_completed: 0,
             blocks: vec![block("the other way")],
@@ -1795,6 +1800,7 @@ async fn a_prompt_stopped_before_it_is_written_never_goes_and_settles_once() {
             }),
         };
         h.tx.send(ConnectionCommand::Prompt {
+            queued_delivery: None,
             blocks: vec![block("never")],
             user_message: None,
             internal_suffix: Vec::new(),
@@ -2273,6 +2279,7 @@ async fn a_stopped_prompt_answering_turns_later_still_settles_its_receipt() {
             sink: Arc::clone(&sink) as Arc<dyn PromptReceiptSink>,
         };
         h.tx.send(ConnectionCommand::Prompt {
+            queued_delivery: None,
             blocks: vec![block("first")],
             user_message: None,
             internal_suffix: Vec::new(),
@@ -2323,6 +2330,7 @@ fn prompt_with_receipt(text: &str, op_id: &str, sink: &Arc<RecordingReceipt>) ->
         sink: Arc::clone(sink) as Arc<dyn PromptReceiptSink>,
     };
     ConnectionCommand::Prompt {
+        queued_delivery: None,
         blocks: vec![block(text)],
         user_message: None,
         internal_suffix: Vec::new(),

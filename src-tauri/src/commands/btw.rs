@@ -95,6 +95,9 @@ pub async fn btw_create_core(
         .with_i18n("btw.unsupportedAgent", Default::default()));
     }
 
+    let instance = crate::commands::acp::instance_of_conversation(
+        &db.conn, parent_conversation_id, parent.agent_type,
+    ).await.map_err(|e| AppCommandError::task_execution_failed(e.to_string()))?;
     let forked_session_id = manager
         .fork_copy_session(parent_connection_id)
         .await
@@ -104,6 +107,7 @@ pub async fn btw_create_core(
         &db.conn,
         parent.folder_id,
         parent.agent_type,
+        &instance,
         btw_title(&question),
         parent.git_branch.clone(),
         parent.model.clone(),
@@ -113,15 +117,15 @@ pub async fn btw_create_core(
     .map_err(AppCommandError::db)?;
 
     // The child connection carries the parent's settings (the same
-    // build_session_runtime_env the user-facing connect and the delegation
+    // resolve_for_spawn the user-facing connect and the delegation
     // spawner use — disabled check, provider creds, git helper) and the SAME
     // emitter, or the child's stream goes to a broadcaster nobody watches.
     // Deliberately NOT `inherit_cli_run_tag`: a btw is a human driving a side
     // thread, and the delegate rule that a connection a person steers must not
     // take the run's policy applies with more force to its instigator.
-    let runtime_env = match crate::commands::acp::build_session_runtime_env(
+    let runtime_env = match crate::commands::acp::resolve_for_spawn(
         db,
-        parent.agent_type,
+        &instance,
         Some(&forked_session_id),
         data_dir,
     )
@@ -138,7 +142,7 @@ pub async fn btw_create_core(
     let spawn = crate::commands::acp::spawn_with_conversation_selection(
         manager,
         &db.conn,
-        parent.agent_type,
+        instance,
         launch.working_dir.map(|p| p.to_string_lossy().to_string()),
         Some(forked_session_id),
         runtime_env,

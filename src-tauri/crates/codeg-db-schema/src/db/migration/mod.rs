@@ -83,10 +83,10 @@ mod m20261217_000001_direct_device;
 mod m20261218_000001_conversation_read_state;
 mod m20261220_000001_device_group;
 mod m20261221_000001_native_push;
-mod m20261223_000001_project_todo;
-mod m20261224_000001_drop_conversation_collaborator;
 mod m20261222_000001_agent_instances;
 mod m20261222_000002_native_cutover;
+mod m20261223_000001_project_todo;
+mod m20261224_000001_drop_conversation_collaborator;
 mod m20261225_000001_conversation_cut_off;
 mod m20261226_000001_sources;
 mod m20261227_000001_conversation_background_work;
@@ -194,10 +194,10 @@ impl MigratorTrait for Migrator {
             Box::new(m20261218_000001_conversation_read_state::Migration),
             Box::new(m20261220_000001_device_group::Migration),
             Box::new(m20261221_000001_native_push::Migration),
-            Box::new(m20261223_000001_project_todo::Migration),
-            Box::new(m20261224_000001_drop_conversation_collaborator::Migration),
             Box::new(m20261222_000001_agent_instances::Migration),
             Box::new(m20261222_000002_native_cutover::Migration),
+            Box::new(m20261223_000001_project_todo::Migration),
+            Box::new(m20261224_000001_drop_conversation_collaborator::Migration),
             Box::new(m20261225_000001_conversation_cut_off::Migration),
             Box::new(m20261226_000001_sources::Migration),
             Box::new(m20261227_000001_conversation_background_work::Migration),
@@ -215,6 +215,35 @@ mod tests {
     use sea_orm_migration::MigratorTrait;
 
     use crate::db::migration::Migrator;
+
+    #[tokio::test]
+    async fn migrations_are_applied_once_after_custom_0_60_3() {
+        struct Custom0603;
+
+        #[async_trait::async_trait]
+        impl MigratorTrait for Custom0603 {
+            fn migrations() -> Vec<Box<dyn sea_orm_migration::MigrationTrait>> {
+                Migrator::migrations()
+                    .into_iter()
+                    .filter(|m| {
+                        m.name() < "m20261222"
+                            || matches!(
+                                m.name(),
+                                "m20261223_000001_project_todo"
+                                    | "m20261224_000001_drop_conversation_collaborator"
+                            )
+                    })
+                    .collect()
+            }
+        }
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        Custom0603::up(&db, None).await.unwrap();
+        let pending = Migrator::get_pending_migrations(&db).await.unwrap();
+        assert_eq!(pending.len(), Migrator::migrations().len() - Custom0603::migrations().len());
+        Migrator::up(&db, None).await.unwrap();
+        assert!(Migrator::get_pending_migrations(&db).await.unwrap().is_empty());
+    }
 
     /// A backup records the last migration here as its schema version, and a
     /// build refuses a backup naming a migration it does not know. A new
@@ -332,10 +361,10 @@ mod tests {
             "m20261218_000001_conversation_read_state",
             "m20261220_000001_device_group",
             "m20261221_000001_native_push",
-            "m20261223_000001_project_todo",
-            "m20261224_000001_drop_conversation_collaborator",
             "m20261222_000001_agent_instances",
             "m20261222_000002_native_cutover",
+            "m20261223_000001_project_todo",
+            "m20261224_000001_drop_conversation_collaborator",
             "m20261225_000001_conversation_cut_off",
             "m20261226_000001_sources",
             "m20261227_000001_conversation_background_work",

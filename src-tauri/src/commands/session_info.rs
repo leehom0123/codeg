@@ -252,8 +252,8 @@ impl SessionInfoAccess for DbSessionInfoLookup {
         let conn = self.db.conn.clone();
         let parse = async move { read_conversation(&conn, session_id).await };
         let note = match bounded_parse(self.parse_limit.clone(), PARSE_TIMEOUT, parse).await {
-            ParseSlot::Ready(Ok((detail, _))) => {
-                return history_page(session_id, &detail.turns, &options)
+            ParseSlot::Ready(Ok(read)) => {
+                return history_page(session_id, &read.detail.turns, &options)
             }
             ParseSlot::Ready(Err(_)) => {
                 "History is unavailable: the session transcript could not be parsed."
@@ -1293,6 +1293,7 @@ mod tests {
                     None,
                     None,
                     Some(DelegationLink {
+                        agent_instance: None,
                         parent_conversation_id: parent_id,
                         parent_tool_use_id: "tool".into(),
                         delegation_call_id: format!("call-{parent_id}"),
@@ -1382,6 +1383,7 @@ mod tests {
             None,
             None,
             Some(crate::acp::delegation::spawner::DelegationLink {
+                agent_instance: None,
                 parent_conversation_id: parent.id,
                 parent_tool_use_id: "tool-use".into(),
                 delegation_call_id: "persisted-task".into(),

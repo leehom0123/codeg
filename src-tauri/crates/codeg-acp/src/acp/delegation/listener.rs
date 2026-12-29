@@ -2816,7 +2816,7 @@ mod tests {
             session_id: i32,
             options: crate::acp::session_info::SessionHistoryOptions,
         ) -> SessionHistory {
-            let info = self.resolve(session_id, options.limit).await;
+            let info = self.resolve(session_id, options.limit, None).await;
             SessionHistory {
                 found: info.found,
                 session_id,
@@ -3020,6 +3020,7 @@ mod tests {
             _call_id: &str,
         ) -> Option<ChildResumeContext> {
             Some(ChildResumeContext {
+                follow: false,
                 child_conversation_id: 42,
                 status: TaskStatus::Canceled,
                 agent_type: AgentType::Codex,
@@ -4026,40 +4027,6 @@ mod tests {
     /// and acks Running under the unchanged task id.
     #[tokio::test]
     async fn resume_task_round_trip_resumes_interrupted_child() {
-        use crate::acp::delegation::broker::{ChildResumeContext, ChildStatusLookup};
-        use crate::acp::delegation::types::TaskStatus as Ts;
-
-        /// Minimal resume-context stub: every call_id resolves to one canceled
-        /// child owned by conversation 1.
-        struct StubResumeLookup;
-        #[async_trait]
-        impl ChildStatusLookup for StubResumeLookup {
-            async fn find_by_call_id(
-                &self,
-                _call_id: &str,
-            ) -> Option<crate::acp::delegation::broker::ChildStatusRecord> {
-                None
-            }
-            async fn find_resume_context_by_call_id(
-                &self,
-                _call_id: &str,
-            ) -> Option<ChildResumeContext> {
-                Some(ChildResumeContext {
-                    follow: false,
-                    child_conversation_id: 42,
-                    status: Ts::Canceled,
-                    agent_type: AgentType::Codex,
-                    parent_id: Some(1),
-                    parent_tool_use_id: Some("pt-orig".into()),
-                    external_id: Some("ext-1".into()),
-                    folder_id: 7,
-                    working_dir: Some("/work".into()),
-                    title: Some("do x".into()),
-                    assistant: crate::acp::delegation::broker::ResumeAssistant::None,
-                })
-            }
-        }
-
         let mock = Arc::new(MockSpawner::new());
         mock.queue_resume_spawn(Ok(ResumedSpawn::fresh("child-conn-2"))).await;
         mock.queue_resume_send(Ok(())).await;
@@ -4410,7 +4377,7 @@ mod tests {
                 assert!(session_info.calls.lock().await.is_empty());
             }
         }
-        assert_eq!(*session_info.calls.lock().await, vec![(42, 7)]);
+        assert_eq!(*session_info.calls.lock().await, vec![(42, 7, None)]);
     }
 
     #[test]
@@ -4423,10 +4390,12 @@ mod tests {
             session_id: 42,
             status: Some("in_progress".into()),
             messages: Some(SessionMessages {
+                first: None,
                 total: 1,
                 included: 1,
                 truncated: false,
                 items: vec![SessionMessageItem {
+                    agent: None,
                     role: "assistant".into(),
                     text: "Working".into(),
                     tools: vec![],
@@ -5867,7 +5836,12 @@ mod tests {
 
     #[tokio::test]
     async fn list_agent_options_requires_token_and_host_tool_access() {
-        let (listener, tokens) = assistant_listener(Arc::new(MockSpawner::new())).await;
+        let mock = Arc::new(MockSpawner::new());
+        let (listener, tokens) = assistant_listener(mock.clone()).await;
+        let mut config = listener.broker.config_snapshot().await;
+        let target = "codex@work".parse().unwrap();
+        config.agent_defaults.entry(AgentType::Codex).or_default().agent_instance = Some(target);
+        listener.broker.set_config(config).await;
         let request = |token: &str| BrokerListAgentOptionsRequest {
             token: token.into(),
             agent_type: "codex".into(),
@@ -5898,6 +5872,7 @@ mod tests {
         )
         .await;
         assert_eq!(allowed["models"], json!([]));
+        assert_eq!(mock.probed_instance.lock().await.as_ref().unwrap().to_string(), "codex@work");
         assert!(allowed.get("error").is_none());
         listener
             .broker

@@ -337,7 +337,7 @@ async fn answer(engine: &Arc<PersonalAgentEngine>, tool: &str, args: Value) -> T
                 }
                 // Only the assistant's idea: a card, added if the owner
                 // accepts.
-                let mut outcome = if let Some(reason) = suggestion(&args) {
+                let outcome = if let Some(reason) = suggestion(&args) {
                     match reason {
                         Ok(reason) => match engine.suggestions_closed().await {
                             Some(no) => no,
@@ -352,14 +352,6 @@ async fn answer(engine: &Arc<PersonalAgentEngine>, tool: &str, args: Value) -> T
                         Err(e) => ToolOutcome::refused(e),
                     }
                 };
-                // Not where the same suggestion is on a card already: nothing
-                // was added then.
-                let is_new = outcome.data["earlier"] != json!(true);
-                if outcome.ok && is_new && given(&args, "intent").is_some() {
-                    outcome.text.push_str(
-                        " Sources take precedence over intent. If the task is in review when the material arrives, it starts a revise round.",
-                    );
-                }
                 return outcome;
             }
             if let Some(reason) = suggestion(&args) {

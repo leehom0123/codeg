@@ -1222,6 +1222,23 @@ async fn fork_sends_the_instructions_and_the_mode_chosen_since() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn fork_copy_during_a_turn_keeps_the_parent_and_releases_only_the_copy() {
+    let rig = session(plain).await;
+    let native = running(&rig).await;
+    let copy = rig.driver.forking().unwrap().fork_copy(FENCE).await.unwrap();
+    assert_eq!(copy, FORK);
+    let unsubscribed = sent(&rig.fake, "thread/unsubscribe", 1).await;
+    assert_eq!(unsubscribed.len(), 1);
+    assert_eq!(unsubscribed[0]["params"]["threadId"], FORK);
+    complete(&rig.fake, &native, "completed");
+    until(&rig.host, "parent turn end", |log| !ends(log).is_empty()).await;
+    let outcome = rig.driver.prompt(FENCE, dispatch("op-2", "t2")).await;
+    assert_eq!(outcome, DispatchOutcome::Accepted);
+    let prompts = sent(&rig.fake, "turn/start", 2).await;
+    assert_eq!(prompts[1]["params"]["threadId"], THREAD);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_prompt_after_a_fork_goes_to_the_fork() {
     let rig = session(plain).await;
     let native = running(&rig).await;

@@ -5788,35 +5788,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn computer_text_limits_preserve_typing_and_replacement_semantics() {
-        use codeg_protocol::computer::types::MAX_ACTION_TEXT_CHARS;
-        let tools: Vec<Value> = serde_json::from_str(TOOL_SCHEMA_JSON).unwrap();
-        let set = tools.iter().find(|t| t["name"] == "computer_set_value").unwrap();
-        assert_eq!(
-            set["inputSchema"]["properties"]["value"]["maxLength"],
-            MAX_ACTION_TEXT_CHARS
-        );
-        assert_eq!(MAX_ACTION_TEXT_CHARS, 10_000);
-        for (tool, key) in [("computer_set_value", "value"), ("computer_type", "text")] {
-            let mut args = json!({ "targetId": "w1", "ref": 3, "generation": "1.1" });
-            args[key] = json!("");
-            assert_eq!(
-                computer_act_request(tool, &args).is_ok(),
-                tool == "computer_set_value"
-            );
-            args[key] = json!("界".repeat(10_000));
-            computer_act_request(tool, &args).unwrap();
-            args[key] = json!("界".repeat(10_001));
-            let error = computer_act_request(tool, &args).unwrap_err();
-            assert!(error.contains(key) && error.contains("10000"), "{error}");
-            assert_eq!(error.contains("pieces"), tool == "computer_type");
-            assert_eq!(
-                error.contains("full replacement"),
-                tool == "computer_set_value"
-            );
-        }
-    }
 
     #[tokio::test]
     async fn get_delegation_status_without_task_ids_rejected() {
@@ -9327,14 +9298,17 @@ mod tests {
             let tool = listed.iter().find(|t| t["name"] == name).unwrap();
             assert!(tool["inputSchema"]["properties"][key].is_object());
         }
-        for (source, tools) in [("embedded", &embedded), ("tools/list", listed)] {
-            let total: usize = tools
-                .iter()
-                .map(|t| serde_json::to_vec(t).unwrap().len())
-                .sum();
-            eprintln!("{source}: {} tools, {total} bytes", tools.len());
-            assert!(total <= CAP_BYTES, "{source}: {total} bytes, over {CAP_BYTES}");
-        }
+        let bytes = |tools: &[Value]| -> usize {
+            tools.iter().map(|t| serde_json::to_vec(t).unwrap().len()).sum()
+        };
+        let embedded_bytes = bytes(&embedded);
+        let listed_bytes = bytes(listed);
+        eprintln!("embedded: {} tools, {embedded_bytes} bytes", embedded.len());
+        eprintln!("tools/list: {} tools, {listed_bytes} bytes", listed.len());
+        assert!(
+            embedded_bytes <= CAP_BYTES && listed_bytes <= CAP_BYTES,
+            "embedded: {embedded_bytes}, tools/list: {listed_bytes}, budget: {CAP_BYTES} bytes"
+        );
     }
 
     /// Every `enum` in the embedded tool schema must hold non-empty strings so

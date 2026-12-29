@@ -26917,17 +26917,20 @@ async fn a_dispatch_hands_over_the_owners_words_as_they_wrote_them() {
     let at = |needle: &str| d2.prompt.find(needle).unwrap();
     assert!(at("首页加载太慢") < at("如果可以的话就做一下。"), "in the order they were written");
 
-    // Adding sources still succeeds with an explicit intent, but it cannot select a round.
-    let added = call_tool(
+    // Custom dispatch refuses ambiguous review actions before adding material.
+    let refused = call_tool(
         &engine,
         "dispatch_followup",
         json!({ "dispatch_id": d.id, "sources": [format!("#{}", earlier.id)], "intent": "verify" }),
-    )
-    .await;
+    ).await;
+    assert!(!refused.ok && refused.text.contains("without sources"));
+    let added = call_tool(
+        &engine,
+        "dispatch_followup",
+        json!({ "dispatch_id": d.id, "sources": [format!("#{}", earlier.id)] }),
+    ).await;
     assert!(added.ok, "{}", added.text);
     assert_eq!(added.data["dispatch_id"], d.id);
-    assert!(added.text.contains("precedence over intent"));
-    assert!(added.text.contains("revise"));
 
     // Not one of its inputs: refused, saying which are.
     let out = call_tool(

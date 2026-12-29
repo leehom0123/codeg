@@ -77,6 +77,7 @@ pub trait ConnectionSpawner: Send + Sync {
         &self,
         parent_connection_id: &str,
         agent_type: AgentType,
+        instance: Option<AgentInstanceId>,
         working_dir: Option<String>,
         preferences: BTreeMap<String, String>,
     ) -> Result<crate::acp::types::AgentOptionsSnapshot, SpawnerError>;
@@ -254,6 +255,7 @@ pub mod mock {
     #[derive(Default)]
     pub struct MockSpawner {
         pub options: Mutex<crate::acp::types::AgentOptionsSnapshot>,
+        pub probed_instance: Mutex<Option<AgentInstanceId>>,
         pub validation_error: Mutex<Option<String>>,
         pub spawn_results: Mutex<VecDeque<Result<String, SpawnerError>>>,
         pub send_results: Mutex<VecDeque<Result<i32, SpawnerError>>>,
@@ -415,9 +417,11 @@ pub mod mock {
             &self,
             _: &str,
             _: AgentType,
+            instance: Option<AgentInstanceId>,
             _: Option<String>,
             _: BTreeMap<String, String>,
         ) -> Result<crate::acp::types::AgentOptionsSnapshot, SpawnerError> {
+            *self.probed_instance.lock().await = instance;
             Ok(self.options.lock().await.clone())
         }
         async fn validate_configuration(
@@ -693,6 +697,25 @@ pub mod mock {
 
         #[async_trait]
         impl ConnectionSpawner for KindOnly {
+            async fn probe_options(
+                &self, parent: &str, agent: AgentType, instance: Option<AgentInstanceId>,
+                dir: Option<String>, values: BTreeMap<String, String>,
+            ) -> Result<crate::acp::types::AgentOptionsSnapshot, SpawnerError> {
+                self.0.probe_options(parent, agent, instance, dir, values).await
+            }
+
+            async fn validate_configuration(
+                &self, id: &str, values: &BTreeMap<String, String>,
+            ) -> Result<(), SpawnerError> {
+                self.0.validate_configuration(id, values).await
+            }
+
+            async fn configure_delivery(
+                &self, id: &str, policy: crate::db::service::turn_delivery_service::DeliveryPolicy,
+            ) -> Result<(), SpawnerError> {
+                self.0.configure_delivery(id, policy).await
+            }
+
             async fn spawn(
                 &self,
                 parent_connection_id: &str,

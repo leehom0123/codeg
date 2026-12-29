@@ -425,6 +425,7 @@ mod tests {
                 options: values
                     .iter()
                     .map(|value| SessionConfigSelectOptionInfo {
+                        context_window: None,
                         value: value.to_string(),
                         name: value.to_string(),
                         description: None,

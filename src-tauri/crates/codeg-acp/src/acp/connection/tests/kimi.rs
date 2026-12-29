@@ -515,6 +515,7 @@ async fn a_prompt_kimi_refuses_for_a_turn_of_its_own_goes_again_once_that_turn_e
     let (heard, receipt) = super::connection_loop::recording_receipt(false);
     kimi.state.write().await.turn_in_flight = true;
     kimi.send(ConnectionCommand::Prompt {
+        queued_delivery: None,
         blocks: vec![PromptInputBlock::Text { text: "hello".into() }],
         user_message: None,
         internal_suffix: Vec::new(),

@@ -176,7 +176,11 @@ import {
   deliveryOfFailedSend,
   hasUnansweredPrompt,
 } from "@/stores/unsent-prompts-store"
-import { toErrorMessage, toLocalizedErrorMessage, type AppErrorTranslator } from "@/lib/app-error"
+import {
+  toErrorMessage,
+  toLocalizedErrorMessage,
+  type AppErrorTranslator,
+} from "@/lib/app-error"
 import { awaitingItemId, blockingPrompts } from "@/lib/blocking-prompts"
 import {
   answerRequest,

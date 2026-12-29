@@ -2,35 +2,35 @@
 
 use super::*;
 
-    /// `/btw` rides the advertised-command list itself (no separate capability
-    /// event): it appears exactly when the session can serve it, and an agent
-    /// that natively advertises the name keeps its own row — the frontend
-    /// distinguishes codeg's synthesis by the `client` flag, not the name.
-    #[test]
-    fn btw_is_synthesized_into_the_command_list_only_when_supported() {
-        let cmds = claude_0991_commands(false);
-        let off = available_command_infos(AgentType::ClaudeCode, &cmds, false);
-        assert!(off.iter().all(|c| c.name != "btw"));
+/// `/btw` rides the advertised-command list itself (no separate capability
+/// event): it appears exactly when the session can serve it, and an agent
+/// that natively advertises the name keeps its own row — the frontend
+/// distinguishes codeg's synthesis by the `client` flag, not the name.
+#[test]
+fn btw_is_synthesized_into_the_command_list_only_when_supported() {
+    let cmds = claude_0991_commands(false);
+    let off = available_command_infos(AgentType::ClaudeCode, &cmds, false);
+    assert!(off.iter().all(|c| c.name != "btw"));
 
-        let on = available_command_infos(AgentType::ClaudeCode, &cmds, true);
-        let btw = on.last().expect("the synthesized command appends last");
-        assert_eq!(btw.name, "btw");
-        assert!(btw.client);
-        assert!(on[..on.len() - 1].iter().all(|c| !c.client));
+    let on = available_command_infos(AgentType::ClaudeCode, &cmds, true);
+    let btw = on.last().expect("the synthesized command appends last");
+    assert_eq!(btw.name, "btw");
+    assert!(btw.client);
+    assert!(on[..on.len() - 1].iter().all(|c| !c.client));
 
-        let mut native: Vec<agent_client_protocol::schema::v1::AvailableCommand> =
-            serde_json::from_value(serde_json::json!([
-                { "name": "btw", "description": "a native command of some agent", "input": null }
-            ]))
-            .unwrap();
-        native.extend(cmds);
-        let read = available_command_infos(AgentType::ClaudeCode, &native, true);
-        let rows: Vec<&AvailableCommandInfo> =
-            read.iter().filter(|c| c.name == "btw").collect();
-        assert_eq!(rows.len(), 1, "no duplicate under a native name");
-        assert!(!rows[0].client, "the native row is forwarded, not intercepted");
-        assert_eq!(rows[0].description, "a native command of some agent");
-    }
+    let mut native: Vec<agent_client_protocol::schema::v1::AvailableCommand> =
+        serde_json::from_value(serde_json::json!([
+            { "name": "btw", "description": "a native command of some agent", "input": null }
+        ]))
+        .unwrap();
+    native.extend(cmds);
+    let read = available_command_infos(AgentType::ClaudeCode, &native, true);
+    let rows: Vec<&AvailableCommandInfo> =
+        read.iter().filter(|c| c.name == "btw").collect();
+    assert_eq!(rows.len(), 1, "no duplicate under a native name");
+    assert!(!rows[0].client, "the native row is forwarded, not intercepted");
+    assert_eq!(rows[0].description, "a native command of some agent");
+}
 
 /// A command nothing marks goes to the frontend exactly as before the
 /// marks existed (no `skill` / `skill_path` keys), so every other agent's

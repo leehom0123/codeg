@@ -49,8 +49,6 @@ use crate::db::service::{app_metadata_service, agent_instance_service};
 use serde_json::{Map, Value};
 #[cfg(test)]
 use crate::acp::delegation::types::DelegationAgentDefaults;
-#[cfg(test)]
-use crate::models::AgentType;
 use crate::web::event_bridge::{emit_event, EventEmitter, DELEGATION_SETTINGS_CHANGED_EVENT};
 
 /// Newtype so the Tauri managed-state lookup can distinguish the delegation
@@ -58,7 +56,7 @@ use crate::web::event_bridge::{emit_event, EventEmitter, DELEGATION_SETTINGS_CHA
 #[derive(Clone)]
 pub struct DelegationSocketPath(pub PathBuf);
 
-/// that does not read is passed through.
+/// Remove machine-local account selections from exported defaults.
 pub(crate) fn agent_defaults_without_accounts(raw: &str) -> String {
     let Ok(mut entries) = serde_json::from_str::<Map<String, Value>>(raw) else {
         return raw.to_owned();
@@ -234,7 +232,6 @@ pub async fn set_delegation_settings(
 mod tests {
     use super::*;
     use crate::acp::delegation::broker::{ConversationDepthLookup, DelegationBroker};
-    use crate::acp::delegation::types::AgentDelegationDefaults;
     use crate::models::AgentType;
     use std::collections::BTreeMap;
     use crate::acp::delegation::spawner::{mock::MockSpawner, ConnectionSpawner};

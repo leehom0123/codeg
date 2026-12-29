@@ -145,4 +145,3 @@ pub async fn load_delegation_settings(conn: &DatabaseConnection) -> DelegationSe
     }
     settings.clamped()
 }
-

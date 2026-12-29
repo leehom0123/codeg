@@ -2160,6 +2160,7 @@ mod tests {
 
     fn prompt(text: &str) -> ConnectionCommand {
         ConnectionCommand::Prompt {
+            queued_delivery: None,
             blocks: vec![PromptInputBlock::Text { text: text.into() }],
             user_message: None,
             internal_suffix: Vec::new(),
@@ -2520,6 +2521,7 @@ mod tests {
         let dispatch = [
             prompt("p"),
             ConnectionCommand::Steer {
+                message_delivery: None,
                 note_id: "note".to_string(),
                 admitted_turns_completed: 0,
                 blocks: Vec::new(),

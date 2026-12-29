@@ -3033,6 +3033,7 @@ impl DelegationBroker {
             self.spawner.probe_options(
                 parent_connection_id,
                 agent_type,
+                cfg.agent_defaults.get(&agent_type).and_then(|d| d.agent_instance.clone()),
                 working_dir.clone(),
                 values,
             )
@@ -3430,6 +3431,7 @@ impl DelegationBroker {
                     .probe_options(
                         &req.parent_connection_id,
                         req.agent_type,
+                        Some(instance.clone()),
                         req.working_dir.clone(),
                         preferred_config_values.clone(),
                     )
@@ -3446,6 +3448,7 @@ impl DelegationBroker {
                         .probe_options(
                             &req.parent_connection_id,
                             req.agent_type,
+                            Some(instance.clone()),
                             req.working_dir.clone(),
                             preferred_config_values.clone(),
                         )
@@ -7240,6 +7243,7 @@ mod tests {
             let wait = at_its_limit();
             let lookup = Arc::new(MockWaitLookup {
                 rec: Some(ChildStatusRecord {
+                    persisted_outcome: None,
                     child_conversation_id: 42,
                     status,
                     agent_type: AgentType::ClaudeCode,
@@ -7280,6 +7284,7 @@ mod tests {
             let ends = status == TaskStatus::Canceled;
             let lookup = Arc::new(MockWaitLookup {
                 rec: Some(ChildStatusRecord {
+                    persisted_outcome: None,
                     child_conversation_id: 42,
                     status: match ends {
                         true => TaskStatus::Canceled,
@@ -13416,6 +13421,7 @@ mod tests {
     impl ChildStatusLookup for MockInstanceLookup {
         async fn find_by_call_id(&self, _call_id: &str) -> Option<ChildStatusRecord> {
             self.ctx.lock().await.as_ref().map(|c| ChildStatusRecord {
+                persisted_outcome: None,
                 child_conversation_id: c.child_conversation_id,
                 status: c.status,
                 agent_type: c.agent_type,

@@ -1960,6 +1960,7 @@ fn select(
             options: values
                 .iter()
                 .map(|value| SessionConfigSelectOptionInfo {
+                    context_window: None,
                     value: (*value).into(),
                     name: (*value).into(),
                     description: None,

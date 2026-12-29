@@ -208,10 +208,12 @@ pub async fn create_on_instance(
 /// but the sidebar lists it among the folder's own conversations, not under
 /// the conversation the question came from.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub async fn create_btw_fork(
     conn: &DatabaseConnection,
     folder_id: i32,
     agent_type: AgentType,
+    instance: &AgentInstanceId,
     title: String,
     git_branch: Option<String>,
     parent_model: Option<String>,
@@ -225,6 +227,7 @@ pub async fn create_btw_fork(
         ConversationKind::Btw,
     );
     model.title_locked = Set(true);
+    model.agent_instance = Set((!instance.is_default()).then(|| instance.to_string()));
     model.model = Set(parent_model);
     model.external_id = Set(Some(external_id));
     model.status = Set(conversation::ConversationStatus::InProgress);
@@ -6343,6 +6346,7 @@ mod tests {
             conn,
             folder_id,
             AgentType::ClaudeCode,
+            &AgentInstanceId::default_for(AgentType::ClaudeCode),
             "btw: what does this fn do".into(),
             None,
             Some("opus".into()),

@@ -2107,6 +2107,7 @@ impl ConnectionManager {
             extras,
             None,
             None,
+            None,
         )
         .await
         .map_err(AcpError::from)
@@ -4092,7 +4093,7 @@ impl ConnectionManager {
         } else {
             admission.as_ref()
         };
-        let (digest_transaction, sent) = match (digest_admission, on_record) {
+        let (digest_transaction, sent, record) = match (digest_admission, on_record) {
             (Ok(txn), Ok(on_record)) => {
                 let (heard, on_record) = on_record.unzip();
                 let sent = self
@@ -4110,20 +4111,12 @@ impl ConnectionManager {
                         prompt_guard.cut_off(),
                     )
                     .await;
-                match on_record {
-                    Some(on_record) if sent.is_ok() => on_record.follow(),
-                    Some(on_record) => on_record.take_back().await,
-                    None => {}
-                }
-                (txn, sent)
+                (txn, sent, on_record)
             }
-            (Err(error), Ok(record)) => {
-                if let Some((_, record)) = record {
-                    record.take_back().await;
-                }
-                (None, Err(SendGateError::Failed(error)))
-            }
-            (txn, Err(error)) => (txn.ok().flatten(), Err(SendGateError::Failed(error))),
+            (Err(error), Ok(record)) => (
+                None, Err(SendGateError::Failed(error)), record.map(|(_, record)| record),
+            ),
+            (txn, Err(error)) => (txn.ok().flatten(), Err(SendGateError::Failed(error)), None),
         };
         drop(admission_in_flight);
         match sent {
@@ -4135,15 +4128,8 @@ impl ConnectionManager {
                     reservation.consume();
                 }
                 prompt_guard.sent();
-                if let Some(cid) = cid_for_clear {
-                    // The notice rode the prompt that just landed; a
-                    // two-per-prompt repeat would be worse than the one this
-                    // clear can't fully prevent (crash between send and clear
-                    // re-sends it once — wording is written idempotent).
-                    if let Err(e) = conversation_service::clear_btw_promotion(&db.conn, cid).await
-                    {
-                        tracing::warn!(target: "codeg_lib::acp::manager", "[btw] promotion frame sent but flag not cleared: {e}");
-                    }
+                if let Some(record) = record {
+                    record.follow();
                 }
                 if let Some(txn) = digest_transaction {
                     txn.commit().await.map_err(|e| AcpError::protocol(format!(
@@ -4154,6 +4140,16 @@ impl ConnectionManager {
                             &db.conn, &emitter, cid,
                         )
                         .await;
+                    }
+                }
+                if let Some(cid) = cid_for_clear {
+                    // The notice rode the prompt that just landed; a
+                    // two-per-prompt repeat would be worse than the one this
+                    // clear can't fully prevent (crash between send and clear
+                    // re-sends it once — wording is written idempotent).
+                    if let Err(e) = conversation_service::clear_btw_promotion(&db.conn, cid).await
+                    {
+                        tracing::warn!(target: "codeg_lib::acp::manager", "[btw] promotion frame sent but flag not cleared: {e}");
                     }
                 }
                 // Rewritten by an extension (plan §7.3 "显示"): the original
@@ -4247,6 +4243,10 @@ impl ConnectionManager {
                         tracing::warn!(target: "codeg_lib::acp::manager", %error, "could not release digest answer transaction");
                     }
                 }
+                // Release the digest write transaction before undoing the sent-prompt row.
+                if let Some(record) = record {
+                    record.take_back().await;
+                }
                 if let Some(delivery) = queued_delivery {
                     delivery.release("delivery_not_enqueued").await;
                 } else if let Some(turn_id) = {
@@ -4262,29 +4262,29 @@ impl ConnectionManager {
                     }
                 }
                 if batched_rows.is_none() {
-                if let Some((cid, _held)) = self.speaks_for(&db.conn, conn_id, &state_arc).await {
-                    let status = ConversationStatus::Cancelled;
-                    // One that was stopped, or found a turn running, has not
-                    // failed.
-                    let written = if stopped || busy {
-                        conversation_service::update_status(&db.conn, cid, status.clone()).await
-                    } else {
-                        conversation_service::fail_turn(&db.conn, cid).await
-                    };
-                    match written {
-                        Ok(()) => {
-                            tell_turn_status(&db.conn, &state_arc, &emitter, cid, status).await;
-                        }
-                        Err(rollback_err) => {
-                            // Best-effort: original send error is the load-bearing
-                            // signal; rollback failure is logged but not surfaced.
-                            tracing::error!(target: "codeg_lib::acp::manager", 
-                                "[ACP][ERROR] failed to mark conversation {cid} cancelled \
-                                 after send failure (original={send_err}): {rollback_err}"
-                            );
+                    if let Some((cid, _held)) = self.speaks_for(&db.conn, conn_id, &state_arc).await {
+                        let status = ConversationStatus::Cancelled;
+                        // One that was stopped, or found a turn running, has not
+                        // failed.
+                        let written = if stopped || busy {
+                            conversation_service::update_status(&db.conn, cid, status.clone()).await
+                        } else {
+                            conversation_service::fail_turn(&db.conn, cid).await
+                        };
+                        match written {
+                            Ok(()) => {
+                                tell_turn_status(&db.conn, &state_arc, &emitter, cid, status).await;
+                            }
+                            Err(rollback_err) => {
+                                // Best-effort: original send error is the load-bearing
+                                // signal; rollback failure is logged but not surfaced.
+                                tracing::error!(target: "codeg_lib::acp::manager",
+                                    "[ACP][ERROR] failed to mark conversation {cid} cancelled \
+                                     after send failure (original={send_err}): {rollback_err}"
+                                );
+                            }
                         }
                     }
-                }
                 }
                 // Stopped while it was admitted (plan §7.1, §7.3): void; a
                 // send by handle hands the person's own draft back, as a
@@ -9096,6 +9096,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
         &self,
         parent_connection_id: &str,
         agent_type: AgentType,
+        instance: Option<AgentInstanceId>,
         working_dir: Option<String>,
         preferences: BTreeMap<String, String>,
     ) -> Result<AgentOptionsSnapshot, crate::acp::delegation::spawner::SpawnerError> {
@@ -9113,7 +9114,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
             .map(|path| path.to_string_lossy().into_owned());
         crate::commands::acp::acp_describe_agent_options_core(
             &self.manager, &self.db, self.data_dir.as_path(), agent_type,
-            None, false, working_dir.or(parent_dir), preferences,
+            instance, false, working_dir.or(parent_dir), preferences,
         )
             .await
             .map_err(|error| SpawnerError::Spawn(error.to_string()))

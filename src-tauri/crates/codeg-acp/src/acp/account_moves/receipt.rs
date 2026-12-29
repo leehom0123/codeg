@@ -192,6 +192,7 @@ mod tests {
         ] {
             let turns = Arc::new(TurnController::new(FakeHost::new(Fence(1)), Fence(1)));
             let mut command = ConnectionCommand::Prompt {
+                queued_delivery: None,
                 blocks: Vec::new(),
                 user_message: None,
                 internal_suffix: Vec::new(),

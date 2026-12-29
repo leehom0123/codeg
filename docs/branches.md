@@ -2,7 +2,7 @@
 
 开发基准、冲突处理和发布版本规则见 [AGENTS.md](../AGENTS.md#分支与发布)。`origin` 指上游 `spacering-net/codeg`，`fork` 指 `leehom0123/codeg`。
 
-状态截至 2026-12-25（已同步上游 v0.60.0 并发 custom 0.60.1；0.59.1 已发布）。"自有提交"指不属于上游 main 的提交数。2026-12-24 全部功能分支重切到上游 0.59.0（基底 61ad987e4）：diff 只含各自功能；协作线四个拆分 PR（#1207/#1302/#1303/#1304）关闭，合并为新 PR #1575。桌面与服务器更新源均已指向 fork（tauri.conf.json endpoints、version.rs 常量），custom 的 latest.json 发布在 fork。上游新发布由 Codeg 自动化每小时检测，命中后评估定制清单、合入 release/custom、全量验证、打包发布（仓库不自带检测工作流）。
+状态截至 2026-12-29（已同步上游 v0.60.0，定制版 0.60.3）。"自有提交"指不属于上游 main 的提交数。2026-12-24 全部功能分支重切到上游 0.59.0（基底 61ad987e4）：diff 只含各自功能；协作线四个拆分 PR（#1207/#1302/#1303/#1304）关闭，合并为新 PR #1575。桌面与服务器更新源均已指向 fork（tauri.conf.json endpoints、version.rs 常量），custom 的 latest.json 发布在 fork。上游新发布由 Codeg 自动化每小时检测，命中后评估定制清单、合入 release/custom、全量验证、打包发布（仓库不自带检测工作流）。
 
 ### 已合入 release/custom
 
@@ -24,7 +24,8 @@
 | fix/personal-agent-aux-path | Windows 兼容的个人助理侧栏目录 | 无 | 已随上游同步合入 |
 | feat/windows-server-self-update | Windows 服务器版原地自更新（rename 交换 + spawn 重启 + 端口交接） | [#1462](https://github.com/spacering-net/codeg/pull/1462) 已合并 | 已并入上游 0.55.0（含上游后续的回滚加固），fork 分支已删；自 custom 0.54.1 起 Windows 服务器版可原地自更新 |
 
-| fix/mcp-tool-contracts | MCP 工具参数说明、任务长度校验和提问结果 | [#1592](https://github.com/spacering-net/codeg/pull/1592) open | 已合入 custom，独立上游修复基于 b024e43d8 |
+| fix/custom-delegation-guidance | 会话路由、委派回传、项目知识及 90 个 MCP 工具说明 | 无 | 已合入 2aa8904c7，定制版 0.60.3 保留 poll 默认值和显式查询 |
+| fix/mcp-tool-contracts | MCP 工具参数说明、任务长度校验和提问结果 | [#1592](https://github.com/spacering-net/codeg/pull/1592) open | 按 c7169d90b 整合工具说明，定制版保留追加材料与评审动作互斥校验 |
 | fix/custom-mcp-contracts | 独立会话、消息回执、项目知识写入校验和工具清单 | 无 | 已合入 custom，包含上游修复分支 |
 | fix/custom-release-notes | 按版本读取仓库中的中文发布说明 | 无 | 已合入 custom，发布时读取 docs/releases/版本号.md |
 | fix/custom-updater-key | 桌面版验证定制版安装包签名 | 无 | 已合入 custom，桌面和服务器使用同一把定制版公钥 |
@@ -33,7 +34,6 @@
 
 | 分支 | 用途 | 上游 PR | 自有提交 | 备注 |
 |---|---|---|---|---|
-| fix/custom-delegation-guidance | 区分 MCP 委派的主动查询和自动回传 | 无 | 1 | 本地修订工具说明和回执，保留 poll 默认值和状态查询接口 |
 | feat/acp-close-session-on-disconnect | ACP 断连时关闭 agent 侧会话 | [#1030](https://github.com/spacering-net/codeg/pull/1030) open | 1 | 上游仍未实现，保留待定 |
 | feat/acp-delete-session-on-disconnect | 删除会话时丢弃 agent 侧会话 | [#1031](https://github.com/spacering-net/codeg/pull/1031) open | 2 | 建立在 close 分支之上，先合 close |
 | feat/codeg-static-dir | CODEG_STATIC_DIR 加载 web 静态目录 | [#829](https://github.com/spacering-net/codeg/pull/829) open | 2 | 已淘汰：上游 main 已自行实现同一环境变量（bin/codeg_server.rs），fork 远端分支已删 |

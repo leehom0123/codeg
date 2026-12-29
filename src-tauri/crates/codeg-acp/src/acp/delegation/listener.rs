@@ -1195,7 +1195,7 @@ impl DelegationListener {
                 Ok(brief) => brief,
                 Err(error) => return json!({"error": error.to_string()}),
             };
-            return json!({
+            let mut result = json!({
                 "brief": brief,
                 "conversation_id": conversation_id,
                 "folder_id": caller.folder_id,
@@ -1205,6 +1205,18 @@ impl DelegationListener {
                 "status": caller.status,
                 "parent_conversation_id": caller.parent_id,
             });
+            if let Some(creator) = self.session_creator.get() {
+                if let Some(state) = creator.manager.get_state(&entry.parent_connection_id).await {
+                    let state = state.read().await;
+                    if state.conversation_id == Some(conversation_id) {
+                        result["agent_type"] = json!(state.agent_type.as_wire());
+                        if let Some(options) = state.config_options.as_deref() {
+                            result["config_values"] = json!(super::models::current_session_config(options));
+                        }
+                    }
+                }
+            }
+            return result;
         };
 
         let limit = args.limit.unwrap_or(50);
@@ -2029,14 +2041,12 @@ impl DelegationListener {
             return serde_json::json!({"error": "tool is unavailable for this agent"});
         }
         let Some(agent_type) = crate::models::AgentType::from_wire(&req.agent_type) else {
-            return serde_json::json!({"error": "invalid agent_type"});
+            return serde_json::json!({
+                "error": "Invalid agent_type. Use the target agent slug. For your current agent, copy agent_type from get_current_session when available."
+            });
         };
-        let inherited_mode_id = match self.session_creator.get() {
-            Some(creator) => {
-                creator
-                    .inherited_mode_id(&entry.parent_connection_id, agent_type)
-                    .await
-            }
+        let caller = match self.session_creator.get() {
+            Some(creator) => creator.caller_mode(&entry.parent_connection_id).await,
             None => None,
         };
         match self
@@ -2048,13 +2058,7 @@ impl DelegationListener {
             )
             .await
         {
-            Ok(options) => serde_json::json!({
-                "agent_type": req.agent_type,
-                "model_option_id": options.model_option_id,
-                "models": options.models,
-                "modes": options.modes,
-                "inherited_mode_id": inherited_mode_id,
-            }),
+            Ok(options) => options.session_guidance(agent_type, caller),
             Err(error) => serde_json::json!({"error": error}),
         }
     }
@@ -5882,6 +5886,10 @@ mod tests {
                 },
             )
             .await;
+        let mut invalid_agent = request("tok");
+        invalid_agent.agent_type = "assistant".into();
+        let result = listener.process_list_agent_options(invalid_agent).await;
+        assert!(result["error"].as_str().unwrap().contains("get_current_session"));
         let hosted = listener.process_list_agent_options(request("hosted")).await;
         assert!(hosted.get("error").is_some());
         let allowed = serve(

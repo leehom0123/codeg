@@ -761,10 +761,18 @@ pub async fn dispatch_line(
                 },
                 "capabilities": { "tools": {} },
                 "instructions": match (ctx.features.session_messaging, ctx.features.delegation) {
-                    (true, true) => "Use create_session when asked to open a session or send work to a named model in its own session. Use send_to_session for an existing session and delegate_to_agent for a child task.",
-                    (true, false) => "Use create_session to open a new Codeg session and send_to_session to message an existing one.",
-                    (false, true) => "Session messaging is off. Use delegate_to_agent for a child task in a linked session.",
-                    (false, false) => "Codeg workspace tools.",
+                    (true, delegation) => {
+                        let mut guidance = String::from(
+                            "Use create_session for a new independent session, including a named model in its own session. \
+                             Keep your agent unless asked to switch. Use send_to_session only for a known existing recipient."
+                        );
+                        if delegation {
+                            guidance.push_str(" Use delegate_to_agent for a child task.");
+                        }
+                        guidance
+                    }
+                    (false, true) => "Session messaging is off. Use delegate_to_agent for a child task in a linked session.".to_owned(),
+                    (false, false) => "Codeg workspace tools.".to_owned(),
                 },
             }),
         )),
@@ -5445,6 +5453,7 @@ mod tests {
             line,
         ).await).result.unwrap();
         let instructions = enabled["instructions"].as_str().unwrap();
+        assert!(instructions.contains("named model"));
         assert!(instructions.contains("create_session"));
         assert!(instructions.contains("send_to_session"));
         assert!(instructions.contains("delegate_to_agent"));
@@ -6525,6 +6534,23 @@ mod tests {
             .find(|tool| tool["name"] == "create_session").unwrap();
         assert_eq!(create["inputSchema"]["required"], json!(["title", "message"]));
         assert!(create["inputSchema"]["properties"]["config_values"]["minProperties"].is_null());
+        let options = result["tools"].as_array().unwrap().iter()
+            .find(|tool| tool["name"] == "list_agent_options").unwrap();
+        let slug = options["inputSchema"]["properties"]["agent_type"]["description"].as_str().unwrap();
+        assert!(slug.contains("get_current_session") && slug.contains("assistant"));
+        let description = create["description"].as_str().unwrap();
+        let (_, after_current) = description.split_once("get_current_session").unwrap();
+        assert!(after_current.contains("list_agent_options"));
+        assert!(description.contains("end your turn") && description.contains("before retrying"));
+        let fields = &create["inputSchema"]["properties"];
+        let config = fields["config_values"]["description"].as_str().unwrap();
+        assert!(config.contains("config_keys") && !config.contains("effort"));
+        let mode = fields["mode_id"]["description"].as_str().unwrap();
+        assert!(mode.contains("mode_id_required") && mode.contains("null"));
+        assert!(fields["agent_type"]["description"].as_str().unwrap().contains("Assistant IDs"));
+        let send = result["tools"].as_array().unwrap().iter()
+            .find(|tool| tool["name"] == "send_to_session").unwrap();
+        assert!(send["description"].as_str().unwrap().contains("failed creation"));
         let names = list_tool_names(LineAction::Respond(response));
         assert!(names.contains(&"create_session".into()));
         assert!(names.contains(&"send_to_session".into()));

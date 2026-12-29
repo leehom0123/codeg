@@ -157,6 +157,57 @@ pub struct AgentOptions {
     pub modes: Vec<PermissionMode>,
 }
 
+/// Only expose the live model and reasoning selectors. Permission mode is
+/// inherited separately and other settings are not create_session inputs.
+pub(crate) fn current_session_config(
+    options: &[SessionConfigOptionInfo],
+) -> BTreeMap<String, String> {
+    let mut values = BTreeMap::new();
+    for selector in [is_model as fn(&SessionConfigOptionInfo) -> bool, is_reasoning] {
+        let Some(option) = options.iter().find(|o| selector(o)) else {
+            continue;
+        };
+        if let SessionConfigKindInfo::Select(select) = &option.kind {
+            if !select.current_value.trim().is_empty() {
+                values.insert(option.id.clone(), select.current_value.clone());
+            }
+        }
+    }
+    values
+}
+
+impl AgentOptions {
+    pub(super) fn session_guidance(
+        &self,
+        target: crate::models::AgentType,
+        caller: Option<(crate::models::AgentType, Option<String>)>,
+    ) -> serde_json::Value {
+        let same_agent = caller.as_ref().map(|(agent, _)| *agent == target);
+        let inherited = caller.filter(|(agent, _)| *agent == target).and_then(|(_, mode)| mode);
+        let required = if self.modes.is_empty() {
+            Some(false)
+        } else {
+            same_agent.map(|same| !same)
+        };
+        let models: Vec<_> = self.models.iter().map(|model| {
+            let mut row = serde_json::json!(model);
+            let keys: Vec<_> = self.model_option_id.iter()
+                .chain(model.reasoning_option_id.iter())
+                .collect();
+            row["config_keys"] = serde_json::json!(keys);
+            row
+        }).collect();
+        serde_json::json!({
+            "agent_type": target.as_wire(),
+            "model_option_id": self.model_option_id,
+            "models": models,
+            "modes": self.modes,
+            "inherited_mode_id": inherited,
+            "mode_id_required": required,
+        })
+    }
+}
+
 pub(crate) fn permission_modes(
     snapshot: &crate::acp::types::AgentOptionsSnapshot,
 ) -> Vec<PermissionMode> {
@@ -257,6 +308,58 @@ mod tests {
                  {"value":"low","name":"Low","description":null},
                  {"value":"high","name":"High","description":null}],"groups":[]}}
         ])).unwrap()
+    }
+
+    #[test]
+    fn session_guidance_separates_current_and_target_keys_and_permissions() {
+        use crate::models::AgentType::{ClaudeCode, Codex};
+        let current = Some((ClaudeCode, Some("safe".to_string())));
+        for (target, key, required) in [
+            (ClaudeCode, "effort", false),
+            (Codex, "reasoning_effort", true),
+        ] {
+            let mut selectors = options();
+            selectors[0].id = "model".into();
+            selectors[1].id = key.into();
+            let mut mode = selectors[0].clone();
+            mode.category = Some("mode".into());
+            mode.id = "mode".into();
+            selectors.push(mode);
+            let mut unrelated = selectors[0].clone();
+            unrelated.category = None;
+            unrelated.id = "other_setting".into();
+            selectors.push(unrelated);
+
+            let active = current_session_config(&selectors);
+            assert_eq!(active.len(), 2);
+            assert_eq!(active["model"], "a");
+            assert_eq!(active[key], "low");
+            validate_create_option_ids(&selectors, &active).unwrap();
+            let mut wrong = active.clone();
+            let value = wrong.remove(key).unwrap();
+            let other = if required { "effort" } else { "reasoning_effort" };
+            wrong.insert(other.into(), value);
+            let error = validate_create_option_ids(&selectors, &wrong).unwrap_err();
+            assert!(error.contains(&format!("{key:?}")));
+            assert!(!error.contains(&format!("{other:?}")));
+            let mut catalog = AgentOptions {
+                model_option_id: Some("model".into()),
+                models: model_catalog(&selectors, None),
+                modes: vec![PermissionMode {
+                    mode_id: "safe".into(),
+                    name: "Safe".into(),
+                }],
+            };
+            catalog.models[1].reasoning_option_id = None;
+            let answer = catalog.session_guidance(target, current.clone());
+            assert_eq!(answer["mode_id_required"], required);
+            assert_eq!(answer["inherited_mode_id"].as_str(), (!required).then_some("safe"));
+            assert_eq!(answer["models"][0]["config_keys"], json!(["model", key]));
+            assert_eq!(answer["models"][1]["config_keys"], json!(["model"]));
+            assert!(catalog.session_guidance(target, None)["mode_id_required"].is_null());
+            catalog.modes.clear();
+            assert_eq!(catalog.session_guidance(target, current.clone())["mode_id_required"], false);
+        }
     }
 
     #[test]

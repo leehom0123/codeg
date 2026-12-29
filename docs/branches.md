@@ -1,6 +1,6 @@
 # 定制版分支清单
 
-2026-12-30 核对。定制版集成分支为 `leehom0123/codeg` 的 `release/custom`。本次集成包含主线 `4ac6c7647` 和 MCP 修复 `33af76343`。已发布版本仍为 0.60.3。开发和验证流程见 [AGENTS.md](../AGENTS.md)。
+2026-12-30 核对。定制版集成分支为 `leehom0123/codeg` 的 `release/custom`。本次集成包含主线 `4ac6c7647` 和 MCP 修复 `33af76343`。0.61.1 的变更和升级入口见[发布说明](releases/0.61.1.md)。开发和验证流程见 [AGENTS.md](../AGENTS.md)。
 
 ## 持续同步
 

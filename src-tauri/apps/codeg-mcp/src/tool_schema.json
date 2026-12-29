@@ -28,7 +28,8 @@
             "zcode",
             "trae",
             "command_code",
-            "minimax_code"
+            "minimax_code",
+            "copilot"
           ],
           "description": "Agent to run it. For a `codeg://agent/<agent_type>` mention, use that slug."
         },
@@ -64,7 +65,7 @@
   },
   {
     "name": "get_delegation_status",
-    "description": "Returns tasks[] with task_id and status per ID: running, completed (with text), failed, canceled or unknown. Prefer waiting to repeated polls. Stay silent between calls unless input is needed. A wait returns when any task finishes or reports blocked_on. Tell the user about pending permissions, questions or plans, then wait again. Resume interrupted or canceled tasks with resume_delegation.",
+    "description": "Returns tasks[] with task_id and status per ID: running, completed (with text), failed, canceled or unknown. Prefer waiting to repeated polls. Stay silent between calls unless input is needed. A wait returns when any task finishes or reports blocked_on. It also returns once a task has replied while something it started still runs; that reply is in its message. Tell the user about pending permissions, questions or plans, then wait again. Resume interrupted or canceled tasks with resume_delegation.",
     "inputSchema": {
       "type": "object",
       "required": ["task_ids"],
@@ -199,7 +200,7 @@
   },
   {
     "name": "get_session_info",
-    "description": "Read-only. Look up each user-referenced session once when its history matters, e.g. [Fix auth](codeg://session/214). Returns title, agent, status, folder, branch, model, message count, token usage and optional recent messages. Missing sessions return found: false. Includes delegation children. Use refresh=true to reread unchanged messages.",
+    "description": "Read-only. Look up each user-referenced session when its history matters, e.g. [Fix auth](codeg://session/214). Returns title, agent, status, folder, branch, model, message count, token usage and optional recent messages. Missing sessions return found: false. Includes delegation children. Use refresh=true to reread unchanged messages.",
     "inputSchema": {
       "type": "object",
       "required": ["session_id"],
@@ -216,6 +217,11 @@
         "refresh": {
           "type": "boolean",
           "description": "Include messages unchanged since the last read."
+        },
+        "before": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "To page back: only turns before this one. Each result gives the number for the next page."
         }
       }
     }
@@ -696,7 +702,7 @@
         },
         "query": {
           "type": "string",
-          "description": "Keep matching lines (case-insensitive) plus ancestors."
+          "description": "Keep matching lines (case-insensitive; `a|b` for either) plus ancestors."
         }
       }
     }
@@ -841,7 +847,7 @@
             "type": "string",
             "enum": ["shift", "control", "alt", "option", "meta", "command"]
           },
-          "description": "`command`/`meta` = ⌘, macOS only; `option`/`alt` needs a whole-app share."
+          "description": "`command`/`meta` = ⌘, macOS only; `option`/`alt` needs a whole-app share. In a window, use foreground delivery."
         },
         "delivery": {
           "type": "string",
@@ -891,7 +897,7 @@
             "type": "string",
             "enum": ["shift", "control", "alt", "option", "meta", "command"]
           },
-          "description": "macOS only."
+          "description": "Same keys as computer_click; Windows/Linux windows need foreground delivery."
         },
         "durationMs": {
           "type": "integer",
@@ -1064,7 +1070,7 @@
   },
   {
     "name": "computer_set_value",
-    "description": "Replace the entire value of `ref` in one call (max 10000 characters): field text, slider, stepper, pop-up choice (by option title). Works on minimized windows; secret fields refused. Needs control sharing; refusals as computer_click.",
+    "description": "Replace the entire value of `ref` in one call: field text, slider, stepper, pop-up choice (by option title). Most work in minimized windows; secret fields refused. Needs control sharing; refusals as computer_click.",
     "inputSchema": {
       "type": "object",
       "required": ["targetId", "ref", "generation", "value"],
@@ -1101,7 +1107,7 @@
   },
   {
     "name": "computer_invoke_menu",
-    "description": "Choose a menu command by `path` of exact titles, e.g. [\"File\", \"Export\", \"PDF…\"]. Needs the app shared as a whole for control and foreground allowed; macOS and Linux only. `computer_action_failed`: title not found, ambiguous or disabled.",
+    "description": "Choose a menu command by `path` of exact titles, e.g. [\"File\", \"Export\", \"PDF…\"]. Needs the app shared as a whole for control and foreground allowed; macOS and Linux only. A snapshot shows a menu only while it is open. `computer_action_failed`: title not found (macOS: the titles there are named), ambiguous or disabled.",
     "inputSchema": {
       "type": "object",
       "required": ["targetId", "path"],
@@ -1240,7 +1246,7 @@
   },
   {
     "name": "dispatch_followup",
-    "description": "Continue your dispatch. Guidance reaches the running turn or automatically stops it and starts the next turn in the same session. Queued tasks keep your message as a note for their run. Failed tasks retry and stopped conversations resume. For a new review round use message and intent without sources. Omit intent when adding nonempty sources. They add the owner's words with message as notes. Delivery during review starts a revise round. Check the outcome or refusal.",
+    "description": "Continue your dispatch. Guidance reaches the running turn or automatically stops it and starts the next turn in the same session. Queued tasks keep your message as a note for their run. Failed tasks retry and stopped conversations resume. For a new review round use message and intent without sources. Omit intent when adding nonempty sources. Put the owner's new words and files in sources with message as notes. Delivery during review starts a revise round. Check the outcome or refusal.",
     "inputSchema": {
       "type": "object",
       "required": ["dispatch_id"],
@@ -1576,7 +1582,7 @@
   },
   {
     "name": "bot_message",
-    "description": "Message another assistant from bot_list. To relay a request, list input IDs in sources. The owner's words go verbatim. Use text for notes marked as yours: the recipient's part, context and findings. Let them decide how to work. Returns immediately. Replies arrive as <codeg-message>.",
+    "description": "Message another assistant from bot_list. To relay a request, list input IDs in sources. The owner's words go verbatim. With sources, text is only your notes: the recipient's part, context and findings. Let them decide how to work. Returns immediately. Replies arrive as <codeg-message>.",
     "inputSchema": {
       "type": "object",
       "required": ["text"],
@@ -2096,7 +2102,7 @@
   },
   {
     "name": "history_search",
-    "description": "Read-only search of timelines, assistant messages, conversations and board tasks. All words must match (substrings, CJK too); 1-2 char queries: last 90 days only. Hits link sessions (get_session_info reads more).",
+    "description": "Read-only search of timelines, assistant messages, conversations (not sub-agents') and board tasks. All words must match (substrings, CJK too); 1-2 char queries: last 90 days only. Hits link sessions (get_session_info reads more).",
     "inputSchema": {
       "type": "object",
       "properties": {

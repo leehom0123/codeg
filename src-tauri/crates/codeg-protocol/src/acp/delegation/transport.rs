@@ -227,6 +227,9 @@ pub struct BrokerSessionRequest {
     /// [`crate::acp::session_info::MAX_SESSION_MESSAGES`] by the resolver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_messages: Option<u32>,
+    /// The turns before this one, counted from 1, instead of the most recent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<u32>,
     #[serde(default)]
     pub refresh: bool,
 }
@@ -1641,6 +1644,7 @@ mod tests {
             session_id: 42,
             max_messages: Some(20),
             refresh: false,
+            before: Some(41),
         });
         write_frame(&mut a, &msg).await.unwrap();
         let got: BrokerMessage = read_frame(&mut b).await.unwrap();
@@ -1649,6 +1653,7 @@ mod tests {
                 assert_eq!(req.token, "tok");
                 assert_eq!(req.session_id, 42);
                 assert_eq!(req.max_messages, Some(20));
+                assert_eq!(req.before, Some(41));
             }
             other => panic!("expected SessionInfo variant, got {other:?}"),
         }

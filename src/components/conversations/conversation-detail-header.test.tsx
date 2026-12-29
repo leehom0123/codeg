@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
   openNewConversationTab: vi.fn(),
   updateConversationLocal: vi.fn(),
   refreshConversations: vi.fn(),
+  conversations: [] as unknown[],
 }))
 
 vi.mock("@/hooks/use-session-digest", () => ({
@@ -42,7 +43,7 @@ vi.mock("@/stores/app-workspace-store", () => {
   const state = {
     updateConversationLocal: h.updateConversationLocal,
     refreshConversations: h.refreshConversations,
-    conversations: [] as unknown[],
+    conversations: h.conversations,
   }
   const useStore = (selector: (s: typeof state) => unknown) => selector(state)
   useStore.getState = () => state
@@ -58,6 +59,10 @@ vi.mock("./session-details-dialog", () => ({
 // it so these tests exercise only the header's own menu/dialog logic.
 vi.mock("@/components/chat/conversation-context-bar", () => ({
   ConversationHeaderFolderPicker: () => null,
+}))
+
+vi.mock("./conversation-tag-picker", () => ({
+  ConversationHeaderTags: () => null,
 }))
 
 import { ConversationDetailHeader } from "./conversation-detail-header"

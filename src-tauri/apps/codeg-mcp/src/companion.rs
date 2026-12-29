@@ -80,8 +80,10 @@ use codeg_protocol::acp::delegation::transport::{
     BrokerSteerTaskRequest, BrokerSubmitResultRequest, BrokerTaskCompleteRequest,
     BrokerTaskProgressRequest, BriefOperation, DigestInput, ThreadReply,
 };
+use codeg_protocol::acp::delegation::types::METERED_TARGET;
 use codeg_protocol::acp::question::parse_questions;
 use codeg_protocol::acp::session_info::{SessionHistoryOptions, MAX_SESSION_MESSAGES};
+use codeg_protocol::agent::AgentInstanceId;
 use codeg_protocol::models::automation::AutomationAction;
 
 /// Upper bound on one broker-side cancel round-trip. Bounds both
@@ -444,6 +446,12 @@ pub struct CompanionContext {
     /// flag). Disabled customs never appear here: the parent just leaves them
     /// out of `custom_agents`.
     pub disabled_agents: Vec<String>,
+    /// Added agent instances (`kind@slug`, DESIGN §5) appended to
+    /// `delegate_to_agent`'s enum at `tools/list` time, passed via
+    /// `--agent-instances`: the enabled, undeleted ones the user lets agents use
+    /// by themselves, at injection time, with [`METERED_TARGET`] after one that
+    /// is paid by use. Empty when the parent has none (or predates the flag).
+    pub agent_instances: Vec<String>,
     /// Whether the parent's listener understands assistant delegation, learned
     /// by probing it (see [`AssistantSupportProbe`]). Shared by every clone of
     /// the context, so the answer is learned once per companion.
@@ -825,6 +833,7 @@ pub async fn dispatch_line(
             }
             remove_disabled_agents_from_delegate_enum(&mut tools, &ctx.disabled_agents);
             append_custom_agents_to_creation_tools(&mut tools, &ctx.custom_agents);
+            append_agent_instances_to_delegate_enum(&mut tools, &ctx.agent_instances);
             if ctx.features.allows_tool("delegate_to_agent") {
                 offer_assistants_in_delegate_schema(ctx, &mut tools).await;
             }
@@ -915,6 +924,77 @@ fn append_custom_agents_to_creation_tools(tools: &mut Value, custom_agents: &[St
                 {
                     variants.push(Value::String(slug.clone()));
                 }
+            }
+        }
+    }
+}
+
+/// Sentence appended to `agent_type`'s description once an added instance is
+/// offered.
+pub(crate) const AGENT_INSTANCE_SENTENCE: &str =
+    " `<agent_type>@<account>` runs it on that added account of the agent.";
+
+/// Goes before the offered instances that are paid by use, at the end of
+/// `agent_type`'s description.
+pub(crate) const METERED_INSTANCES_SENTENCE: &str =
+    " Pay per use, every run costs the user money: ";
+
+/// Append the parent-provided added instances (`kind@slug`, `--agent-instances`)
+/// to `delegate_to_agent`'s `agent_type` enum, after the built-ins and
+/// customs, and say what they mean in its description. Runs after the
+/// disabled subtraction and the custom append, and takes only an instance
+/// whose kind is still in the enum — a disabled or unregistered agent's
+/// accounts are never offered. Same posture as the edits above: a value that
+/// is not an added instance id is skipped, duplicates are dropped, and a
+/// missing tool / property / enum leaves the tools untouched.
+fn append_agent_instances_to_delegate_enum(tools: &mut Value, agent_instances: &[String]) {
+    if agent_instances.is_empty() {
+        return;
+    }
+    let Some(agent_type) = tools
+        .as_array_mut()
+        .and_then(|arr| {
+            arr.iter_mut()
+                .find(|t| t.get("name").and_then(|v| v.as_str()) == Some("delegate_to_agent"))
+        })
+        .and_then(|t| t.pointer_mut("/inputSchema/properties/agent_type"))
+    else {
+        return;
+    };
+    let Some(variants) = agent_type.get_mut("enum").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut appended = false;
+    let mut metered = Vec::new();
+    for raw in agent_instances {
+        let by_use = raw.strip_suffix(METERED_TARGET);
+        let Ok(id) = by_use.unwrap_or(raw).parse::<AgentInstanceId>() else {
+            continue;
+        };
+        if id.is_default() {
+            continue;
+        }
+        let kind = id.kind().as_wire();
+        let wire = id.to_string();
+        let kind_offered = variants.iter().any(|v| v.as_str() == Some(&*kind));
+        if kind_offered && !variants.iter().any(|v| v.as_str() == Some(wire.as_str())) {
+            if by_use.is_some() {
+                metered.push(wire.clone());
+            }
+            variants.push(Value::String(wire));
+            appended = true;
+        }
+    }
+    if !appended {
+        return;
+    }
+    if let Some(Value::String(description)) = agent_type.get_mut("description") {
+        if !description.contains(AGENT_INSTANCE_SENTENCE) {
+            description.push_str(AGENT_INSTANCE_SENTENCE);
+            if !metered.is_empty() {
+                description.push_str(METERED_INSTANCES_SENTENCE);
+                description.push_str(&metered.join(", "));
+                description.push('.');
             }
         }
     }
@@ -1560,6 +1640,7 @@ async fn build_tools_call_spawn(
                     .get("refresh")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                before: parse_before(&arguments),
             };
             // No external_handle: a read-only lookup has nothing to cancel
             // broker-side — canceling only suppresses the response.
@@ -2718,7 +2799,10 @@ fn authoring_text(
 ) -> Result<String, String> {
     let value = required_string(arguments, field, tool)?;
     if value.chars().count() > limit {
-        return Err(format!("{tool} `{field}` must be at most {limit} characters"));
+        return Err(format!(
+            "{tool} `{field}` must be at most {limit} characters. Nothing was saved: shorten it \
+             and call again."
+        ));
     }
     Ok(value)
 }
@@ -2846,10 +2930,22 @@ fn parse_session_id(arguments: &Value) -> Option<i32> {
 /// `0` (or `"0"`) is preserved to mean metadata-only.
 fn parse_max_messages(arguments: &Value) -> u32 {
     const DEFAULT_MAX_MESSAGES: u32 = 20;
-    let Some(v) = arguments.get("max_messages") else {
-        return DEFAULT_MAX_MESSAGES;
-    };
-    let raw: Option<u64> = if let Some(n) = v.as_u64() {
+    match arguments.get("max_messages").and_then(whole_number) {
+        Some(n) => n.min(u64::from(MAX_SESSION_MESSAGES)) as u32,
+        None => DEFAULT_MAX_MESSAGES,
+    }
+}
+
+/// The optional `before` of `get_session_info`, as leniently: a value that is
+/// no turn number is no wish to page back.
+fn parse_before(arguments: &Value) -> Option<u32> {
+    let before = whole_number(arguments.get("before")?)?;
+    Some(u32::try_from(before).unwrap_or(u32::MAX))
+}
+
+/// A whole non-negative JSON number, or a string of one.
+fn whole_number(v: &Value) -> Option<u64> {
+    if let Some(n) = v.as_u64() {
         Some(n)
     } else if let Some(f) = v.as_f64() {
         // Reject negatives / fractions; `f as u64` saturates a huge float.
@@ -2858,10 +2954,6 @@ fn parse_max_messages(arguments: &Value) -> u32 {
         s.trim().parse::<u64>().ok()
     } else {
         None
-    };
-    match raw {
-        Some(n) => n.min(u64::from(MAX_SESSION_MESSAGES)) as u32,
-        None => DEFAULT_MAX_MESSAGES,
     }
 }
 
@@ -3920,7 +4012,7 @@ fn computer_input_policy_line(input: &Value) -> &'static str {
     match (front_allowed, front_default) {
         (true, true) => {
             "Input: the user has each action bring its window to the front, then switch back to \
-             the window they were in (on Linux it stays in front) — they will see it, and a click \
+             the window they were in (on Linux it may stay in front) — they will see it, and a click \
              may move their pointer. Pass `delivery: \"background\"` to leave the window where it \
              is."
         }
@@ -5072,7 +5164,7 @@ pub fn render_personal_agent_result(outcome: &Value) -> Value {
 }
 
 /// Build the human-readable summary block for a found session: a metadata header
-/// plus, when present, a "Recent messages" section.
+/// plus, when present, a section of its messages.
 fn render_session_summary_text(o: &Value) -> String {
     let s = |k: &str| o.get(k).and_then(|v| v.as_str());
     let id = o.get("session_id").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -5153,24 +5245,34 @@ fn render_session_summary_text(o: &Value) -> String {
             .get("truncated")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let suffix = if truncated {
-            ", older turns omitted"
-        } else {
-            ""
+        let first = messages.get("first").and_then(|v| v.as_u64());
+        let older = match first {
+            Some(first) if truncated => format!(", older turns with before: {first}"),
+            None if truncated => ", older turns omitted".to_string(),
+            _ => String::new(),
         };
-        out.push_str(&format!(
-            "\nRecent messages ({included}/{total}{suffix}):\n"
-        ));
+        let heading = match first {
+            // Paged back: they end before the newest turn.
+            Some(first) if first + included <= total => {
+                let last = first + included - 1;
+                format!("Messages {first}-{last} of {total}{older}")
+            }
+            None if included == 0 && total > 0 => format!("No older messages ({total} in all)"),
+            _ => format!("Recent messages ({included}/{total}{older})"),
+        };
+        out.push_str(&format!("\n{heading}:\n"));
         if let Some(items) = messages.get("items").and_then(|v| v.as_array()) {
             for item in items {
                 let role = item.get("role").and_then(|v| v.as_str()).unwrap_or("?");
+                let agent = item.get("agent").and_then(|v| v.as_str());
+                let agent = agent.map(|a| format!(", {a}")).unwrap_or_default();
                 let body = item.get("text").and_then(|v| v.as_str()).unwrap_or("");
                 let tools: Vec<&str> = item
                     .get("tools")
                     .and_then(|v| v.as_array())
                     .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
                     .unwrap_or_default();
-                out.push_str(&format!("- [{role}] {body}"));
+                out.push_str(&format!("- [{role}{agent}] {body}"));
                 if !tools.is_empty() {
                     out.push_str(&format!(" (tools: {})", tools.join(", ")));
                 }
@@ -5305,6 +5407,7 @@ mod tests {
             features,
             custom_agents: Vec::new(),
             disabled_agents: Vec::new(),
+            agent_instances: Vec::new(),
             assistant_support: AssistantSupportProbe::default(),
             result_schema: Default::default(),
         }
@@ -5402,6 +5505,7 @@ mod tests {
         assert!(agents.iter().any(|a| a == "trae"));
         assert!(agents.iter().any(|a| a == "command_code"));
         assert!(agents.iter().any(|a| a == "minimax_code"));
+        assert!(agents.iter().any(|a| a == "copilot"));
         for agent in codeg_protocol::models::agent::BUILTIN_AGENT_TYPES {
             assert!(agents
                 .iter()
@@ -5535,6 +5639,127 @@ mod tests {
         assert_eq!(agents[17], "trae");
         assert_eq!(agents[18], "command_code");
         assert_eq!(agents[19], "minimax_code");
+        assert_eq!(agents[20], "copilot");
+    }
+
+    /// `delegate_to_agent`'s `agent_type` property after a `tools/list` on `ctx`.
+    async fn listed_agent_type(ctx: &CompanionContext) -> Value {
+        let line = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
+        let resp = unwrap_respond(dispatch_line(ctx, Arc::new(InflightCalls::new()), line).await);
+        let tools = resp.result.unwrap()["tools"].clone();
+        tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "delegate_to_agent")
+            .unwrap()["inputSchema"]["properties"]["agent_type"]
+            .clone()
+    }
+
+    // Added instances append after the builtins and customs, canonical and
+    // de-duplicated; anything that is not an added instance of an offered kind
+    // (a plain kind, a bad slug, an unknown kind, an unoffered custom) is
+    // skipped — the enum narrows, never corrupts.
+    #[tokio::test]
+    async fn agent_instances_extend_the_delegate_enum_after_the_customs() {
+        let mut ctx = ctx();
+        ctx.custom_agents = vec!["custom:goose".into()];
+        ctx.agent_instances = vec![
+            "codex@work".into(),
+            "custom:goose@alt".into(),
+            "codex@work".into(),
+            "codex".into(),
+            "codex@Bad".into(),
+            "nope@work".into(),
+            "custom:amp@alt".into(),
+        ];
+        let agent_type = listed_agent_type(&ctx).await;
+        let agents = agent_type["enum"].as_array().unwrap().clone();
+        let builtin_count = codeg_protocol::models::agent::BUILTIN_AGENT_TYPES.len();
+        assert_eq!(agents.len(), builtin_count + 3);
+        assert_eq!(agents[0], "claude_code");
+        assert_eq!(agents[builtin_count], "custom:goose");
+        assert_eq!(agents[builtin_count + 1], "codex@work");
+        assert_eq!(agents[builtin_count + 2], "custom:goose@alt");
+        let description = agent_type["description"].as_str().unwrap();
+        assert!(description.ends_with(AGENT_INSTANCE_SENTENCE), "{description}");
+        assert_eq!(description.matches("@<account>").count(), 1, "{description}");
+    }
+
+    // One that is paid by use is offered under its id, and named as such.
+    #[tokio::test]
+    async fn an_instance_that_is_paid_by_use_is_said_to_be() {
+        let mut ctx = ctx();
+        ctx.disabled_agents = vec!["gemini".into()];
+        ctx.agent_instances = vec![
+            "codex@work".into(),
+            "codex@api=metered".into(),
+            "gemini@api=metered".into(),
+            "claude_code@deepseek=metered".into(),
+        ];
+        let agent_type = listed_agent_type(&ctx).await;
+        let agents = agent_type["enum"].as_array().unwrap().clone();
+        assert_eq!(
+            agents[agents.len() - 3..],
+            [json!("codex@work"), json!("codex@api"), json!("claude_code@deepseek")]
+        );
+        let description = agent_type["description"].as_str().unwrap();
+        let said = format!("{METERED_INSTANCES_SENTENCE}codex@api, claude_code@deepseek.");
+        assert!(description.ends_with(&said), "{description}");
+    }
+
+    // A disabled agent's added instances go with it: the parent already
+    // leaves them out, and the companion drops any whose kind is not offered.
+    #[tokio::test]
+    async fn a_disabled_agents_instances_are_not_offered() {
+        let mut ctx = ctx();
+        ctx.disabled_agents = vec!["codex".into()];
+        ctx.agent_instances = vec!["codex@work".into(), "claude_code@team".into()];
+        let agent_type = listed_agent_type(&ctx).await;
+        let agents = agent_type["enum"].as_array().unwrap().clone();
+        assert!(!agents.contains(&json!("codex")));
+        assert!(!agents.contains(&json!("codex@work")));
+        assert_eq!(agents[agents.len() - 1], "claude_code@team");
+        assert_eq!(
+            agents.len(),
+            codeg_protocol::models::agent::BUILTIN_AGENT_TYPES.len() - 1 + 1
+        );
+    }
+
+    // Nothing offered (none passed, or none valid): the enum and description
+    // are served as they were.
+    #[tokio::test]
+    async fn no_offered_instance_leaves_the_agent_type_as_it_was() {
+        let plain = listed_agent_type(&ctx()).await;
+        let mut ctx = ctx();
+        ctx.disabled_agents = vec!["codex".into()];
+        ctx.agent_instances = vec!["codex@work".into(), "codex@Bad".into()];
+        let mut narrowed = listed_agent_type(&ctx).await;
+        assert!(!narrowed["description"]
+            .as_str()
+            .unwrap()
+            .contains(AGENT_INSTANCE_SENTENCE));
+        // The same as without the instances, codex aside.
+        narrowed["enum"]
+            .as_array_mut()
+            .unwrap()
+            .insert(1, json!("codex"));
+        assert_eq!(narrowed, plain);
+    }
+
+    #[test]
+    fn appending_instances_to_a_list_without_the_tool_is_a_no_op() {
+        let mut tools = json!([{ "name": "get_delegation_status", "inputSchema": {} }]);
+        let before = tools.clone();
+        append_agent_instances_to_delegate_enum(&mut tools, &["codex@work".to_string()]);
+        assert_eq!(tools, before);
+        let mut no_enum = json!([{
+            "name": "delegate_to_agent",
+            "inputSchema": { "properties": { "agent_type": { "type": "string" } } }
+        }]);
+        let before = no_enum.clone();
+        append_agent_instances_to_delegate_enum(&mut no_enum, &["codex@work".to_string()]);
+        assert_eq!(no_enum, before);
     }
 
     #[tokio::test]
@@ -6530,7 +6755,7 @@ mod tests {
             "description must forbid a follow-up confirm call, got {desc}"
         );
         assert!(
-            desc.contains("execute") || desc.contains("proceed"),
+            desc.contains("proceed once answered"),
             "description must tell the model to act after an answer, got {desc}"
         );
     }
@@ -6547,6 +6772,24 @@ mod tests {
                 ]
             }]
         })
+    }
+
+    #[test]
+    fn question_fields_are_bounded_and_labels_unique_after_trimming() {
+        for path in [
+            "/questions/0/question",
+            "/questions/0/options/0/label",
+            "/questions/0/options/0/description",
+        ] {
+            let mut args = ask_args();
+            *args.pointer_mut(path).unwrap() = json!(format!(" {} ", "界".repeat(4096)));
+            parse_questions(&args).unwrap();
+            *args.pointer_mut(path).unwrap() = json!("界".repeat(4097));
+            assert!(parse_questions(&args).is_err(), "{path}");
+        }
+        let mut args = ask_args();
+        args["questions"][0]["options"][1]["label"] = json!(" Incremental ");
+        assert!(parse_questions(&args).is_err());
     }
 
     #[tokio::test]
@@ -7269,17 +7512,49 @@ mod tests {
         let task = parse_work_task_spec(&json!({"title": title, "prompt": prompt})).unwrap();
         assert_eq!(automation.prompt, prompt);
         assert_eq!(task.prompt, prompt);
+        assert!(task.agent_type.is_none() && task.folder_path.is_none());
 
         let long_prompt = format!("{prompt}!");
         let long_title = format!("{title}!");
-        for error in [
-            parse_automation_spec(&json!({"name": title, "prompt": long_prompt})).unwrap_err(),
-            parse_work_task_spec(&json!({"title": title, "prompt": long_prompt})).unwrap_err(),
+        let automation = |name: &str, prompt: &str| {
+            parse_automation_spec(&json!({"name": name, "prompt": prompt})).unwrap_err()
+        };
+        let task = |title: &str, prompt: &str| {
+            parse_work_task_spec(&json!({"title": title, "prompt": prompt})).unwrap_err()
+        };
+        for (error, field, limit) in [
+            (
+                automation(&title, &long_prompt),
+                "`prompt`",
+                MAX_PROMPT_CHARS,
+            ),
+            (task(&title, &long_prompt), "`prompt`", MAX_PROMPT_CHARS),
+            (automation(&long_title, &prompt), "`name`", MAX_TITLE_CHARS),
+            (task(&long_title, &prompt), "`title`", MAX_TITLE_CHARS),
         ] {
-            assert!(error.contains("prompt"));
+            assert!(error.contains(field), "{error}");
+            assert!(error.contains(&limit.to_string()), "{error}");
         }
-        assert!(parse_automation_spec(&json!({"name": long_title, "prompt": prompt})).is_err());
-        assert!(parse_work_task_spec(&json!({"title": long_title, "prompt": prompt})).is_err());
+    }
+
+    /// The limits a caller reads in the schema are the ones the parsers hold
+    /// it to.
+    #[test]
+    fn authoring_schema_limits_match_the_parsers() {
+        let tools: Vec<Value> = serde_json::from_str(TOOL_SCHEMA_JSON).unwrap();
+        for (tool, field, limit) in [
+            ("create_automation", "name", MAX_TITLE_CHARS),
+            ("create_automation", "prompt", MAX_PROMPT_CHARS),
+            ("create_work_task", "title", MAX_TITLE_CHARS),
+            ("create_work_task", "prompt", MAX_PROMPT_CHARS),
+        ] {
+            let schema = tools.iter().find(|t| t["name"] == tool).unwrap();
+            assert_eq!(
+                schema["inputSchema"]["properties"][field]["maxLength"],
+                json!(limit),
+                "{tool}.{field}"
+            );
+        }
     }
 
     #[test]
@@ -7352,6 +7627,16 @@ mod tests {
     }
 
     #[test]
+    fn parse_before_reads_a_turn_number_or_nothing() {
+        assert_eq!(parse_before(&json!({})), None);
+        assert_eq!(parse_before(&json!({ "before": 41 })), Some(41));
+        assert_eq!(parse_before(&json!({ "before": "41" })), Some(41));
+        assert_eq!(parse_before(&json!({ "before": 1e30 })), Some(u32::MAX));
+        assert_eq!(parse_before(&json!({ "before": null })), None);
+        assert_eq!(parse_before(&json!({ "before": -5 })), None);
+    }
+
+    #[test]
     fn render_session_result_not_found_is_soft_with_note_text() {
         let outcome = json!({
             "found": false, "session_id": 9,
@@ -7398,6 +7683,35 @@ mod tests {
         assert!(text.contains("- [assistant] done (tools: Read, Edit)"));
         // Full structured envelope preserved for hosts that keep it.
         assert_eq!(rendered["structuredContent"]["session_id"], 214);
+    }
+
+    #[test]
+    fn render_session_result_says_where_to_read_on_and_who_spoke() {
+        let page = |messages: Value| -> String {
+            let outcome = json!({ "found": true, "session_id": 214, "messages": messages });
+            let rendered = render_session_result(&outcome);
+            rendered["content"][0]["text"].as_str().unwrap().to_string()
+        };
+        let items = json!([
+            { "role": "user", "text": "go on", "tools": [] },
+            { "role": "assistant", "agent": "codex", "text": "done", "tools": [] }
+        ]);
+        let newest = page(json!({
+            "total": 12, "included": 2, "first": 11, "truncated": true, "items": items.clone()
+        }));
+        assert!(newest.contains("Recent messages (2/12, older turns with before: 11):\n"));
+        assert!(newest.contains("- [user] go on\n- [assistant, codex] done\n"));
+
+        let paged = page(json!({
+            "total": 12, "included": 2, "first": 9, "truncated": true, "items": items.clone()
+        }));
+        assert!(paged.contains("Messages 9-10 of 12, older turns with before: 9:\n"));
+        let oldest = page(json!({
+            "total": 12, "included": 2, "first": 1, "truncated": false, "items": items
+        }));
+        assert!(oldest.contains("Messages 1-2 of 12:\n"));
+        let none = page(json!({ "total": 12, "included": 0, "truncated": false, "items": [] }));
+        assert!(none.contains("No older messages (12 in all)"));
     }
 
     #[test]
@@ -7776,6 +8090,7 @@ mod tests {
             features: FEEDBACK_ONLY,
             custom_agents: Vec::new(),
             disabled_agents: Vec::new(),
+            agent_instances: Vec::new(),
             assistant_support: AssistantSupportProbe::default(),
             result_schema: Default::default(),
         };
@@ -7863,6 +8178,7 @@ mod tests {
             features: FEEDBACK_ONLY,
             custom_agents: Vec::new(),
             disabled_agents: Vec::new(),
+            agent_instances: Vec::new(),
             assistant_support: AssistantSupportProbe::default(),
             result_schema: Default::default(),
         };
@@ -8821,6 +9137,11 @@ mod tests {
             computer_clipboard_op("computer_clipboard_write", &json!({ "text": "hi" })),
             Ok(ClipboardOp::Write { text: "hi".into() })
         );
+        computer_clipboard_op(
+            "computer_clipboard_write",
+            &json!({ "text": "界".repeat(100_000) }),
+        )
+        .unwrap();
         for (tool, bad, says) in [
             (
                 "computer_clipboard_read",
@@ -8965,28 +9286,29 @@ mod tests {
     async fn the_tool_list_fits_antigravitys_eager_budget() {
         const CAP_BYTES: usize = 56_000;
         let features = CompanionFeatures::parse(Some(concat!(
-            "delegation,feedback,ask,sessions,automations,taskboard,tasks,",
-            "browser,browser_eval,computer,computer_launch,computer_clipboard,",
-            "personal_agent,session_messaging,project_knowledge,project_todo"
+            "delegation,feedback,ask,sessions,automations,taskboard,tasks,personal_agent,session_messaging,project_knowledge,project_todo,",
+            "browser,browser_eval,computer,computer_launch,computer_clipboard"
         )));
-        let response = unwrap_respond(
-            dispatch_with_features(features, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await,
-        );
-        let result = response.result.unwrap();
-        let tools = result["tools"].as_array().unwrap();
+        // The disconnected test companion offers bot arguments without a live roster.
+        let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        let result = unwrap_respond(dispatch_with_features(features, line).await)
+            .result
+            .unwrap();
+        let listed = result["tools"].as_array().unwrap();
         let embedded: Vec<Value> = serde_json::from_str(TOOL_SCHEMA_JSON).unwrap();
-        assert_eq!(tools.len(), embedded.len());
-        let bytes = |list: &[Value]| -> usize {
-            list.iter().map(|t| serde_json::to_vec(t).unwrap().len()).sum()
-        };
-        let embedded_bytes = bytes(&embedded);
-        let listed_bytes = bytes(tools);
-        eprintln!("embedded: {} tools, {embedded_bytes} bytes", embedded.len());
-        eprintln!("tools/list: {} tools, {listed_bytes} bytes", tools.len());
-        assert!(
-            embedded_bytes <= CAP_BYTES && listed_bytes <= CAP_BYTES,
-            "embedded: {embedded_bytes}, tools/list: {listed_bytes}, budget: {CAP_BYTES} bytes"
-        );
+        assert_eq!(listed.len(), embedded.len());
+        for (name, key) in [("delegate_to_agent", "bot"), ("ask_user_question", "for")] {
+            let tool = listed.iter().find(|t| t["name"] == name).unwrap();
+            assert!(tool["inputSchema"]["properties"][key].is_object());
+        }
+        for (source, tools) in [("embedded", &embedded), ("tools/list", listed)] {
+            let total: usize = tools
+                .iter()
+                .map(|t| serde_json::to_vec(t).unwrap().len())
+                .sum();
+            eprintln!("{source}: {} tools, {total} bytes", tools.len());
+            assert!(total <= CAP_BYTES, "{source}: {total} bytes, over {CAP_BYTES}");
+        }
     }
 
     /// Every `enum` in the embedded tool schema must hold non-empty strings so
@@ -9192,6 +9514,52 @@ mod tests {
         ] {
             let e = computer_act_request("computer_invoke_menu", &bad).unwrap_err();
             assert!(e.contains(says), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn computer_text_limits_preserve_typing_and_replacement_semantics() {
+        use codeg_protocol::computer::types::MAX_ACTION_TEXT_CHARS;
+        let tools: Vec<Value> = serde_json::from_str(TOOL_SCHEMA_JSON).unwrap();
+        let set = tools.iter().find(|t| t["name"] == "computer_set_value").unwrap();
+        assert_eq!(
+            set["inputSchema"]["properties"]["value"]["maxLength"],
+            MAX_ACTION_TEXT_CHARS
+        );
+        assert_eq!(MAX_ACTION_TEXT_CHARS, 10_000);
+        for (tool, key) in [("computer_set_value", "value"), ("computer_type", "text")] {
+            let mut args = json!({ "targetId": "w1", "ref": 3, "generation": "1.1" });
+            args[key] = json!("");
+            assert_eq!(
+                computer_act_request(tool, &args).is_ok(),
+                tool == "computer_set_value"
+            );
+            args[key] = json!("界".repeat(10_000));
+            computer_act_request(tool, &args).unwrap();
+            args[key] = json!("界".repeat(10_001));
+            let error = computer_act_request(tool, &args).unwrap_err();
+            assert!(error.contains(key) && error.contains("10000"), "{error}");
+            assert_eq!(error.contains("pieces"), tool == "computer_type");
+            assert_eq!(
+                error.contains("full replacement"),
+                tool == "computer_set_value"
+            );
+        }
+    }
+
+    #[test]
+    fn scroll_generation_is_required_only_for_a_target() {
+        for (key, target) in [("ref", json!(2)), ("coordinate", json!([10, 20]))] {
+            let mut args = json!({ "targetId": "w1", "direction": "down" });
+            computer_act_request("computer_scroll", &args).unwrap();
+            args[key] = target;
+            let error = computer_act_request("computer_scroll", &args).unwrap_err();
+            assert!(error.contains("generation"));
+            args["generation"] = json!("1.1");
+            computer_act_request("computer_scroll", &args).unwrap();
+            args["ref"] = json!(2);
+            args["coordinate"] = json!([10, 20]);
+            assert!(computer_act_request("computer_scroll", &args).is_err());
         }
     }
 

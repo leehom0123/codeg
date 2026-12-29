@@ -178,7 +178,7 @@ impl SessionCreator {
         request: super::delegation::transport::BrokerCreateSessionRequest,
         agent_defaults: &std::collections::BTreeMap<
             crate::models::AgentType,
-            super::delegation::types::AgentDelegationDefaults,
+            super::delegation::types::DelegationAgentDefaults,
         >,
         broker: &DelegationBroker,
     ) -> Result<(i32, String), String> {
@@ -209,7 +209,8 @@ impl SessionCreator {
             };
             (sender, agent_type, mode, same_agent)
         };
-        let mut defaults = agent_defaults.get(&agent_type).cloned().unwrap_or_default();
+        let entry = agent_defaults.get(&agent_type).cloned().unwrap_or_default();
+        let mut defaults = entry.options;
         defaults.mode_id.clone_from(&mode);
         defaults.config_values.remove("mode");
         let source = live_conversation(&self.db, sender)
@@ -239,14 +240,18 @@ impl SessionCreator {
         let db = AppDatabase {
             conn: self.db.clone(),
         };
-        let runtime_env =
-            crate::commands::acp::build_session_runtime_env(&db, agent_type, None, &self.data_dir)
-                .await
-                .map_err(|error| error.to_string())?;
+        let instance = match crate::commands::acp::resolve_connect(
+            &self.manager, &db, &self.data_dir, &emitter, agent_type, None, None,
+            entry.agent_instance, Some(&folder.path), "session-tools",
+        ).await.map_err(|error| error.to_string())? {
+            crate::commands::acp::ConnectOn::New { instance, .. } => instance,
+            crate::commands::acp::ConnectOn::Open(_) => return Err("Expected a new session".into()),
+        };
+        let runtime_env = crate::commands::acp::resolve_for_spawn(&db, &instance, None, &self.data_dir)
+            .await.map_err(|error| error.to_string())?;
         use super::delegation::models::{is_model, permission_modes, validate_create_option_ids};
         let probe = |values| {
             self.manager.probe_agent_options(
-                agent_type,
                 Some(folder.path.clone()),
                 runtime_env.clone(),
                 values,
@@ -283,9 +288,9 @@ impl SessionCreator {
         let txn = self.db.begin().await.map_err(|error| error.to_string())?;
         let title = Some(request.title.clone());
         let created = if folder.kind == FolderKind::Chat {
-            conversation_service::create_chat(&txn, folder.id, agent_type, title, git_branch).await
+            conversation_service::create_chat(&txn, folder.id, agent_type, Some(&instance), title, git_branch).await
         } else {
-            conversation_service::create(&txn, folder.id, agent_type, title, git_branch).await
+            conversation_service::create_on_instance(&txn, folder.id, agent_type, Some(&instance), title, git_branch, None).await
         };
         let conversation_id = created.map_err(|error| error.to_string())?.id;
         conversation_service::update_title(&txn, conversation_id, request.title)
@@ -302,7 +307,7 @@ impl SessionCreator {
             let connection = crate::commands::acp::spawn_with_conversation_selection(
                 &self.manager,
                 &self.db,
-                agent_type,
+                instance,
                 Some(folder.path),
                 None,
                 runtime_env,
@@ -523,11 +528,12 @@ async fn dispatch(
                 recipient.id,
                 recipient.external_id.as_deref(),
                 agent,
+                true,
             )
             .await
             .ok()
             .flatten()
-            .map(|info| info.connection_id),
+            .and_then(|info| info.connection_id),
             None => None,
         }
     };
@@ -645,7 +651,7 @@ async fn dispatch(
                 queue::fail_queued_delivery(db, &batch, &denial.reason).await?;
             }
         }
-        Ok(PromptSendOutcome::Admitted { .. } | PromptSendOutcome::Rerouted(_))
+        Ok(PromptSendOutcome::Admitted { .. } | PromptSendOutcome::Rerouted(_) | PromptSendOutcome::AlreadyContinued)
         | Err(AcpError::TurnInProgress) => {}
         Err(error) => {
             tracing::warn!(target: "codeg_lib::acp::session_messages", recipient_id, %error, "queued prompt was not submitted");
@@ -673,9 +679,11 @@ async fn activate_recipient(
     crate::commands::acp::verify_agent_installed(agent)
         .await
         .map_err(|error| error.to_string())?;
-    let env = crate::commands::acp::build_session_runtime_env(
+    let instance = crate::commands::acp::instance_of_conversation(db, recipient.id, agent)
+        .await.map_err(|error| error.to_string())?;
+    let env = crate::commands::acp::resolve_for_spawn(
         &AppDatabase { conn: db.clone() },
-        agent,
+        &instance,
         recipient.external_id.as_deref(),
         data_dir,
     )
@@ -690,7 +698,7 @@ async fn activate_recipient(
     let outcome = crate::commands::acp::spawn_and_bind_conversation_selection(
         manager,
         db,
-        agent,
+        instance,
         Some(folder.path),
         recipient.external_id.clone(),
         env,

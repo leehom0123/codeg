@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::service::app_metadata_service;
 use crate::models::AgentType;
-use codeg_protocol::acp::delegation::types::AgentDelegationDefaults;
+use codeg_protocol::acp::delegation::types::DelegationAgentDefaults;
 
 pub const KEY_DELEGATION_ENABLED: &str = "delegation.enabled";
 pub const KEY_SESSION_MESSAGING_ENABLED: &str = "session_messaging.enabled";
@@ -48,7 +48,7 @@ pub struct DelegationSettings {
     /// codeg-mcp spawns a subagent. Empty map → no overrides anywhere,
     /// which is the pre-existing behavior.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub agent_defaults: BTreeMap<AgentType, AgentDelegationDefaults>,
+    pub agent_defaults: BTreeMap<AgentType, DelegationAgentDefaults>,
     /// Per-parent byte budget (in MB) for the broker's in-memory cache of
     /// completed sub-agent result text. `0` = unlimited. Converted to bytes in
     /// `into_broker_config`. Absent in a payload → the product default (not
@@ -70,6 +70,19 @@ impl Default for DelegationSettings {
 }
 
 impl DelegationSettings {
+    pub fn check_sources(&self) -> Result<(), crate::app_error::AppCommandError> {
+        for (kind, entry) in &self.agent_defaults {
+            if let Some(id) = entry.agent_instance.as_ref().filter(|id| id.kind() != *kind) {
+                return Err(crate::app_error::AppCommandError::invalid_input(format!(
+                    "the connection {id} is not one of {}",
+                    kind.as_wire()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+
     pub fn clamped(self) -> Self {
         Self {
             enabled: self.enabled,
@@ -78,6 +91,10 @@ impl DelegationSettings {
             agent_defaults: self
                 .agent_defaults
                 .into_iter()
+                .map(|(kind, mut entry)| {
+                    entry.agent_instance = entry.agent_instance.filter(|id| id.kind() == kind);
+                    (kind, entry)
+                })
                 .filter(|(_, v)| !v.is_empty())
                 .collect(),
             // No upper clamp: the cache budget is a user memory choice, not a
@@ -121,7 +138,7 @@ pub async fn load_delegation_settings(conn: &DatabaseConnection) -> DelegationSe
         // Corrupt JSON → keep defaults (empty map). Matches the "never errors
         // hard" contract on the other two keys above.
         if let Ok(parsed) =
-            serde_json::from_str::<BTreeMap<AgentType, AgentDelegationDefaults>>(&raw)
+            serde_json::from_str::<BTreeMap<AgentType, DelegationAgentDefaults>>(&raw)
         {
             settings.agent_defaults = parsed;
         }

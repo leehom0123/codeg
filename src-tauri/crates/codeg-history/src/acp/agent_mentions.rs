@@ -650,8 +650,7 @@ pub fn render_btw_boundary_frame() -> String {
     render_btw_frame(BTW_FRAME_KIND, BTW_FRAME_VERSION, BTW_FRAME_LINE_PREFIX, BTW_BOUNDARY_INSTRUCTION)
 }
 
-#[cfg(test)]
-fn render_btw_promotion_frame() -> String {
+pub fn render_btw_promotion_frame() -> String {
     render_btw_frame(
         BTW_PROMOTION_FRAME_KIND,
         BTW_PROMOTION_FRAME_VERSION,

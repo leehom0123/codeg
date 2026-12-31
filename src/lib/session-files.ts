@@ -11,6 +11,7 @@ import {
   parseSessionMessageText,
 } from "./session-message-text"
 import { fileChangeDiff } from "./activity/edit"
+import { parseHandoffText } from "./handoff-text"
 
 type ToolUseBlock = Extract<ContentBlock, { type: "tool_use" }>
 
@@ -802,7 +803,13 @@ function extractUserMessage(turn: MessageTurn): string {
         batch?.items.map((item) => item.text).join("\n\n") ??
         parseSessionMessageText(block.text)?.text ??
         block.text
-      const text = raw.trim()
+      const handoff = parseHandoffText(raw)
+      const text = (
+        handoff?.owner ??
+        handoff?.task ??
+        handoff?.notes ??
+        raw
+      ).trim()
       if (text.length > 80) return `${text.slice(0, 77)}...`
       return text
     }
